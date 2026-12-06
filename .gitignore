@@ -23,6 +23,7 @@ test-results/
 playwright-report/
 .vercel/
 .vercel_public/
+apps/api/public/
 .sf-24x7*
 *.pem
 *.key

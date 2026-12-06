@@ -8,6 +8,7 @@ let schemaReadyPromise: Promise<void> | null = null;
 function resolveDbDir(): string | null {
   const here = dirname(fileURLToPath(import.meta.url));
   const candidates = [
+    resolve(here, './db'),
     resolve(here, '../../../packages/db'),
     resolve(here, '../../packages/db'),
     resolve(process.cwd(), 'packages/db'),
