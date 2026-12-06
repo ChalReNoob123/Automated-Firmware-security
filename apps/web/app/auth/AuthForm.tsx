@@ -646,12 +646,15 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
       <Card
         style={{
           marginTop: 0,
-          maxWidth: 484,
+          width: '100%',
+          maxWidth: 454,
           position: 'relative',
           overflow: 'hidden',
-          borderColor: mode === 'login' ? 'rgba(34,211,238,0.26)' : 'rgba(168,85,247,0.28)',
-          background: 'linear-gradient(165deg, rgba(15,23,42,0.88), rgba(2,6,23,0.92))',
-          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.09), 0 28px 64px -14px rgba(2,6,23,0.75), 0 0 42px -18px rgba(34,211,238,0.28)',
+          backdropFilter: 'blur(24px) saturate(145%)',
+          WebkitBackdropFilter: 'blur(24px) saturate(145%)',
+          borderColor: mode === 'login' ? 'rgba(34,211,238,0.28)' : 'rgba(168,85,247,0.3)',
+          background: 'linear-gradient(165deg, rgba(6,12,30,0.78), rgba(2,6,23,0.88))',
+          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.12), 0 32px 72px -12px rgba(2,6,23,0.85), 0 0 48px -18px rgba(34,211,238,0.3)',
         }}
       >
         <div className="sf-auth-vault-rim" aria-hidden="true" />

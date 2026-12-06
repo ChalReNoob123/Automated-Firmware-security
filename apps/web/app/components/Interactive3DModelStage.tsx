@@ -163,7 +163,7 @@ function Interactive3DModelStageInner({
   const safeDefault = Math.max(0, Math.min(HARDWARE_MODELS.length - 1, defaultIndex));
   const [modelIdx, setModelIdx] = useState(safeDefault);
   const [playing, setPlaying] = useState(true);
-  const [autoCycle, setAutoCycle] = useState(false);
+  const [autoCycle, setAutoCycle] = useState(true);
   const [speed, setSpeed] = useState<0.5 | 1 | 2>(1);
   const [exploded, setExploded] = useState(true);
   const [activeSpot, setActiveSpot] = useState<string | null>(HARDWARE_MODELS[safeDefault].hotspots[0].id);

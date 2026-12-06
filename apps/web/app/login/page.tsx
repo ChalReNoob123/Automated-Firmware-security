@@ -1,83 +1,100 @@
-import { LoginCanvas } from '../canvases';
 import { PageHeader } from '../motionKit';
 import AuthForm from '../auth/AuthForm';
-import AuthShowcase, { type AuthGuardItem } from '../auth/AuthShowcase';
+import AuthVideoStage from '../auth/AuthVideoStage';
 import BrandLogo from '../components/BrandLogo';
 
-const SECURITY_GUARDS: readonly AuthGuardItem[] = [
+const TRUST_HIGHLIGHTS = [
   {
-    id: 'jwt',
-    icon: 'shield',
+    icon: 'shield' as const,
     title: 'Memory-Held JWT Access',
-    metric: 'ZERO LOCALSTORAGE',
-    desc: 'Tokens never touch browser storage — eliminating persistent XSS token extraction.',
+    sub: 'Tokens never touch browser storage — eliminating XSS persistence.',
   },
   {
-    id: 'google',
-    icon: 'oauth',
-    title: 'Google OAuth 2.0',
-    metric: 'HMAC STATE',
-    desc: 'Cryptographic single-use state + forced TOTP step-up whenever hardware MFA is enrolled.',
+    icon: 'oauth' as const,
+    title: 'Google OAuth 2.0 + Hardware TOTP',
+    sub: 'Single-use HMAC state paired with mandatory 2FA step-up when enrolled.',
   },
   {
-    id: 'refresh',
-    icon: 'refresh',
-    title: 'Refresh Reuse Detection',
-    metric: 'FAMILY REVOKE',
-    desc: 'Replaying a rotated refresh token invalidates the entire session family immediately.',
-  },
-  {
-    id: 'rbac',
-    icon: 'rbac',
-    title: 'Attestation + RBAC Gates',
-    metric: 'SIGNED SCANS',
-    desc: 'Every hardware twin, binary carve, and live endpoint audit runs inside org-scoped RBAC.',
+    icon: 'refresh' as const,
+    title: 'Refresh Reuse Detection & RBAC',
+    sub: 'Replayed tokens revoke session families immediately under strict org isolation.',
   },
 ];
 
+function MinimalIcon({ kind }: { kind: 'shield' | 'oauth' | 'refresh' }) {
+  const props = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: '#67e8f9', strokeWidth: 1.85, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true as const };
+  if (kind === 'shield') {
+    return (
+      <svg {...props}>
+        <path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z" />
+        <path d="M9.5 12l1.8 1.8 3.6-3.8" />
+      </svg>
+    );
+  }
+  if (kind === 'oauth') {
+    return (
+      <svg {...props}>
+        <rect x="5" y="11" width="14" height="9" rx="2.2" />
+        <path d="M8 11V7.5a4 4 0 0 1 8 0V11" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...props}>
+      <polyline points="23 4 23 10 17 10" />
+      <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+    </svg>
+  );
+}
+
 export default function LoginPage() {
   return (
-    <div className="sf-auth-shell">
-      <LoginCanvas />
-      <div className="sf-auth-aura sf-auth-aura-cyan" aria-hidden="true" />
-      <div className="sf-page" style={{ maxWidth: 1220, paddingTop: 24, paddingBottom: 40, width: '100%' }}>
-        <header className="sf-auth-topbar">
+    <div className="sf-auth-shell sf-auth-fullscreen">
+      <AuthVideoStage mode="login" />
+      <div className="sf-auth-overlay-content">
+        <header className="sf-auth-topbar-minimal">
           <a href="/?preview=1" style={{ textDecoration: 'none' }} aria-label="SentinelForge overview">
-            <BrandLogo size={40} />
+            <BrandLogo size={38} />
           </a>
-          <div className="sf-auth-telemetry-bar" aria-label="Security posture status">
-            <span>
-              <i /> POSTGRESQL PERSISTED
-            </span>
-            <span>OAUTH2 HMAC STATE</span>
-            <span>TOTP 2FA</span>
-          </div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <a href="/?preview=1" className="sf-btn" style={{ padding: '7px 14px', fontSize: 12.5 }}>
-              ← Preview Overview
-            </a>
-            <a href="/login" className="sf-btn sf-btn-accent" style={{ padding: '7px 14px', fontSize: 12.5 }} aria-current="page">
-              Sign in
-            </a>
-            <a href="/signup" className="sf-btn" style={{ padding: '7px 14px', fontSize: 12.5 }}>
-              Create workspace
+          <div className="sf-auth-topbar-right">
+            <div className="sf-auth-telemetry-bar" aria-label="Security posture status">
+              <span>
+                <i /> POSTGRESQL 16
+              </span>
+              <span>OAUTH2 HMAC</span>
+              <span>TOTP 2FA</span>
+            </div>
+            <a href="/?preview=1" className="sf-btn sf-auth-back-pill">
+              ← Overview
             </a>
           </div>
         </header>
 
-        <div className="sf-auth-split">
-          <div>
+        <div className="sf-auth-executive-grid">
+          <section className="sf-auth-editorial" aria-label="Platform security overview">
             <PageHeader
               eyebrow="ZERO-TRUST ACCESS"
               title="Back to the bench."
-              sub="Authenticate with Google or password + TOTP to resume your firmware lab."
+              sub="Authenticate with Google or operator credentials + hardware TOTP to resume your firmware security workspace."
             />
-            <div style={{ marginTop: 16 }}>
-              <AuthForm mode="login" />
-            </div>
-          </div>
+            <ul className="sf-auth-trust-list">
+              {TRUST_HIGHLIGHTS.map((item) => (
+                <li key={item.title} className="sf-auth-trust-row">
+                  <span className="sf-auth-trust-icon">
+                    <MinimalIcon kind={item.icon} />
+                  </span>
+                  <div>
+                    <div className="sf-auth-trust-title">{item.title}</div>
+                    <div className="sf-auth-trust-sub">{item.sub}</div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
 
-          <AuthShowcase mode="login" guards={SECURITY_GUARDS} />
+          <section className="sf-auth-vault-col" aria-label="Operator authentication form">
+            <AuthForm mode="login" />
+          </section>
         </div>
       </div>
     </div>
