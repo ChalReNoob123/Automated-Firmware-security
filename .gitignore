@@ -24,6 +24,7 @@ playwright-report/
 .vercel/
 .vercel_public/
 apps/api/public/
+.turbo/
 .sf-24x7*
 *.pem
 *.key

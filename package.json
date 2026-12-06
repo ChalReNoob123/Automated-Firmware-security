@@ -9,6 +9,13 @@
   "engines": {
     "node": ">=20"
   },
+  "devEngines": {
+    "packageManager": {
+      "name": "npm",
+      "version": "^11.0.0",
+      "onFail": "ignore"
+    }
+  },
   "overrides": {
     "proxy-addr": "^2.0.8",
     "body-parser": "^2.3.0",
