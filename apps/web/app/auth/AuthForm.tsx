@@ -30,7 +30,7 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
   const [enroll, setEnroll] = useState<{ otpauthUrl: string; manualKey: string } | null>(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const [oauthLoading, setOauthLoading] = useState<'google' | 'github' | null>(null);
+  const [oauthLoading, setOauthLoading] = useState<'google' | null>(null);
   const [done, setDone] = useState('');
   const [remember, setRemember] = useState(false);
   const [caps, setCaps] = useState(false);
@@ -55,23 +55,11 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
       requiredEnv: string[];
       missingEnv?: string[];
     };
-    github: {
-      configured: boolean;
-      tokenSignInReady?: boolean;
-      clientIdConfigured?: boolean;
-      clientSecretConfigured?: boolean;
-      callbackUrl: string;
-      consoleUrl: string;
-      createAppUrl?: string;
-      requiredEnv: string[];
-      missingEnv?: string[];
-    };
   } | null>(null);
   const [oauthGuide, setOauthGuide] = useState<{
-    provider: 'google' | 'github';
+    provider: 'google';
     callbackUrl: string;
     consoleUrl: string;
-    createAppUrl?: string;
     requiredEnv: string[];
     missingEnv: string[];
     clientIdConfigured: boolean;
@@ -369,13 +357,13 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
     };
   }, [googleTokenReady, googleClientId, mode, nextTarget, remember, router]);
 
-  const launchOAuth = async (provider: 'google' | 'github') => {
+  const launchOAuth = async () => {
     setSsoNote('');
     setOauthGuide(null);
     setCopiedCallback(false);
     setCopiedEnvSnippet(false);
     setErr('');
-    if (provider === 'google' && !oauthStatus?.google?.configured && googleTokenReady) {
+    if (!oauthStatus?.google?.configured && googleTokenReady) {
       sfxSelect();
       triggerHaptic('tap');
       const w = window as unknown as { google?: { accounts?: { id?: { prompt: () => void } } } };
@@ -398,12 +386,12 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
       );
       return;
     }
-    setOauthLoading(provider);
+    setOauthLoading('google');
     sfxSelect();
     triggerHaptic('tap');
     try {
       const r = await fetch(
-        `${API_URL}/v1/auth/oauth/${provider}/start?mode=${mode}&next=${encodeURIComponent(nextTarget === '/' ? '/dashboard' : nextTarget)}&format=json`
+        `${API_URL}/v1/auth/oauth/google/start?mode=${mode}&next=${encodeURIComponent(nextTarget === '/' ? '/dashboard' : nextTarget)}&format=json`
       );
       const j = (await r.json()) as {
         configured?: boolean;
@@ -412,7 +400,6 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
         authUrl?: string;
         callbackUrl?: string;
         consoleUrl?: string;
-        createAppUrl?: string;
         requiredEnv?: string[];
         missingEnv?: string[];
         next?: string;
@@ -422,23 +409,16 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
       if (j.configured && j.authUrl) {
         window.location.href = j.authUrl;
       } else {
-        const callbackUrl = j.callbackUrl ?? `${API_URL}/v1/auth/oauth/${provider}/callback`;
-        const consoleUrl =
-          j.consoleUrl ??
-          (provider === 'google' ? 'https://console.cloud.google.com/apis/credentials' : 'https://github.com/settings/developers');
-        const createAppUrl = j.createAppUrl ?? (provider === 'github' ? oauthStatus?.github?.createAppUrl : undefined);
-        const requiredEnv =
-          j.requiredEnv ??
-          (provider === 'google'
-            ? ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']
-            : ['GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET']);
+        const callbackUrl = j.callbackUrl ?? `${API_URL}/v1/auth/oauth/google/callback`;
+        const consoleUrl = j.consoleUrl ?? 'https://console.cloud.google.com/apis/credentials';
+        const requiredEnv = j.requiredEnv ?? ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'];
         const missingEnv = j.missingEnv?.length ? j.missingEnv : requiredEnv;
         const clientIdConfigured = Boolean(j.clientIdConfigured);
-        setOauthGuide({ provider, callbackUrl, consoleUrl, createAppUrl, requiredEnv, missingEnv, clientIdConfigured });
+        setOauthGuide({ provider: 'google', callbackUrl, consoleUrl, requiredEnv, missingEnv, clientIdConfigured });
         setSsoNote(
           clientIdConfigured
-            ? `${provider === 'google' ? 'Google' : 'GitHub'} Client ID detected — add ${missingEnv.join(' & ')} in .env to enable live redirect consent.`
-            : `${provider === 'google' ? 'Google' : 'GitHub'} OAuth endpoint is active — configure ${missingEnv.join(' & ')} in .env.`
+            ? `Google Client ID detected — add ${missingEnv.join(' & ')} in .env to enable live redirect consent.`
+            : `Google OAuth endpoint is active — configure ${missingEnv.join(' & ')} in .env.`
         );
       }
     } catch (e) {
@@ -530,51 +510,32 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
   const strengthScore = checks.filter(Boolean).length;
 
   const googleReady = Boolean(oauthStatus?.google?.configured || oauthStatus?.google?.tokenSignInReady);
-  const githubReady = Boolean(oauthStatus?.github?.configured);
+  const showOfficialGis = Boolean(googleTokenReady && !oauthStatus?.google?.configured && gisReady);
 
   const oauthBar = (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 16 }}>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+      {!showOfficialGis && (
         <button
           type="button"
           className="sf-btn sf-oauth-btn"
+          style={{ width: '100%' }}
           disabled={busy || oauthLoading !== null}
-          onClick={() => void launchOAuth('google')}
+          onClick={() => void launchOAuth()}
         >
           <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true">
             <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.8-5.5 3.8-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.9 1.5l2.7-2.6C16.9 3.2 14.7 2.2 12 2.2 6.6 2.2 2.2 6.6 2.2 12s4.4 9.8 9.8 9.8c5.7 0 9.4-4 9.4-9.6 0-.7-.1-1.2-.2-1.7H12z" />
           </svg>
-          <span>{oauthLoading === 'google' ? 'Connecting…' : 'Google'}</span>
+          <span>{oauthLoading === 'google' ? 'Connecting…' : mode === 'signup' ? 'Sign up with Google' : 'Continue with Google'}</span>
           {oauthStatus && (
             <span className={`sf-oauth-pill ${googleReady ? 'ready' : 'setup'}`}>
               {googleReady ? 'READY' : 'SETUP'}
             </span>
           )}
         </button>
-        <button
-          type="button"
-          className="sf-btn sf-oauth-btn"
-          disabled={busy || oauthLoading !== null}
-          onClick={() => void launchOAuth('github')}
-        >
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path
-              fillRule="evenodd"
-              clipRule="evenodd"
-              d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"
-            />
-          </svg>
-          <span>{oauthLoading === 'github' ? 'Connecting…' : 'GitHub'}</span>
-          {oauthStatus && (
-            <span className={`sf-oauth-pill ${githubReady ? 'ready' : 'setup'}`}>
-              {githubReady ? 'READY' : 'SETUP'}
-            </span>
-          )}
-        </button>
-      </div>
+      )}
       {googleTokenReady && !oauthStatus?.google?.configured && (
         <div style={{ display: gisReady ? 'flex' : 'none', justifyContent: 'center' }}>
-          <div ref={gisSlotRef} aria-label="Official Google Sign-In button" />
+          <div ref={gisSlotRef} aria-label="Google Sign-In" />
         </div>
       )}
       <div className="sf-oauth-divider">
@@ -642,8 +603,8 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
         )}
         <p style={{ color: '#94a3b8', fontSize: 13.5, margin: '0 0 16px', lineHeight: 1.5 }}>
           {mode === 'login'
-            ? 'Authenticate via Google, GitHub, or password + hardware authenticator.'
-            : 'Provision an isolated tenant org with Owner RBAC, TOTP 2FA, or instant Google/GitHub provisioning.'}
+            ? 'Authenticate via Google or password + hardware authenticator.'
+            : 'Provision an isolated tenant org with Owner RBAC, TOTP 2FA, or instant Google provisioning.'}
         </p>
 
         {tempToken === null && oauthBar}
@@ -895,14 +856,14 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
             {oauthGuide && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 6 }}>
                 <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.5 }}>
-                  1. {oauthGuide.tokenSignInReady ? 'Add this origin under Authorized JavaScript origins in ' : oauthGuide.createAppUrl ? 'Create a GitHub OAuth App (Homepage & callback pre-filled) at ' : 'Register this callback URL in '}
+                  1. {oauthGuide.tokenSignInReady ? 'Add this origin under Authorized JavaScript origins in ' : 'Register this callback URL in '}
                   <a
-                    href={oauthGuide.createAppUrl ?? oauthGuide.consoleUrl}
+                    href={oauthGuide.consoleUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     style={{ color: '#22d3ee', fontWeight: 600 }}
                   >
-                    {oauthGuide.provider === 'google' ? 'Google Cloud OAuth Client →' : 'New GitHub OAuth App →'}
+                    Google Cloud OAuth Client →
                   </a>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

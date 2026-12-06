@@ -6,7 +6,7 @@ import BrandLogo from '../components/BrandLogo';
 
 const SECURITY_GUARDS = [
   ['Memory-Held JWT Access', 'Tokens never touch localStorage — immune to XSS theft.'],
-  ['Google & GitHub OAuth 2.0', 'HMAC single-use state + forced TOTP step-up if enrolled.'],
+  ['Google OAuth 2.0', 'HMAC single-use state + forced TOTP step-up if enrolled.'],
   ['Refresh Reuse Detection', 'Rotated-out token replay kills the entire session family.'],
   ['Attestation + RBAC Gates', 'Every twin, binary scan, and endpoint audit is signed.'],
 ] as const;
@@ -45,7 +45,7 @@ export default function LoginPage() {
             <PageHeader
               eyebrow="ZERO-TRUST ACCESS"
               title="Back to the bench."
-              sub="Authenticate with Google, GitHub, or password + TOTP to resume your firmware lab."
+              sub="Authenticate with Google or password + TOTP to resume your firmware lab."
             />
             <div style={{ marginTop: 14 }}>
               <AuthForm mode="login" />

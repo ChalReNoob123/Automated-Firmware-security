@@ -68,9 +68,9 @@ test('Audio is always enabled by default without toggle chrome and Login/Signup 
 
   const authSrc = readFileSync(join(appRoot, 'auth', 'AuthForm.tsx'), 'utf8');
   const copilotSrc = readFileSync(join(appRoot, 'CopilotPanel.tsx'), 'utf8');
-  assert.match(authSrc, /\/v1\/auth\/oauth\/\$\{provider\}\/start/);
+  assert.match(authSrc, /\/v1\/auth\/oauth\/google\/start/);
   assert.match(authSrc, /Google/);
-  assert.match(authSrc, /GitHub/);
+  assert.doesNotMatch(authSrc, /github/i);
   assert.match(copilotSrc, /\/v1\/copilot\/automate/);
 });
 
