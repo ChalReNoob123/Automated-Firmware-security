@@ -7,7 +7,7 @@ import BrandLogo from '../components/BrandLogo';
 const PROVISIONING_SPECS = [
   ['Isolated Multi-Tenant Org', 'Separate PostgreSQL & memory partitions scoped by orgId.'],
   ['Hardware-Grade Password + MFA', 'bcrypt work factor + mandatory TOTP + 10 recovery codes.'],
-  ['Instant OAuth Provisioning', 'Sign up cleanly with verified Google or GitHub identity.'],
+  ['Instant OAuth Provisioning', 'Sign up cleanly with verified Google identity.'],
   ['24/7 Watchdog & SIEM Ready', 'Every tenant action streams to tamper-evident SHA-256 chains.'],
 ] as const;
 
