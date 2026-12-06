@@ -1,21 +1,46 @@
 import { LoginCanvas } from '../canvases';
 import { PageHeader } from '../motionKit';
-import ArtPanel from '../ArtPanel';
 import AuthForm from '../auth/AuthForm';
+import AuthShowcase, { type AuthGuardItem } from '../auth/AuthShowcase';
 import BrandLogo from '../components/BrandLogo';
 
-const SECURITY_GUARDS = [
-  ['Memory-Held JWT Access', 'Tokens never touch localStorage — immune to XSS theft.'],
-  ['Google OAuth 2.0', 'HMAC single-use state + forced TOTP step-up if enrolled.'],
-  ['Refresh Reuse Detection', 'Rotated-out token replay kills the entire session family.'],
-  ['Attestation + RBAC Gates', 'Every twin, binary scan, and endpoint audit is signed.'],
-] as const;
+const SECURITY_GUARDS: readonly AuthGuardItem[] = [
+  {
+    id: 'jwt',
+    icon: 'shield',
+    title: 'Memory-Held JWT Access',
+    metric: 'ZERO LOCALSTORAGE',
+    desc: 'Tokens never touch browser storage — eliminating persistent XSS token extraction.',
+  },
+  {
+    id: 'google',
+    icon: 'oauth',
+    title: 'Google OAuth 2.0',
+    metric: 'HMAC STATE',
+    desc: 'Cryptographic single-use state + forced TOTP step-up whenever hardware MFA is enrolled.',
+  },
+  {
+    id: 'refresh',
+    icon: 'refresh',
+    title: 'Refresh Reuse Detection',
+    metric: 'FAMILY REVOKE',
+    desc: 'Replaying a rotated refresh token invalidates the entire session family immediately.',
+  },
+  {
+    id: 'rbac',
+    icon: 'rbac',
+    title: 'Attestation + RBAC Gates',
+    metric: 'SIGNED SCANS',
+    desc: 'Every hardware twin, binary carve, and live endpoint audit runs inside org-scoped RBAC.',
+  },
+];
 
 export default function LoginPage() {
   return (
-    <>
+    <div className="sf-auth-shell">
       <LoginCanvas />
-      <div className="sf-page" style={{ maxWidth: 1200, paddingTop: 28 }}>
+      <div className="sf-auth-aura sf-auth-aura-cyan" aria-hidden="true" />
+      <div className="sf-page" style={{ maxWidth: 1220, paddingTop: 24, paddingBottom: 40, width: '100%' }}>
         <header className="sf-auth-topbar">
           <a href="/?preview=1" style={{ textDecoration: 'none' }} aria-label="SentinelForge overview">
             <BrandLogo size={40} />
@@ -47,30 +72,14 @@ export default function LoginPage() {
               title="Back to the bench."
               sub="Authenticate with Google or password + TOTP to resume your firmware lab."
             />
-            <div style={{ marginTop: 14 }}>
+            <div style={{ marginTop: 16 }}>
               <AuthForm mode="login" />
             </div>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <ArtPanel variant="fluid" height={340} className="sf-auth-art">
-              <div className="sf-caption-eyebrow">OPERATIONS CONSOLE</div>
-              <div className="sf-caption-title">Your session, your tenancy</div>
-              <div className="sf-caption-sub">
-                Strict cross-tenant isolation, WebSocket origin validation, and cryptographic SIEM audit trails protect every device session.
-              </div>
-            </ArtPanel>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
-              {SECURITY_GUARDS.map(([title, desc]) => (
-                <div key={title} className="sf-glass" style={{ borderRadius: 12, padding: '12px 14px' }}>
-                  <div style={{ fontSize: 12, fontWeight: 700, color: '#67e8f9', marginBottom: 4 }}>{title}</div>
-                  <div style={{ fontSize: 12, color: '#94a3b8', lineHeight: 1.45 }}>{desc}</div>
-                </div>
-              ))}
-            </div>
-          </div>
+          <AuthShowcase mode="login" guards={SECURITY_GUARDS} />
         </div>
       </div>
-    </>
+    </div>
   );
 }

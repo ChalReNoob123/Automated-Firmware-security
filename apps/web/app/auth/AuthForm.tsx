@@ -11,9 +11,65 @@ import { triggerHaptic } from '../lib/xrControls';
 function CapsLockHint({ on }: { on: boolean }) {
   if (!on) return null;
   return (
-    <p role="status" style={{ color: '#fcd34d', fontSize: 12, margin: 0 }}>
-      ⚠ Caps Lock is active
+    <p role="status" className="sf-capslock-pill">
+      <span aria-hidden="true">▲</span> Caps Lock is active
     </p>
+  );
+}
+
+function FieldIcon({ kind }: { kind: 'org' | 'user' | 'mail' | 'lock' }) {
+  const props = {
+    width: 15,
+    height: 15,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.8,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true as const,
+    className: 'sf-field-icon',
+  };
+  if (kind === 'org') {
+    return (
+      <svg {...props}>
+        <rect x="4" y="4" width="16" height="16" rx="2.5" />
+        <path d="M9 9h2M13 9h2M9 13h2M13 13h2M10 20v-3h4v3" />
+      </svg>
+    );
+  }
+  if (kind === 'user') {
+    return (
+      <svg {...props}>
+        <circle cx="12" cy="8" r="3.6" />
+        <path d="M5.5 19.5c1.3-3.2 3.8-4.5 6.5-4.5s5.2 1.3 6.5 4.5" />
+      </svg>
+    );
+  }
+  if (kind === 'mail') {
+    return (
+      <svg {...props}>
+        <rect x="3" y="5" width="18" height="14" rx="2.5" />
+        <path d="M4 7l8 6 8-6" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...props}>
+      <rect x="5" y="11" width="14" height="9" rx="2.2" />
+      <path d="M8 11V7.5a4 4 0 0 1 8 0V11" />
+    </svg>
+  );
+}
+
+function GoogleEmblem() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+      <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+      <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
+      <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
+    </svg>
   );
 }
 
@@ -508,6 +564,10 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
   const checks = pwChecks(password);
   const strong = pwStrong(password);
   const strengthScore = checks.filter(Boolean).length;
+  const strengthLabel =
+    strengthScore >= 5 ? 'Hardware-Grade' : strengthScore >= 4 ? 'Strong' : strengthScore >= 3 ? 'Good' : strengthScore >= 1 ? 'Fair' : 'Enter Password';
+  const strengthColor =
+    strengthScore >= 5 ? '#34d399' : strengthScore >= 3 ? '#22d3ee' : strengthScore >= 1 ? '#f59e0b' : '#64748b';
 
   const googleReady = Boolean(oauthStatus?.google?.configured || oauthStatus?.google?.tokenSignInReady);
   const showOfficialGis = Boolean(googleTokenReady && !oauthStatus?.google?.configured && gisReady);
@@ -522,10 +582,8 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
           disabled={busy || oauthLoading !== null}
           onClick={() => void launchOAuth()}
         >
-          <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true">
-            <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.8-5.5 3.8-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.9 1.5l2.7-2.6C16.9 3.2 14.7 2.2 12 2.2 6.6 2.2 2.2 6.6 2.2 12s4.4 9.8 9.8 9.8c5.7 0 9.4-4 9.4-9.6 0-.7-.1-1.2-.2-1.7H12z" />
-          </svg>
-          <span>{oauthLoading === 'google' ? 'Connecting…' : mode === 'signup' ? 'Sign up with Google' : 'Continue with Google'}</span>
+          <GoogleEmblem />
+          <span>{oauthLoading === 'google' ? 'Connecting Google…' : mode === 'signup' ? 'Sign up with Google' : 'Continue with Google'}</span>
           {oauthStatus && (
             <span className={`sf-oauth-pill ${googleReady ? 'ready' : 'setup'}`}>
               {googleReady ? 'READY' : 'SETUP'}
@@ -539,60 +597,78 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
         </div>
       )}
       <div className="sf-oauth-divider">
-        <span>OR CONTINUE WITH PASSWORD</span>
+        <span>OR CONTINUE WITH CREDENTIALS</span>
       </div>
     </div>
   );
 
-  const pwInputRow = (autoComplete: string, placeholder: string) => (
-    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-      <input
-        className="sf-input"
-        style={{ flex: 1 }}
-        name="password"
-        aria-label="Password"
-        autoComplete={autoComplete}
-        type={showPw ? 'text' : 'password'}
-        placeholder={placeholder}
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-        onKeyUp={(e) => setCaps(e.getModifierState?.('CapsLock') ?? false)}
-      />
-      <button
-        type="button"
-        className="sf-btn"
-        style={{ padding: '8px 11px', fontSize: 11.5 }}
-        onClick={() => setShowPw((v) => !v)}
-        aria-label={showPw ? 'Hide password' : 'Show password'}
-      >
-        {showPw ? 'Hide' : 'Show'}
-      </button>
+  const pwInputRow = (autoComplete: string, placeholder: string, labelText = 'PASSWORD') => (
+    <div className="sf-field">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <label className="sf-field-label" htmlFor={`sf-pw-${mode}`}>
+          {labelText}
+        </label>
+        {mode === 'signup' && password.length > 0 && (
+          <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: 0.6, color: strengthColor }}>
+            {strengthLabel}
+          </span>
+        )}
+      </div>
+      <div className="sf-field-wrap">
+        <FieldIcon kind="lock" />
+        <input
+          id={`sf-pw-${mode}`}
+          className="sf-input sf-input-with-icon"
+          style={{ flex: 1, paddingRight: 64 }}
+          name="password"
+          aria-label="Password"
+          autoComplete={autoComplete}
+          type={showPw ? 'text' : 'password'}
+          placeholder={placeholder}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          onKeyUp={(e) => setCaps(e.getModifierState?.('CapsLock') ?? false)}
+        />
+        <button
+          type="button"
+          className="sf-pw-toggle"
+          onClick={() => setShowPw((v) => !v)}
+          aria-label={showPw ? 'Hide password' : 'Show password'}
+        >
+          {showPw ? 'Hide' : 'Show'}
+        </button>
+      </div>
     </div>
   );
 
   return (
     <motion.div initial={false} animate={{ opacity: 1, y: 0 }}>
-      <Card style={{ marginTop: 0, maxWidth: 480, borderColor: 'rgba(34,211,238,0.22)' }}>
-        <div style={{ display: 'flex', gap: 6, marginBottom: 16, padding: 4, borderRadius: 12, background: 'rgba(2,6,23,0.7)', border: '1px solid rgba(255,255,255,0.08)' }}>
-          <a
-            href="/login"
-            className={mode === 'login' ? 'sf-btn sf-btn-accent' : 'sf-btn'}
-            style={{ flex: 1, textAlign: 'center', fontSize: 12.5, padding: '8px 10px', border: mode === 'login' ? undefined : 'none', background: mode === 'login' ? undefined : 'transparent' }}
-          >
+      <Card
+        style={{
+          marginTop: 0,
+          maxWidth: 484,
+          position: 'relative',
+          overflow: 'hidden',
+          borderColor: mode === 'login' ? 'rgba(34,211,238,0.26)' : 'rgba(168,85,247,0.28)',
+          background: 'linear-gradient(165deg, rgba(15,23,42,0.88), rgba(2,6,23,0.92))',
+          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.09), 0 28px 64px -14px rgba(2,6,23,0.75), 0 0 42px -18px rgba(34,211,238,0.28)',
+        }}
+      >
+        <div className="sf-auth-vault-rim" aria-hidden="true" />
+        <div className="sf-auth-mode-tabs">
+          <a href="/login" className={mode === 'login' ? 'active' : ''}>
             Sign in
           </a>
-          <a
-            href="/signup"
-            className={mode === 'signup' ? 'sf-btn sf-btn-accent' : 'sf-btn'}
-            style={{ flex: 1, textAlign: 'center', fontSize: 12.5, padding: '8px 10px', border: mode === 'signup' ? undefined : 'none', background: mode === 'signup' ? undefined : 'transparent' }}
-          >
+          <a href="/signup" className={mode === 'signup' ? 'active' : ''}>
             Create workspace
           </a>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6, gap: 8 }}>
-          <h2 style={{ margin: 0, fontSize: 22 }}>{mode === 'login' ? 'Operator Sign In' : 'Claim Tenant Workspace'}</h2>
-          <Badge tone="cyan">MFA + OAUTH</Badge>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, gap: 8 }}>
+          <h2 style={{ margin: 0, fontSize: 23, fontWeight: 800, letterSpacing: -0.4 }}>
+            {mode === 'login' ? 'Operator Sign In' : 'Claim Tenant Workspace'}
+          </h2>
+          <Badge tone={mode === 'login' ? 'cyan' : 'violet'}>MFA + OAUTH</Badge>
         </div>
         {mode === 'login' && (
           <div className="sf-auth-steps" aria-label="Authentication steps">
@@ -601,7 +677,7 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
             <span className={recCodes ? 'active' : ''}>03 Workspace</span>
           </div>
         )}
-        <p style={{ color: '#94a3b8', fontSize: 13.5, margin: '0 0 16px', lineHeight: 1.5 }}>
+        <p style={{ color: '#94a3b8', fontSize: 13.5, margin: '0 0 16px', lineHeight: 1.55 }}>
           {mode === 'login'
             ? 'Authenticate via Google or password + hardware authenticator.'
             : 'Provision an isolated tenant org with Owner RBAC, TOTP 2FA, or instant Google provisioning.'}
@@ -612,76 +688,124 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
         {mode === 'signup' ? (
           <form
             method="post"
-            style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+            style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
             onSubmit={(e) => {
               e.preventDefault();
               if (!busy && strong) void signup();
             }}
           >
-            <input className="sf-input" name="orgName" aria-label="Organization name" placeholder="Organization name (e.g. Sentinel Labs)" value={orgName} onChange={(e) => setOrgName(e.target.value)} />
-            <input className="sf-input" name="username" aria-label="Username" autoComplete="username" placeholder="Username (letters, numbers, _ . -)" value={username} onChange={(e) => setUsername(e.target.value)} />
-            <input className="sf-input" name="email" aria-label="Email" autoComplete="email" placeholder="operator@company.com" value={email} onChange={(e) => setEmail(e.target.value)} />
-            {pwInputRow('new-password', 'Password (10+ chars, mixed case + symbol)')}
+            <div className="sf-field">
+              <label className="sf-field-label" htmlFor="sf-signup-org">
+                ORGANIZATION WORKSPACE
+              </label>
+              <div className="sf-field-wrap">
+                <FieldIcon kind="org" />
+                <input
+                  id="sf-signup-org"
+                  className="sf-input sf-input-with-icon"
+                  name="orgName"
+                  aria-label="Organization name"
+                  placeholder="Sentinel Labs"
+                  value={orgName}
+                  onChange={(e) => setOrgName(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="sf-field-row-2">
+              <div className="sf-field">
+                <label className="sf-field-label" htmlFor="sf-signup-user">
+                  OPERATOR HANDLE
+                </label>
+                <div className="sf-field-wrap">
+                  <FieldIcon kind="user" />
+                  <input
+                    id="sf-signup-user"
+                    className="sf-input sf-input-with-icon"
+                    name="username"
+                    aria-label="Username"
+                    autoComplete="username"
+                    placeholder="secops_lead"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="sf-field">
+                <label className="sf-field-label" htmlFor="sf-signup-email">
+                  WORK EMAIL
+                </label>
+                <div className="sf-field-wrap">
+                  <FieldIcon kind="mail" />
+                  <input
+                    id="sf-signup-email"
+                    className="sf-input sf-input-with-icon"
+                    name="email"
+                    aria-label="Email"
+                    autoComplete="email"
+                    placeholder="operator@company.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                  />
+                </div>
+              </div>
+            </div>
+            {pwInputRow('new-password', '10+ chars, mixed case + symbol', 'MASTER PASSWORD')}
             <CapsLockHint on={caps} />
 
             {/* Live strength bar + rule chips */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 4 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 5 }}>
               {[0, 1, 2, 3, 4].map((idx) => (
                 <div
                   key={idx}
                   style={{
                     height: 4,
                     borderRadius: 4,
-                    background:
-                      idx < strengthScore
-                        ? strengthScore >= 5
-                          ? '#34d399'
-                          : strengthScore >= 3
-                            ? '#22d3ee'
-                            : '#f59e0b'
-                        : 'rgba(255,255,255,0.08)',
-                    transition: 'background 0.2s ease',
+                    background: idx < strengthScore ? strengthColor : 'rgba(255,255,255,0.08)',
+                    boxShadow: idx < strengthScore ? `0 0 10px ${strengthColor}55` : 'none',
+                    transition: 'background 0.2s ease, box-shadow 0.2s ease',
                   }}
                 />
               ))}
             </div>
 
-            <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexWrap: 'wrap', gap: '4px 12px' }}>
+            <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               {PW_RULES.map(([label], i) => (
-                <li key={label} style={{ fontSize: 11.5, letterSpacing: 0.4, color: checks[i] ? '#6ee7b7' : '#64748b' }}>
-                  {checks[i] ? '✓' : '○'} {label}
+                <li key={label} className={`sf-pw-chip ${checks[i] ? 'ok' : ''}`}>
+                  <span>{checks[i] ? '✓' : '○'}</span> {label}
                 </li>
               ))}
             </ul>
-            <button className="sf-btn sf-btn-accent" type="submit" disabled={busy || !strong}>
-              {busy ? 'Creating workspace…' : 'Create isolated workspace'}
+            <button className="sf-btn sf-btn-accent" type="submit" disabled={busy || !strong} style={{ padding: '12px 16px', fontSize: 13.5, fontWeight: 700, marginTop: 2 }}>
+              {busy ? 'Creating workspace…' : 'Create isolated workspace →'}
             </button>
             {done && (
-              <p style={{ color: '#6ee7b7', fontSize: 13, margin: 0 }}>
-                {done} <a href="/login" style={{ color: '#22d3ee' }}>Sign in →</a>
+              <p className="sf-auth-success">
+                {done} <a href="/login" style={{ color: '#22d3ee', fontWeight: 700 }}>Sign in →</a>
               </p>
             )}
           </form>
         ) : inviteToken && tempToken === null ? (
           <form
             method="post"
-            style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+            style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
             onSubmit={(e) => {
               e.preventDefault();
               void acceptInvite();
             }}
           >
-            <p style={{ color: '#22d3ee', fontSize: 13, margin: 0 }}>Workspace invitation detected — choose your password to activate and enroll MFA.</p>
+            <p style={{ color: '#67e8f9', fontSize: 13, margin: 0, padding: '8px 12px', borderRadius: 10, background: 'rgba(34,211,238,0.08)', border: '1px solid rgba(34,211,238,0.24)' }}>
+              Workspace invitation detected — choose your password to activate and enroll MFA.
+            </p>
             {pwInputRow('new-password', 'Choose password (10+ chars, mixed)')}
             <CapsLockHint on={caps} />
-            <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexWrap: 'wrap', gap: '4px 12px' }}>
+            <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               {PW_RULES.map(([label], i) => (
-                <li key={label} style={{ fontSize: 11.5, letterSpacing: 0.4, color: checks[i] ? '#6ee7b7' : '#64748b' }}>
-                  {checks[i] ? '✓' : '○'} {label}
+                <li key={label} className={`sf-pw-chip ${checks[i] ? 'ok' : ''}`}>
+                  <span>{checks[i] ? '✓' : '○'}</span> {label}
                 </li>
               ))}
             </ul>
-            <button className="sf-btn sf-btn-accent" type="submit" disabled={busy || !strong}>
+            <button className="sf-btn sf-btn-accent" type="submit" disabled={busy || !strong} style={{ padding: '12px 16px', fontSize: 13.5, fontWeight: 700 }}>
               {busy ? 'Activating invite…' : 'Set password & enroll MFA'}
             </button>
             <button type="button" className="sf-btn" onClick={() => setInviteToken(null)}>
@@ -691,37 +815,52 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
         ) : tempToken === null ? (
           <form
             method="post"
-            style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+            style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
             onSubmit={(e) => {
               e.preventDefault();
               void login();
             }}
           >
-            <input className="sf-input" name="identifier" aria-label="Email or username" autoComplete="username" placeholder="Email or username" value={identifier} onChange={(e) => setIdentifier(e.target.value)} />
-            {pwInputRow('current-password', 'Password')}
+            <div className="sf-field">
+              <label className="sf-field-label" htmlFor="sf-login-id">
+                OPERATOR EMAIL OR USERNAME
+              </label>
+              <div className="sf-field-wrap">
+                <FieldIcon kind="user" />
+                <input
+                  id="sf-login-id"
+                  className="sf-input sf-input-with-icon"
+                  name="identifier"
+                  aria-label="Email or username"
+                  autoComplete="username"
+                  placeholder="operator@company.com"
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                />
+              </div>
+            </div>
+            {pwInputRow('current-password', 'Enter operator password', 'PASSWORD')}
             <CapsLockHint on={caps} />
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#94a3b8', cursor: 'pointer' }}>
+            <label className="sf-remember-row">
               <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} style={{ accentColor: '#22d3ee' }} />
-              Stay signed in for 30 days
+              <span>Keep device trusted for 30 days</span>
             </label>
-            <button className="sf-btn sf-btn-accent" type="submit" disabled={busy}>
+            <button className="sf-btn sf-btn-accent" type="submit" disabled={busy} style={{ padding: '12px 16px', fontSize: 13.5, fontWeight: 700 }}>
               {busy ? 'Verifying credentials…' : 'Continue to 2FA →'}
             </button>
-            <button className="sf-btn" type="button" onClick={() => void launchSso()} disabled={busy}>
+            <button className="sf-btn" type="button" onClick={() => void launchSso()} disabled={busy} style={{ fontSize: 12.5 }}>
               Enterprise SAML / OIDC SSO
             </button>
           </form>
         ) : recCodes ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <b style={{ color: '#fff', fontSize: 14 }}>Save your single-use recovery codes.</b>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <b style={{ color: '#fff', fontSize: 14.5 }}>Save your single-use recovery codes.</b>
             <p style={{ color: '#94a3b8', fontSize: 13, margin: 0, lineHeight: 1.55 }}>
               Shown <b style={{ color: '#fcd34d' }}>once only</b> — store them safely in your password manager.
             </p>
-            <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 12, padding: 12, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+            <div className="sf-glass sf-recovery-grid" onPointerMove={glassGlow}>
               {recCodes.map((c) => (
-                <code key={c} style={{ color: '#a5f3fc', fontSize: 12.5, letterSpacing: 1 }}>
-                  {c}
-                </code>
+                <code key={c}>{c}</code>
               ))}
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
@@ -732,7 +871,7 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
                 Download .txt
               </button>
             </div>
-            <button className="sf-btn sf-btn-accent" type="button" onClick={() => router.push(nextTarget)}>
+            <button className="sf-btn sf-btn-accent" type="button" onClick={() => router.push(nextTarget)} style={{ padding: '12px 16px', fontWeight: 700 }}>
               Saved — enter workspace →
             </button>
           </div>
@@ -741,14 +880,14 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
             <p role="status" style={{ color: '#fcd34d', fontSize: 13, margin: 0, lineHeight: 1.55 }}>
               {recNote}
             </p>
-            <button className="sf-btn sf-btn-accent" type="button" onClick={() => router.push(nextTarget)}>
+            <button className="sf-btn sf-btn-accent" type="button" onClick={() => router.push(nextTarget)} style={{ padding: '12px 16px', fontWeight: 700 }}>
               Enter workspace →
             </button>
           </div>
         ) : (
           <form
             method="post"
-            style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+            style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
             onSubmit={(e) => {
               e.preventDefault();
               if (useRec) void verifyRecovery();
@@ -774,7 +913,7 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
             {useRec ? (
               <input
                 ref={recRef}
-                className="sf-input"
+                className="sf-input sf-otp-input"
                 name="recoveryCode"
                 aria-label="Recovery code"
                 placeholder="XXXXX-XXXXX"
@@ -782,16 +921,16 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
                 maxLength={12}
                 value={rec}
                 onChange={(e) => setRec(e.target.value)}
-                style={{ letterSpacing: 3, textAlign: 'center', fontSize: 17, textTransform: 'uppercase' }}
+                style={{ letterSpacing: 3, fontSize: 17, textTransform: 'uppercase' }}
               />
             ) : (
               <input
                 ref={codeRef}
-                className="sf-input"
+                className="sf-input sf-otp-input"
                 name="code"
                 aria-label="Two-factor code"
                 autoComplete="one-time-code"
-                placeholder="123456"
+                placeholder="• • • • • •"
                 inputMode="numeric"
                 maxLength={6}
                 value={code}
@@ -803,19 +942,18 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
                     void verify(v);
                   }
                 }}
-                style={{ letterSpacing: 6, textAlign: 'center', fontSize: 20 }}
               />
             )}
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#94a3b8', cursor: 'pointer' }}>
+            <label className="sf-remember-row">
               <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} style={{ accentColor: '#22d3ee' }} />
-              Stay signed in for 30 days
+              <span>Keep device trusted for 30 days</span>
             </label>
             {useRec ? (
-              <button className="sf-btn sf-btn-accent" type="submit" disabled={busy || rec.trim().length < 6}>
+              <button className="sf-btn sf-btn-accent" type="submit" disabled={busy || rec.trim().length < 6} style={{ padding: '12px 16px', fontWeight: 700 }}>
                 {busy ? 'Checking code…' : 'Use recovery code'}
               </button>
             ) : (
-              <button className="sf-btn sf-btn-accent" type="submit" disabled={busy || code.length !== 6}>
+              <button className="sf-btn sf-btn-accent" type="submit" disabled={busy || code.length !== 6} style={{ padding: '12px 16px', fontWeight: 700 }}>
                 {busy ? 'Verifying…' : 'Verify + Enter Workspace'}
               </button>
             )}
@@ -899,7 +1037,7 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
             )}
           </div>
         )}
-        {err && <p role="alert" style={{ color: '#f87171', fontSize: 13, margin: '10px 0 0' }}>{err}</p>}
+        {err && <p role="alert" className="sf-auth-error">{err}</p>}
       </Card>
     </motion.div>
   );
