@@ -9,13 +9,17 @@ const API_ORIGIN = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 const WS_ORIGIN = API_ORIGIN.replace(/^http/i, 'ws');
 
 const scriptEval = process.env.NODE_ENV === 'production' ? '' : " 'unsafe-eval'";
+const devConnectOrigins =
+  process.env.NODE_ENV === 'production'
+    ? ''
+    : ' http://localhost:4000 http://localhost:4001 http://127.0.0.1:4000 http://127.0.0.1:4001 ws://localhost:4000 ws://localhost:4001 ws://127.0.0.1:4000 ws://127.0.0.1:4001 ws://localhost:3005 ws://127.0.0.1:3005 ws://localhost:3006 ws://127.0.0.1:3006';
 
 const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${scriptEval} https://accounts.google.com/gsi/client`,
   "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style", // the design system styles elements inline
   "img-src 'self' data: blob: https://lh3.googleusercontent.com https://avatars.githubusercontent.com",
-  `connect-src 'self' ${API_ORIGIN} ${WS_ORIGIN} https://accounts.google.com https://oauth2.googleapis.com http://localhost:4000 http://localhost:4001 http://127.0.0.1:4000 http://127.0.0.1:4001 ws://localhost:4000 ws://localhost:4001 ws://127.0.0.1:4000 ws://127.0.0.1:4001 ws://localhost:3005 ws://127.0.0.1:3005 ws://localhost:3006 ws://127.0.0.1:3006`,
+  `connect-src 'self' ${API_ORIGIN} ${WS_ORIGIN} https://accounts.google.com https://oauth2.googleapis.com${devConnectOrigins}`,
   "frame-src 'self' https://accounts.google.com",
   "font-src 'self' data:",
   "object-src 'none'",

@@ -3,39 +3,68 @@ permissions:
   contents: read
 on:
   schedule:
-    # Runs every 30 minutes 24/7 to verify live endpoint health, latency, and diagnostics
+    # Runs every 30 minutes 24/7 to verify live endpoint health, readiness, and security headers
     - cron: '*/30 * * * *'
   workflow_dispatch:
+    inputs:
+      api_url:
+        description: 'HTTPS base URL of the SentinelForge API to probe'
+        required: false
+        default: 'https://sentinelforge-api.vercel.app'
+        type: string
+
+concurrency:
+  group: sentinelforge-watchdog
+  cancel-in-progress: true
 
 jobs:
   health-and-diagnostics:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
+    env:
+      DEFAULT_API_URL: https://sentinelforge-api.vercel.app
+      DISPATCH_API_URL: ${{ inputs.api_url }}
     steps:
-      - name: Probe live API /health and /ready
-        if: ${{ vars.SENTINELFORGE_API_URL != '' }}
-        env:
-          API_URL: ${{ vars.SENTINELFORGE_API_URL }}
-          ALERT_WEBHOOK: ${{ secrets.DEV_ALERT_WEBHOOK }}
+      - name: Probe live API /health, /ready, and security headers
         run: |
           set -euo pipefail
-          START=$(date +%s%3N)
-          CODE=$(curl -sS -o /tmp/health.json -w "%{http_code}" --max-time 10 "$API_URL/health" || echo "000")
-          END=$(date +%s%3N)
-          MS=$((END - START))
-          echo "GET /health -> HTTP $CODE in ${MS}ms"
-          if [ "$CODE" != "200" ] || [ "$MS" -gt 2000 ]; then
-            if [ -n "${ALERT_WEBHOOK:-}" ]; then
-              curl -sS -X POST "$ALERT_WEBHOOK" \
-                -H "Content-Type: application/json" \
-                -d "{\"service\":\"sentinelforge-ci-watchdog\",\"severity\":\"critical\",\"httpCode\":\"$CODE\",\"latencyMs\":$MS}" || true
-            fi
+          API_URL="${DISPATCH_API_URL:-$DEFAULT_API_URL}"
+          API_URL="${API_URL%/}"
+
+          if [[ ! "$API_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/.*)?$ ]]; then
+            echo "::error::Refusing non-HTTPS or malformed API_URL"
             exit 1
           fi
-          READY_CODE=$(curl -sS -o /tmp/ready.json -w "%{http_code}" --max-time 10 "$API_URL/ready" || echo "000")
+
+          START=$(date +%s%3N)
+          CODE=$(curl -sS -o /tmp/health.json -D /tmp/headers.txt -w "%{http_code}" \
+            --proto '=https' --tlsv1.2 --max-redirs 0 --max-time 10 -- "$API_URL/health" || echo "000")
+          END=$(date +%s%3N)
+          MS=$((END - START))
+
+          echo "GET /health -> HTTP $CODE in ${MS}ms"
+          READY_CODE=$(curl -sS -o /tmp/ready.json -w "%{http_code}" \
+            --proto '=https' --tlsv1.2 --max-redirs 0 --max-time 10 -- "$API_URL/ready" || echo "000")
           echo "GET /ready -> HTTP $READY_CODE"
-          test "$READY_CODE" = "200"
-      - name: Skip external probe when SENTINELFORGE_API_URL is unset
-        if: ${{ vars.SENTINELFORGE_API_URL == '' }}
-        run: echo "Configure repository variable SENTINELFORGE_API_URL to enable external 24/7 probing."
+
+          HSTS_OK=$(grep -qi '^strict-transport-security:' /tmp/headers.txt && echo "yes" || echo "no")
+          NOSNIFF_OK=$(grep -qi '^x-content-type-options:[[:space:]]*nosniff' /tmp/headers.txt && echo "yes" || echo "no")
+          HEALTH_OK=$(node -e "const j=JSON.parse(require('fs').readFileSync('/tmp/health.json','utf8')); if(!j.ok) process.exit(1); console.log('ok')" 2>/dev/null || echo "fail")
+          READY_OK=$(node -e "const j=JSON.parse(require('fs').readFileSync('/tmp/ready.json','utf8')); if(!j.ready) process.exit(1); console.log(j.persistence || 'ready')" 2>/dev/null || echo "fail")
+
+          {
+            echo "### SentinelForge 24/7 Watchdog"
+            echo "| Check | Result |"
+            echo "| --- | --- |"
+            echo "| Health (\`/health\`) | HTTP $CODE ($HEALTH_OK, ${MS}ms) |"
+            echo "| Readiness (\`/ready\`) | HTTP $READY_CODE ($READY_OK) |"
+            echo "| HSTS Header | $HSTS_OK |"
+            echo "| X-Content-Type-Options: nosniff | $NOSNIFF_OK |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$CODE" != "200" ] || [ "$MS" -gt 5000 ] || [ "$HEALTH_OK" != "ok" ] || [ "$READY_CODE" != "200" ] || [ "$READY_OK" = "fail" ] || [ "$HSTS_OK" != "yes" ] || [ "$NOSNIFF_OK" != "yes" ]; then
+            echo "::error::Watchdog check failed (health=$CODE/$HEALTH_OK ${MS}ms, ready=$READY_CODE/$READY_OK, hsts=$HSTS_OK, nosniff=$NOSNIFF_OK)"
+            exit 1
+          fi

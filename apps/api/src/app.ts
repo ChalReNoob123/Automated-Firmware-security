@@ -26,6 +26,7 @@ import { dbHealth } from './store.js';
 dotenv.config();
 
 export const app = express();
+app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(helmet({ crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' } }));
 // Content Security Policy — strict, no inline scripts, only same-origin resources.
@@ -37,6 +38,7 @@ app.use((_req, res, next) => {
   );
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+  res.setHeader('Cache-Control', 'no-store');
   next();
 });
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? 'http://localhost:3005,http://localhost:3006,http://localhost:4173,http://localhost:5173,http://127.0.0.1:3005,http://127.0.0.1:3006')
@@ -77,7 +79,8 @@ app.use((req, _res, next) => {
 // Observability: every response carries X-Request-Id; one log line per request
 // with latency. Feed these to any log shipper — no agent required.
 app.use((req, res, next) => {
-  const id = (req.headers['x-request-id'] as string) || crypto.randomUUID().slice(0, 8);
+  const rawId = typeof req.headers['x-request-id'] === 'string' ? req.headers['x-request-id'] : '';
+  const id = /^[a-zA-Z0-9_-]{1,64}$/.test(rawId) ? rawId : crypto.randomUUID().slice(0, 8);
   (req as unknown as { reqId: string }).reqId = id;
   res.setHeader('x-request-id', id);
   const start = Date.now();
