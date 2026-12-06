@@ -1,21 +1,46 @@
 import { SignupCanvas } from '../canvases';
 import { PageHeader } from '../motionKit';
-import ArtPanel from '../ArtPanel';
 import AuthForm from '../auth/AuthForm';
+import AuthShowcase, { type AuthGuardItem } from '../auth/AuthShowcase';
 import BrandLogo from '../components/BrandLogo';
 
-const PROVISIONING_SPECS = [
-  ['Isolated Multi-Tenant Org', 'Separate PostgreSQL & memory partitions scoped by orgId.'],
-  ['Hardware-Grade Password + MFA', 'bcrypt work factor + mandatory TOTP + 10 recovery codes.'],
-  ['Instant OAuth Provisioning', 'Sign up cleanly with verified Google identity.'],
-  ['24/7 Watchdog & SIEM Ready', 'Every tenant action streams to tamper-evident SHA-256 chains.'],
-] as const;
+const PROVISIONING_SPECS: readonly AuthGuardItem[] = [
+  {
+    id: 'partition',
+    icon: 'partition',
+    title: 'Isolated Multi-Tenant Org',
+    metric: 'ORG PARTITIONED',
+    desc: 'Separate PostgreSQL & workspace partitions scoped strictly by verified orgId.',
+  },
+  {
+    id: 'mfa',
+    icon: 'mfa',
+    title: 'Hardware-Grade Password + MFA',
+    metric: 'TOTP + 10 CODES',
+    desc: 'High-effort scrypt/bcrypt credentials + mandatory TOTP + 10 single-use recovery codes.',
+  },
+  {
+    id: 'google',
+    icon: 'google',
+    title: 'Instant OAuth Provisioning',
+    metric: 'GOOGLE VERIFIED',
+    desc: 'Claim and provision your workspace cleanly with verified Google identity.',
+  },
+  {
+    id: 'siem',
+    icon: 'siem',
+    title: '24/7 Watchdog & SIEM Ready',
+    metric: 'SHA-256 LEDGER',
+    desc: 'Every tenant action streams to tamper-evident hash-chained cryptographic audit logs.',
+  },
+];
 
 export default function SignupPage() {
   return (
-    <>
+    <div className="sf-auth-shell">
       <SignupCanvas />
-      <div className="sf-page" style={{ maxWidth: 1200, paddingTop: 28 }}>
+      <div className="sf-auth-aura sf-auth-aura-violet" aria-hidden="true" />
+      <div className="sf-page" style={{ maxWidth: 1220, paddingTop: 24, paddingBottom: 40, width: '100%' }}>
         <header className="sf-auth-topbar">
           <a href="/?preview=1" style={{ textDecoration: 'none' }} aria-label="SentinelForge overview">
             <BrandLogo size={40} />
@@ -24,7 +49,7 @@ export default function SignupPage() {
             <span>
               <i /> TENANT ORG ISOLATION
             </span>
-            <span>BCRYPT + MFA</span>
+            <span>SCRYPT + MFA</span>
             <span>SIEM CHAIN</span>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -47,30 +72,14 @@ export default function SignupPage() {
               title="Claim your workspace."
               sub="Create an isolated PostgreSQL workspace with Owner RBAC, TOTP 2FA, and OAuth."
             />
-            <div style={{ marginTop: 14 }}>
+            <div style={{ marginTop: 16 }}>
               <AuthForm mode="signup" />
             </div>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <ArtPanel variant="holo" height={340} className="sf-auth-art">
-              <div className="sf-caption-eyebrow">DIGITAL TWIN STANDBY</div>
-              <div className="sf-caption-title">The twin awaits your first device</div>
-              <div className="sf-caption-sub">
-                Provision your workspace, verify hardware attestations, and analyze binaries with decompression-bomb & backdoor defenses.
-              </div>
-            </ArtPanel>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
-              {PROVISIONING_SPECS.map(([title, desc]) => (
-                <div key={title} className="sf-glass" style={{ borderRadius: 12, padding: '12px 14px' }}>
-                  <div style={{ fontSize: 12, fontWeight: 700, color: '#c4b5fd', marginBottom: 4 }}>{title}</div>
-                  <div style={{ fontSize: 12, color: '#94a3b8', lineHeight: 1.45 }}>{desc}</div>
-                </div>
-              ))}
-            </div>
-          </div>
+          <AuthShowcase mode="signup" guards={PROVISIONING_SPECS} />
         </div>
       </div>
-    </>
+    </div>
   );
 }
