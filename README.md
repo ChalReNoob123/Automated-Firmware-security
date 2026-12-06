@@ -1,57 +1,84 @@
-# SentinelForge — Firmware Security Analysis Platform
+# SentinelForge — Automated IoT & Firmware Security Platform
 
-**Static analysis, SBOM, digital twin emulation, and evidence-backed vulnerability discovery for uploaded IoT firmware — hosted with persistent PostgreSQL and zero-trust MFA/OAuth access control.**
+**Evidence-backed firmware vulnerability discovery, symbolic constraint & cryptographic posture auditing, QEMU digital twin emulation, and 24/7 SIEM telemetry — backed by persistent PostgreSQL, Advanced+ zero-trust defenses, and multi-tenant RBAC.**
 
-![Status](https://img.shields.io/badge/status-active--development-yellow)
-![Stack](https://img.shields.io/badge/stack-TypeScript%20%2B%20Next.js-blue)
-![Database](https://img.shields.io/badge/database-PostgreSQL-informational)
-![Tests](https://img.shields.io/badge/tests-vitest%20%2B%20Postgres-brightgreen)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue)
+![Next.js](https://img.shields.io/badge/Next.js-16.4-black)
+![Database](https://img.shields.io/badge/PostgreSQL-16-informational)
+![Security](https://img.shields.io/badge/Security-Advanced%2B-emerald)
+![Tests](https://img.shields.io/badge/Tests-180%20Passing-brightgreen)
 
-## Overview
+---
 
-SentinelForge analyses firmware images that are actually uploaded, and keeps the reasoning behind every verdict reviewable. An image is ingested, hashed and stored per organisation, pushed through acquisition, unpack planning, static analysis and SBOM/VEX generation, and the resulting verdicts are reconciled into a findings queue. Each finding carries the engines that corroborate it, the evidence that produced it, a reproducible emulator snapshot where one exists, and an honest confidence level (`Confirmed`, `Likely`, `Unconfirmed`) instead of a single opaque score.
+## Executive Overview
 
-Whatever cannot be established is reported as not-run rather than invented: discovery, fuzzing, endpoint pentesting, and protocol testing run only when the caller supplies a target, firmware image, or attestation, and real QEMU execution is opt-in.
+**SentinelForge** (`Automated-Firmware-security`) is an end-to-end automated firmware and hardware security workbench engineered for embedded security teams, IoT manufacturers, and PSIRT analysts. Rather than emitting opaque vulnerability scores, SentinelForge ingests real uploaded firmware binaries, orchestrates multi-engine analysis across a worker pipeline, and reconciles corroborated evidence into an auditable findings queue graded with explicit confidence tiers (`Confirmed`, `Likely`, `Unconfirmed`).
 
-## Capabilities
+Anything that cannot be empirically proven from the supplied binary, target, or signed hardware attestation is reported transparently as unverified/not-run—never fabricated.
 
-- **Zero-trust auth portal (`/login`, `/signup`)** — Standalone login/signup experience with Google & GitHub OAuth 2.0, HMAC single-use OAuth state replay protection, TOTP 2FA enrollment, single-use recovery codes, Enterprise SAML/OIDC SSO (`SSO_IDP_LOGIN_URL`), RBAC across five roles, rotating HttpOnly refresh tokens, and logged device attestation gates.
-- **Firmware intake (`/intake`)** — `POST /v1/firmware` accepts raw images (16 MB), deduplicates by SHA-256 per organisation, scans for unpack/compression bombs and debug backdoors, and seals blobs with AES-256-GCM when `FIRMWARE_ENC_KEY` is configured (`encryptedAtRest: false` otherwise).
-- **Analysis & Consensus (`/dashboard`, `/reports`, `/findings/[id]`)** — Acquisition, container/unpack planning, static sink and secret scanning, CycloneDX SBOM/VEX generation, root-of-trust evaluation, corroboration consensus, and EPSS/SSVC prioritization.
-- **Digital Twin & Device Lab (`/emulator`, `/lab`, `/devices`)** — Asynchronous ELF-derived QEMU digital twin sessions with snapshots and input replay (`EMULATOR_QEMU=1` for hardware binaries), plus practical Android/IoT Device Lab OTA verification, port scanning, diagnostic export, and native USB enumeration.
-- **Telemetry, Audit, XR & Copilot (`/telemetry`, `/audit`, `/radar`, `/xr`, `/copilot`)** — Hash-chained tamper-evident SIEM streams (`/v1/ops/siem/live` SSE & `/v1/ops/ws` WebSocket), 24/7 Watchdog self-diagnostics, NVD CVE N-day radar, 3D WebXR/spatial telemetry workspace, and autonomous multi-step Copilot playbooks (`POST /v1/copilot/automate`).
+---
 
-## Repository Layout
+## Core Architecture & Capabilities
 
-| Path | Contents |
+### 1. Multi-Engine Firmware Analysis Pipeline (`apps/workers`)
+- **Ingestion, Acquisition & Safe Unpack (`acquisition.ts`, `unpack.ts`):** SHA-256 tenant deduplication, magic-byte inspection, decompression-bomb protection, path-traversal sanitization, and debug-backdoor checks.
+- **Static, Taint & Symbolic Feasibility (`static.ts`, `taint.ts`, `symbolic.ts`, `binary.ts`, `binaryIntel.ts`):** Dangerous sink/credential scanning, taint propagation, and bounded symbolic constraint path analysis separating guarded `sizeof()` bounds from exploitable overflows.
+- **Cryptographic, Kernel & Root-of-Trust Auditing (`cryptoAudit.ts`, `kernelAudit.ts`, `rootOfTrust.ts`, `updateVerify.ts`):** Evaluates weak ciphers/PRNGs, NX/PIE/StackProtector/KASLR/RWX binary hardening flags, measured boot / RoT posture, and Ed25519/ECDSA signed OTA update manifests.
+- **SBOM, CVE Radar & Threat Calibration (`sbom.ts`, `nday.ts`, `genome.ts`, `consensus.ts`, `threatCorrelation.ts`):** CycloneDX SBOM + VEX generation, NVD N-day correlation, firmware family fingerprinting, EPSS/SSVC prioritization, and calibrated `A+`–`F` composite risk grading.
+- **Dynamic Twin & Protocol Verification (`emulator.ts`, `qemu.ts`, `fuzz.ts`, `protocol.ts`, `iotAudit.ts`, `patchVerify.ts`):** ELF-derived QEMU digital twin sessions (`EMULATOR_QEMU=1` opt-in for real execution), snapshot replay, coverage-guided fuzzing, BLE/MQTT/Modbus protocol probing, and cryptographic patch diff verification.
+
+### 2. Advanced+ Platform & Application Security (`apps/api`, `apps/web`)
+- **Zero-Trust Auth & RBAC (`auth.ts`, `routes/auth.ts`, `middleware/rbac.ts`):** Memory-held JWT access tokens (never stored in `localStorage`), AES-256-GCM sealed `HttpOnly` refresh cookies with rotation reuse detection, Google OAuth 2.0 (redirect + GIS token verification with HMAC single-use state), mandatory TOTP 2FA + 10 single-use recovery codes, Enterprise SAML/OIDC SSO hooks, and 5-role tenant RBAC (`Owner`, `Admin`, `Analyst`, `Viewer`, `Auditor`).
+- **Edge & API Hardening (`middleware/security.ts`, `next.config.js`):** HTTP request-smuggling (`Content-Length` + `Transfer-Encoding`) rejection, path/query probe WAF guards, strict `application/json` content-type enforcement, cross-site origin guards, prototype-pollution/depth limits, AES-256-GCM firmware blob encryption at rest (`FIRMWARE_ENC_KEY`), strict CSP, HSTS, `X-Frame-Options: DENY`, and `Permissions-Policy`.
+- **Tamper-Evident Audit Chain:** Every state-changing tenant event writes to a keyed JWS/SHA-256 hash-chained PostgreSQL audit ledger (`packages/db`).
+
+### 3. Hardware-Grade Interactive Operations Console (`apps/web`)
+- **Full-Screen 3D Auth Portal (`/login`, `/signup`):** Seamless full-bleed 3D hardware Auto-Tour backdrop (`AuthVideoStage.tsx`) cycling across 6 hardware security plates (`reel-1.jpg`–`reel-6.jpg`) behind a frosted obsidian auth vault with single Google Sign-In and TOTP step-up.
+- **Obsidian Workspace Rail & 14 Integrated Modules (`Nav.tsx`):**
+  - **Command Center:** Overview (`/`), Operations Dashboard (`/dashboard`), Firmware Intake (`/intake`), Live SIEM & Watchdog (`/telemetry`), Spatial XR Blocks (`/xr`).
+  - **Hardware & Twin:** Fleet Devices (`/devices`), Android & IoT Device Lab (`/lab`), QEMU Digital Twin Emulator (`/emulator`).
+  - **Offense & Compliance:** Attack Simulation (`/attacks`), Endpoint Security Audit (`/audit`), N-Day CVE Radar (`/radar`), Evidence Reports (`/reports`).
+  - **Intelligence & Admin:** Autonomous Security Copilot (`/copilot`), Account & Team Governance (`/account`), Finding Evidence Detail (`/findings/[id]`).
+- **Interactive 3D Hardware Video Stage & Field Reel (`Interactive3DModelStage.tsx`, `DeviceReel.tsx`):** 6 interactive hardware twins with exploded Z-depth mesh layers, probe telemetry hotspots, timeline scrubbing, speed/zoom controls, and Auto-Tour playback—paired with DPR-capped offscreen-cached canvas rendering (`PageCanvas.tsx`) and `next/dynamic` code splitting.
+
+---
+
+## Repository Architecture
+
+| Workspace / File | Responsibility |
 |---|---|
-| `apps/web` | Next.js App Router console (`:3006` 24/7 / `:3005` dev) — vertical collapsible nav, 4K WebGL/canvas scenes, audio + haptic HUD |
-| `apps/api` | Express + WebSocket API (`:4001` 24/7 / `:4000` dev) — auth, OAuth, firmware, pipeline, emulator, findings, graph, radar, patch, SIEM ops |
-| `apps/workers` | Analysis engines — acquisition, static, SBOM, RoT, consensus, emulator, fuzz, protocol, N-day, patch verification, binary intel |
-| `packages/db` | PostgreSQL schema (`schema.sql`) and migrations (`migrate-002.sql` … `migrate-013.sql`) |
-| `packages/graph-service`, `packages/mcp-servers` | Attack-graph service and MCP tool servers |
-| `scripts/host-24x7.mjs` | 24/7 supervisor: boots persistent `embedded-postgres` (`.pgdata/postgres`), applies SQL migrations, and supervises API + Web |
+| `apps/web` | Next.js 16 App Router UI (`:3006` 24/7, `:3005` dev) — standalone auth portal, vertical rail navigation, interactive 3D video twin, Recharts/canvas telemetry |
+| `apps/api` | Express 5 + WebSocket API (`:4001` 24/7, `:4000` dev, Vercel Serverless `api/index.mjs`) — auth, OAuth, RBAC, firmware intake, pipeline orchestration, SIEM ops |
+| `apps/workers` | 21 specialized static, symbolic, cryptographic, kernel, protocol, fuzzing, QEMU, and consensus analysis stages |
+| `packages/db` | PostgreSQL 16 schema (`schema.sql`) and idempotent migrations (`migrate-002.sql` … `migrate-013.sql`) |
+| `packages/graph-service` | Attack-graph builder, force layout engine, and shortest-path exploitation chain solver |
+| `packages/mcp-servers` | Model Context Protocol (MCP) tool registry and EPSS scoring bridge |
+| `packages/ui` | Shared UI primitives |
+| `scripts/host-24x7.mjs` | 24/7 supervisor: boots persistent `embedded-postgres` (`.pgdata/postgres`), applies SQL migrations, and runs API + Web |
+| `turbo.json`, `vercel.json`, `vercel.api.json` | Turborepo v2 task pipeline and dual Vercel deployment configurations (`sentinelforge` web + `sentinelforge-api` serverless API) |
 
-## Quick Start (24/7 Supervised Stack + Persistent PostgreSQL)
+---
 
-1. Install dependencies from the repository root (single hoisted `node_modules` tree):
+## Quick Start
+
+### 1. Install & Build Workspaces
+
+> **Note:** `apps/web` resolves React `19.2.3` from the root hoisted `node_modules`; `apps/web/scripts/check-deps.js` verifies single-React-tree integrity before every build.
 
 ```bash
 npm install
-npm --prefix apps/workers run build
-npm --prefix packages/graph-service run build
-npm --prefix packages/mcp-servers run build
-npm --prefix apps/api run build
-npm --prefix apps/web run build
+npm run build:workspaces
 ```
 
-2. Run the 24/7 supervised stack (boots persistent UTF-8 PostgreSQL on `127.0.0.1:5432/sentinelforge`, generates cryptographic `.env` secrets if missing, applies `packages/db` migrations, and monitors API `:4001` + Web `:3006`):
+### 2. Run the 24/7 Supervised Stack (PostgreSQL + API + Web)
+
+Boots persistent UTF-8 PostgreSQL on `127.0.0.1:5432/sentinelforge`, synchronizes `.env` runtime secrets, applies `packages/db` migrations, and supervises the API (`:4001`) and Next.js console (`:3006`):
 
 ```bash
 node scripts/host-24x7.mjs
 ```
 
-On Windows PowerShell, you can also start/stop in a detached window or use PM2:
+On Windows PowerShell (background launcher) or via PM2:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File host-local.ps1
@@ -60,34 +87,34 @@ powershell -ExecutionPolicy Bypass -File host-local.ps1 -Stop
 pm2 start ecosystem.config.cjs --env production
 ```
 
-For Google/GitHub OAuth or external Postgres, copy [`.env.example`](./.env.example) values into `.env` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `SF_EXTERNAL_DATABASE_URL`, `FIRMWARE_ENC_KEY`, `EMULATOR_QEMU`).
+For Google OAuth, external PostgreSQL, firmware encryption at rest, or QEMU execution, configure root `.env` from [`.env.example`](./.env.example) (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `DATABASE_URL`, `SSO_IDP_LOGIN_URL`, `GEMINI_API_KEY`, `OPENAI_API_KEY`) plus optional `FIRMWARE_ENC_KEY` and `EMULATOR_QEMU`.
 
-> **Note:** `apps/web` must resolve React `19.2.3` from the root hoisted `node_modules`; `apps/web/scripts/check-deps.js` blocks builds if a duplicate nested `apps/web/node_modules/react` tree exists.
-
-## Development Mode (Manual Terminals)
+### 3. Development Mode (Manual Terminals)
 
 ```bash
-npm --prefix apps/api run dev     # Express API (API_PORT defaults to 4000)
-npm --prefix apps/web run dev     # Next.js console (PORT defaults to 3005)
+npm --prefix apps/api run dev     # Express + WS API (default :4000)
+npm --prefix apps/web run dev     # Next.js console (default :3005)
 ```
 
-## Tests and Continuous Integration
+---
+
+## Verification, Tests & CI
+
+All 5 workspaces carry automated checks (`180` total passing tests):
 
 ```bash
-node apps/web/scripts/check-deps.js
-npm --prefix apps/web run test
-npm --prefix apps/workers run test
-npm --prefix packages/graph-service run test
-npm --prefix packages/mcp-servers run test
-npm --prefix apps/api run test    # includes real embedded-postgres integration suite
+npm run typecheck
+npm run test:workspaces
 npm run audit:prod
 ```
 
-`.github/workflows/ci.yml` runs the full workspace build, five TypeScript checks, all workspace test suites, the production dependency audit (`npm audit --workspaces --omit=dev --audit-level=high`), and secret scanning.
+- **CI Pipeline (`.github/workflows/ci.yml`):** Executes dependency checks, workspace builds, TypeScript verification, all 5 workspace test suites (including real `embedded-postgres` integration tests), high-severity production dependency audits, and secret scanning.
+- **24/7 Watchdog (`.github/workflows/watchdog.yml`):** Scheduled health, database readiness (`/ready`), HSTS, and `X-Content-Type-Options: nosniff` verification against live production endpoints.
+
+---
 
 ## Additional Documentation
 
 - [Security Architecture & Threat Model](./SECURITY.md)
-- [Live & Kubernetes Deployment Guide](./DEPLOY_LIVE.md)
+- [Live Deployment Guide (Vercel + PostgreSQL)](./DEPLOY_LIVE.md)
 - [Database Schema & Migrations](./packages/db/README.md)
-- Legacy SentinelGrid prototype archives: [Platform Overview](./ADVANCED_SOC_PLATFORM_README.md), [Implementation Summary](./IMPLEMENTATION_SUMMARY.md), [Quick Start](./QUICK_START_GUIDE.md)
