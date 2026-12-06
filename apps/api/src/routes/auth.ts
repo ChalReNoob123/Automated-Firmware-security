@@ -607,43 +607,34 @@ function readLiveOAuthEnv(key: string): string {
 
 function signOAuthState(provider: OAuthProvider, mode: 'login' | 'signup', nextPath = '/dashboard'): string {
   const jti = `oauth_${randomBytes(12).toString('hex')}`;
-  const safeNext = Buffer.from(sanitizeNextPath(nextPath), 'utf8').toString('base64url');
-  const payload = `${jti}:${provider}:${mode}:${Date.now()}:${safeNext}`;
-  const sig = createHmac('sha256', OAUTH_STATE_KEY).update(payload).digest('hex').slice(0, 32);
-  return `${Buffer.from(payload, 'utf8').toString('base64url')}.${sig}`;
+  return jwt.sign(
+    { jti, provider, mode, next: sanitizeNextPath(nextPath) },
+    OAUTH_STATE_KEY,
+    { expiresIn: '10m', issuer: 'sentinelforge-oauth', algorithm: 'HS256' }
+  );
 }
 
 async function consumeOAuthState(
   raw: string,
   expectedProvider: OAuthProvider
 ): Promise<{ mode: 'login' | 'signup'; next: string } | null> {
-  const parts = raw.split('.');
-  if (parts.length !== 2) return null;
-  const [b64, sig] = parts;
-  let payload = '';
+  if (!raw) return null;
+  let claims: { jti?: string; provider?: string; mode?: string; next?: string };
   try {
-    payload = Buffer.from(b64, 'base64url').toString('utf8');
+    claims = jwt.verify(raw, OAUTH_STATE_KEY, {
+      issuer: 'sentinelforge-oauth',
+      algorithms: ['HS256'],
+    }) as { jti?: string; provider?: string; mode?: string; next?: string };
   } catch {
     return null;
   }
-  const expectedSig = createHmac('sha256', OAUTH_STATE_KEY).update(payload).digest('hex').slice(0, 32);
-  if (sig.length !== expectedSig.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) return null;
-  const [jti, provider, mode, tsRaw, nextB64] = payload.split(':');
-  const ts = Number(tsRaw);
-  if (!jti || provider !== expectedProvider || (mode !== 'login' && mode !== 'signup') || !Number.isFinite(ts) || Date.now() - ts > 10 * 60_000) {
+  const { jti, provider, mode } = claims;
+  if (!jti || provider !== expectedProvider || (mode !== 'login' && mode !== 'signup')) {
     return null;
   }
   if (await isAccessRevoked(jti)) return null;
   await revokeAccess(jti, Date.now() + 10 * 60_000);
-  let next = '/dashboard';
-  if (nextB64) {
-    try {
-      next = sanitizeNextPath(Buffer.from(nextB64, 'base64url').toString('utf8'));
-    } catch {
-      next = '/dashboard';
-    }
-  }
-  return { mode, next };
+  return { mode, next: sanitizeNextPath(claims.next) };
 }
 
 function oauthProviderConfig(provider: OAuthProvider) {
