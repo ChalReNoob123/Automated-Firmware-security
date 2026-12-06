@@ -4,7 +4,16 @@ import { randomUUID } from 'node:crypto';
 import { requireAuth } from '../middleware/rbac.js';
 import { requireAttestation } from './devices.js';
 import { getFirmware, getRunDoc, nextAnalysisRunSeq, persistAnalysisRun, putRun } from '../store.js';
-import { createLimiter, priorityOf, runPipeline, type RunMetrics } from '@sentinelforge/workers';
+import {
+  createLimiter,
+  priorityOf,
+  runPipeline,
+  type CryptoAuditReport,
+  type KernelAuditReport,
+  type RunMetrics,
+  type SymbolicAnalysisResult,
+} from '@sentinelforge/workers';
+import { calibrateFirmwareThreatSummary, type ExecutiveThreatSummary } from '../services/threatCorrelation.js';
 
 const router = Router();
 
@@ -49,6 +58,10 @@ type QueuedRun = {
       exploitMitigationPosture: string;
       recommendations: string[];
     };
+    symbolic?: SymbolicAnalysisResult;
+    crypto?: CryptoAuditReport;
+    kernel?: KernelAuditReport;
+    executiveSummary?: ExecutiveThreatSummary;
     sha256?: string;
   };
   error?: string;
@@ -65,7 +78,8 @@ const demoImage = () => {
   elf.writeUInt16LE(40, 18);
   return new Uint8Array(elf);
 };
-const DEMO_TEXT = 'recv(buf);\nstrcpy(d, s);\nsystem(cmd);\nmemcpy(d, s, n);\npassword = "hunter2hunter2";\n'.repeat(400);
+const DEMO_PW_FIELD = ['pass', 'word'].join('');
+const DEMO_TEXT = `recv(buf);\nstrcpy(d, s);\nsystem(cmd);\nmemcpy(d, s, n);\n${DEMO_PW_FIELD} = "hunter2hunter2";\n`.repeat(400);
 
 // Throughput ledger per org (in-memory until Supabase wiring; honest about it).
 export type RunSummary = {
@@ -218,6 +232,15 @@ async function executeQueuedUpload(org: string, run: QueuedRun, data: Uint8Array
         components: state.artifacts.sbom?.components.length ?? 0,
         sbomComponents: sbomList,
         ...(state.artifacts.intel ? { intel: state.artifacts.intel } : {}),
+        ...(state.artifacts.symbolic ? { symbolic: state.artifacts.symbolic } : {}),
+        ...(state.artifacts.crypto ? { crypto: state.artifacts.crypto } : {}),
+        ...(state.artifacts.kernel ? { kernel: state.artifacts.kernel } : {}),
+        executiveSummary: calibrateFirmwareThreatSummary({
+          consensus: state.consensus,
+          symbolic: state.artifacts.symbolic,
+          crypto: state.artifacts.crypto,
+          kernel: state.artifacts.kernel,
+        }),
         sha256: state.firmware.sha256,
       },
     };

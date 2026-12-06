@@ -20,6 +20,7 @@ import qualityRoutes from './routes/quality.js';
 import securityOpsRoutes from './routes/securityOps.js';
 import { recordRequestSample } from './services/watchdog.js';
 import { requireAuth } from './middleware/rbac.js';
+import { createOriginGuard, enforceJsonContentType, pathAndHeaderGuard } from './middleware/security.js';
 import { hasForbiddenKeys, hasExcessiveDepth } from './sanitize.js';
 import { dbHealth } from './store.js';
 
@@ -39,6 +40,9 @@ app.use((_req, res, next) => {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
   res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+  res.setHeader('Origin-Agent-Cluster', '?1');
   next();
 });
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? 'http://localhost:3005,http://localhost:3006,http://localhost:4173,http://localhost:5173,http://127.0.0.1:3005,http://127.0.0.1:3006')
@@ -60,6 +64,9 @@ app.use(
     credentials: true, // refresh cookie flows on same-site origins (ports ignored)
   })
 );
+const originGuard = createOriginGuard(ALLOWED_ORIGINS);
+app.use(pathAndHeaderGuard);
+app.use(enforceJsonContentType);
 app.use(express.json({ limit: '12mb' }));
 
 // Prototype-pollution guard: reject bodies carrying __proto__/constructor/prototype
@@ -124,8 +131,9 @@ const authLimiter = rateLimit({
   message: json429('Too many auth requests from this network — pause a moment and try again.'),
 });
 const sessionLimiter = rl(15 * 60 * 1000, Number(process.env.SESSION_RATE_LIMIT ?? (isProd ? 360 : 1200)), 'Too many session checks — pause a moment and try again.');
-app.use('/v1/auth/refresh', sessionLimiter);
+app.use('/v1/auth/refresh', sessionLimiter, originGuard);
 app.use('/v1/auth/me', sessionLimiter);
+app.use('/v1/auth/logout', originGuard);
 app.use('/v1/auth', authLimiter);
 // Chat runs fuzz campaigns inline — cap it so one client can't pin the event loop.
 const copilotLimiter = rl(60 * 1000, 30, 'Chat is rate limited (30/min) — try again shortly.');

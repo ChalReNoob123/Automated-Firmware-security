@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { analyzeNetworkTelemetry, auditDeviceEndpoint, type NetworkFlowSample } from '@sentinelforge/workers';
 import { audit, getSiemEventsAsync, onSiemEvent, pool, verifyAuditChainAsync } from '../db.js';
 import { requireAuth, requirePerm } from '../middleware/rbac.js';
+import { getSecurityTelemetry } from '../middleware/security.js';
 import { requireAttestation } from './devices.js';
 import { listDevices } from '../store.js';
 import { getWatchdogIncidentsAsync, runWatchdogCheck } from '../services/watchdog.js';
@@ -247,6 +248,15 @@ router.post('/spatial/presence', requireAuth, async (req, res) => {
     }
   }
   res.json({ ok: true, peer, activeCount });
+});
+
+router.get('/security-posture', requireAuth, async (_req, res) => {
+  const chain = await verifyAuditChainAsync();
+  res.json({
+    ...getSecurityTelemetry(),
+    siemChainIntact: chain.intact,
+    siemChecked: chain.checked,
+  });
 });
 
 export default router;

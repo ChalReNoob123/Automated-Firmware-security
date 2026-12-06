@@ -116,4 +116,10 @@ test('SSR root cards use initial={false} and 24/7 PostgreSQL host launcher is wi
   assert.match(hostSrc, /_sf_migrations/);
   assert.match(hostSrc, /CREATE DATABASE sentinelforge/);
   assert.ok(existsSync(join(repoRoot, '.env.example')));
+
+  const stageSrc = readFileSync(join(appRoot, 'components', 'Interactive3DModelStage.tsx'), 'utf8');
+  assert.match(stageSrc, /useSafeReducedMotion/);
+  for (const plate of ['reel-1.jpg', 'reel-2.jpg', 'reel-3.jpg']) {
+    assert.ok(existsSync(join(appRoot, '..', 'public', 'devices', plate)), `missing generated 3D plate ${plate}`);
+  }
 });
