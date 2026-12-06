@@ -104,10 +104,12 @@ export default function Interactive3DModelStage({
   const [exploded, setExploded] = useState(true);
   const [activeSpot, setActiveSpot] = useState<string | null>(HARDWARE_MODELS[0].hotspots[0].id);
   const [zoom, setZoom] = useState(1.03);
+  const stageRef = useRef<HTMLElement>(null);
   const dragging = useRef<{ x: number; y: number; rx: number; ry: number } | null>(null);
 
-  const rawRx = useMotionValue(6);
-  const rawRy = useMotionValue(-8);
+  // Initialize at 0 on SSR so first client paint matches identically before orbit ticks.
+  const rawRx = useMotionValue(0);
+  const rawRy = useMotionValue(0);
   const rx = useSpring(rawRx, { stiffness: 120, damping: 18, mass: 0.6 });
   const ry = useSpring(rawRy, { stiffness: 120, damping: 18, mass: 0.6 });
   const parallaxX = useTransform(ry, [-18, 18], [-16, 16]);
@@ -116,12 +118,18 @@ export default function Interactive3DModelStage({
   const model = HARDWARE_MODELS[modelIdx];
   const selectedSpot = model.hotspots.find((h) => h.id === activeSpot) ?? model.hotspots[0];
 
-  // Auto-orbit "3D video model" kinematic motion when playing & not dragged
+  // Pause kinematic orbit RAF completely when scrolled off-screen or tab is hidden.
   useEffect(() => {
     if (reduced || !playing) return;
+    const el = stageRef.current;
+    let inView = true;
     let raf = 0;
+    let alive = true;
     const t0 = performance.now();
+
     const tick = (now: number) => {
+      raf = 0;
+      if (!alive || !inView || document.visibilityState !== 'visible') return;
       if (!dragging.current) {
         const t = (now - t0) / 1000;
         rawRy.set(Math.sin(t * 0.55) * 9.5);
@@ -129,8 +137,35 @@ export default function Interactive3DModelStage({
       }
       raf = requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    const startLoop = () => {
+      if (alive && inView && document.visibilityState === 'visible' && !raf) {
+        raf = requestAnimationFrame(tick);
+      }
+    };
+
+    const io =
+      el && typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              inView = entries.some((e) => e.isIntersecting);
+              if (inView) startLoop();
+              else {
+                cancelAnimationFrame(raf);
+                raf = 0;
+              }
+            },
+            { rootMargin: '120px' },
+          )
+        : null;
+    if (io && el) io.observe(el);
+    document.addEventListener('visibilitychange', startLoop);
+    startLoop();
+    return () => {
+      alive = false;
+      cancelAnimationFrame(raf);
+      io?.disconnect();
+      document.removeEventListener('visibilitychange', startLoop);
+    };
   }, [playing, reduced, rawRx, rawRy]);
 
   const selectModel = (i: number) => {
@@ -149,6 +184,7 @@ export default function Interactive3DModelStage({
 
   return (
     <section
+      ref={stageRef}
       className="sf-glass sf-3d-shell"
       onPointerMove={(e) => {
         glassGlow(e);
@@ -231,6 +267,8 @@ export default function Interactive3DModelStage({
                 src={model.src}
                 alt={model.title}
                 draggable={false}
+                decoding="async"
+                loading={modelIdx === 0 ? 'eager' : 'lazy'}
                 className={`sf-3d-img${playing && !reduced ? ' sf-3d-kenburns' : ''}`}
                 style={reduced ? undefined : { x: parallaxX, y: parallaxY }}
               />

@@ -506,6 +506,8 @@ export default function ArtPanel({
 
     let raf = 0;
     let live = true;
+    let inView = true;
+    let io: IntersectionObserver | null = null;
     if (animates && !reduced.current) {
       const g2 = canvas.getContext('2d')!;
       const par = Array.from({ length: 46 }, (_, j) => {
@@ -513,8 +515,9 @@ export default function ArtPanel({
         return { a0: rr() * Math.PI * 2, sp: 0.00012 + rr() * 0.00035, orr: 0.45 + rr() * 0.75, size: 0.8 + rr() * 1.3, violet: rr() > 0.5 };
       });
       const animate = (t: number) => {
-        if (!live) return;
-        if (bake.current && document.visibilityState === 'visible') {
+        raf = 0;
+        if (!live || !inView || document.visibilityState !== 'visible') return;
+        if (bake.current) {
           g2.clearRect(0, 0, canvas.width, canvas.height);
           g2.drawImage(bake.current, 0, 0);
           const dpr = Math.min(2.5, window.devicePixelRatio || 1);
@@ -618,7 +621,36 @@ export default function ArtPanel({
         }
         raf = requestAnimationFrame(animate);
       };
-      raf = requestAnimationFrame(animate);
+      const startLoop = () => {
+        if (live && inView && document.visibilityState === 'visible' && !raf) {
+          raf = requestAnimationFrame(animate);
+        }
+      };
+      if (typeof IntersectionObserver !== 'undefined') {
+        io = new IntersectionObserver(
+          (entries) => {
+            inView = entries.some((e) => e.isIntersecting);
+            if (inView) startLoop();
+            else {
+              cancelAnimationFrame(raf);
+              raf = 0;
+            }
+          },
+          { rootMargin: '120px' },
+        );
+        io.observe(box);
+      }
+      document.addEventListener('visibilitychange', startLoop);
+      startLoop();
+
+      return () => {
+        live = false;
+        cancelAnimationFrame(raf);
+        cancelAnimationFrame(queued);
+        io?.disconnect();
+        document.removeEventListener('visibilitychange', startLoop);
+        ro.disconnect();
+      };
     }
 
     return () => {

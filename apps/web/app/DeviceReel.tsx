@@ -119,7 +119,7 @@ export default function DeviceReel() {
                   {s.kind === 'photo' ? (
                     <>
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={s.src} alt="" className="sf-reel-img" draggable={false} />
+                      <img src={s.src} alt="" className="sf-reel-img" decoding="async" loading={i === 0 ? 'eager' : 'lazy'} draggable={false} />
                       <div className="sf-reel-scrim" aria-hidden />
                       <div className="sf-reel-photo-caption">
                         <div className="sf-caption-eyebrow">{s.eyebrow}</div>

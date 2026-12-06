@@ -40,7 +40,7 @@ export default function FluidScene({ opacity = 0.5 }: { opacity?: number }) {
 
     let dprEff = 1;
     const resize = () => {
-      dprEff = Math.min(2.5, window.devicePixelRatio || 1) * 0.85;
+      dprEff = Math.min(1.5, window.devicePixelRatio || 1) * 0.65;
       const w = Math.max(1, canvas.clientWidth);
       const h = Math.max(1, canvas.clientHeight);
       canvas.width = Math.round(w * dprEff);
@@ -84,17 +84,42 @@ export default function FluidScene({ opacity = 0.5 }: { opacity?: number }) {
 
     let raf = 0;
     let live = true;
+    let inView = true;
     const loop = (t: number) => {
-      if (!live) return;
-      if (document.visibilityState === 'visible') paint(t);
+      raf = 0;
+      if (!live || !inView || document.visibilityState !== 'visible') return;
+      paint(t);
       raf = requestAnimationFrame(loop);
     };
-    raf = requestAnimationFrame(loop);
+    const startLoop = () => {
+      if (live && inView && document.visibilityState === 'visible' && !raf) {
+        raf = requestAnimationFrame(loop);
+      }
+    };
+    const io =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              inView = entries.some((e) => e.isIntersecting);
+              if (inView) startLoop();
+              else {
+                cancelAnimationFrame(raf);
+                raf = 0;
+              }
+            },
+            { rootMargin: '120px' },
+          )
+        : null;
+    io?.observe(canvas);
+    document.addEventListener('visibilitychange', startLoop);
+    startLoop();
     window.addEventListener('pointermove', onPointer, { passive: true });
 
     return () => {
       live = false;
       cancelAnimationFrame(raf);
+      io?.disconnect();
+      document.removeEventListener('visibilitychange', startLoop);
       ro.disconnect();
       window.removeEventListener('pointermove', onPointer);
     };
