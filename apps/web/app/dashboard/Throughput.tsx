@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion } from 'framer-motion';
+import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { Card, Empty } from '../components/ui';
 import { apiFetch } from '../lib/auth';
 import { sfxPing } from '../audio/sfx';
@@ -33,8 +34,10 @@ type RunDoc = { runId: string; status: 'queued' | 'running' | 'done' | 'failed';
 const fmtRate = (v: number | null) => (v == null ? '—' : v >= 1000 ? `${(v / 1000).toFixed(1)}k/s` : `${v}/s`);
 
 export default function Throughput() {
-  const reduced = useReducedMotion() ?? false;
+  const reduced = useSafeReducedMotion();
   const [m, setM] = useState<Metrics | null>(null);
+  const [firmwares, setFirmwares] = useState<{ id: string; version: string; bytes: number }[]>([]);
+  const [selectedFw, setSelectedFw] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [liveRun, setLiveRun] = useState<{ id: string; status: string; wallMs?: number } | null>(null);
@@ -47,8 +50,18 @@ export default function Throughput() {
   }, []);
 
   const load = useCallback(async () => {
-    const r = await apiFetch('/v1/pipeline/metrics');
-    if (r.ok && aliveRef.current) setM(await r.json());
+    try {
+      const [mr, fr] = await Promise.all([apiFetch('/v1/pipeline/metrics'), apiFetch('/v1/firmware')]);
+      if (mr.ok && aliveRef.current) setM(await mr.json());
+      if (fr.ok && aliveRef.current) {
+        const fj = (await fr.json()) as { firmware?: { id: string; version: string; bytes: number }[] };
+        const list = fj.firmware ?? [];
+        setFirmwares(list);
+        setSelectedFw((cur) => cur || list[0]?.id || '');
+      }
+    } catch {
+      /* API unreachable or offline — leave metrics empty until restored */
+    }
   }, []);
 
   useEffect(() => {
@@ -56,13 +69,17 @@ export default function Throughput() {
   }, [load]);
 
   const runEngine = async () => {
+    if (!selectedFw) {
+      setNote('Upload a real firmware image above first — demo profile is disabled in the UI.');
+      return;
+    }
     setBusy(true);
     setNote('');
     try {
       const tok = await apiFetch('/v1/pipeline/runs', {
         method: 'POST',
         headers: { 'x-attestation-id': localStorage.getItem('sf_att') ?? '' },
-        body: JSON.stringify({ firmwareId: 'demo-hub', version: 'r15', profile: 'demo' }),
+        body: JSON.stringify({ firmwareId: selectedFw }),
       });
       if (tok.status === 403) {
         setNote('Needs an attestation id — register a device at /devices first (every run is attributed).');
@@ -115,18 +132,32 @@ export default function Throughput() {
             POOL: {poolChip.toUpperCase()}
           </span>
         )}
+        {firmwares.length > 0 && (
+          <select
+            value={selectedFw}
+            onChange={(e) => setSelectedFw(e.target.value)}
+            aria-label="Uploaded firmware target"
+            style={{ background: '#0f172a', color: '#e2e8f0', border: '1px solid rgba(148,163,184,0.28)', borderRadius: 8, padding: '6px 10px', fontSize: 12 }}
+          >
+            {firmwares.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.version} ({Math.round(f.bytes / 1024)} KB)
+              </option>
+            ))}
+          </select>
+        )}
         <button
           className="sf-btn sf-btn-accent"
           style={{ fontSize: 11, padding: '7px 14px', letterSpacing: 1.5 }}
           onClick={runEngine}
-          disabled={busy}
+          disabled={busy || firmwares.length === 0}
         >
-          {busy ? 'RUNNING…' : 'RUN ENGINE'}
+          {busy ? 'RUNNING…' : 'RE-RUN FIRMWARE'}
         </button>
       </div>
 
-      {m == null ? (
-        <Empty title="No engine runs yet" hint="Press RUN ENGINE to launch a labeled demo campaign through the pooled pipeline." />
+      {m == null || m.runs === 0 ? (
+        <Empty title="No firmware pipeline runs yet" hint="Upload a real firmware image above to measure worker pool throughput." />
       ) : (
         <>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>

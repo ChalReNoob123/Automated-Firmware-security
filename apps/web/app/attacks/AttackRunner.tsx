@@ -4,6 +4,7 @@ import { motion } from 'framer-motion';
 import { Card, Badge, Empty, glassGlow } from '../components/ui';
 import { apiFetch, getAccess } from '../lib/auth';
 import { AttestField, SessionChip } from '../components/Gate';
+import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { SCENARIOS, type Scenario } from './scenarios';
 
 // Attack runner: executes a scenario's steps as REAL backend operations
@@ -14,6 +15,7 @@ const SEV: Record<Scenario['severity'], 'rose' | 'amber' | 'gray'> = { critical:
 type LogLine = { text: string; ok: boolean };
 
 export default function AttackRunner() {
+  const reduced = useSafeReducedMotion();
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [att, setAtt] = useState('');
   const [sel, setSel] = useState<Scenario>(SCENARIOS[0]);
@@ -94,10 +96,10 @@ export default function AttackRunner() {
   };
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(260px, 340px) 1fr', gap: 16, alignItems: 'start' }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 16, alignItems: 'start' }}>
       <Card style={{ marginTop: 0 }}>
         <motion.div
-          initial="hidden"
+          initial={reduced ? false : 'hidden'}
           animate="show"
           variants={{ hidden: {}, show: { transition: { staggerChildren: 0.06 } } }}
           style={{ display: 'flex', flexDirection: 'column', gap: 8 }}

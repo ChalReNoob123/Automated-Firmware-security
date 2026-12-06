@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { InMemoryStore, buildAttackGraph, demoSample, layoutForce, shortestPaths } from '../src/index.js';
+import { InMemoryStore, buildAttackGraph, createGraphStore, demoSample, layoutForce, shortestPaths } from '../src/index.js';
 
 describe('attack graph', () => {
   it('surfaces one chain per sink, ranked', () => {
@@ -21,6 +21,13 @@ describe('attack graph', () => {
   });
   it('stores and queries via the store seam', async () => {
     const store = new InMemoryStore();
+    const { graph } = demoSample();
+    await store.upsert(graph);
+    expect((await store.shortest()).length).toBe(3);
+  });
+  it('createGraphStore defaults to InMemoryStore when NEO4J_HTTP_URL is unset', async () => {
+    delete process.env.NEO4J_HTTP_URL;
+    const store = createGraphStore();
     const { graph } = demoSample();
     await store.upsert(graph);
     expect((await store.shortest()).length).toBe(3);

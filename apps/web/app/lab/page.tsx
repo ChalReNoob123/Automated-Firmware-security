@@ -1,11 +1,11 @@
-import AmbientScene from '../AmbientScene';
+import { LabCanvas } from '../canvases';
 import { PageHeader } from '../motionKit';
 import AndroidLab from './AndroidLab';
 
 export default function LabPage() {
   return (
     <>
-      <AmbientScene />
+      <LabCanvas />
       <main className="sf-page" style={{ maxWidth: 1180 }}>
         <PageHeader
           eyebrow="SENTINELFORGE v3 · DEVICE LAB"

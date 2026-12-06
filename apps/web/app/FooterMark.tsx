@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef } from 'react';
-import { useReducedMotion } from 'framer-motion';
+import { useSafeReducedMotion } from './lib/useSafeReducedMotion';
 
 // Round-18: the giant footer wordmark drifts horizontally as the footer
 // crosses the viewport — a slow ±6% translate tied to scroll progress (the
@@ -11,7 +11,7 @@ import { useReducedMotion } from 'framer-motion';
 
 export default function FooterMark() {
   const ref = useRef<HTMLDivElement>(null);
-  const reduced = useReducedMotion() ?? false;
+  const reduced = useSafeReducedMotion();
 
   useEffect(() => {
     if (reduced) return;

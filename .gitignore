@@ -14,6 +14,14 @@ out/
 *.tsbuildinfo
 logs/
 backups/
+.pgdata/
+postgres-data/
+artifacts/
+test-results/
+playwright-report/
+.vercel/
+.vercel_public/
+.sf-24x7*
 *.pem
 *.key
 *.crt

@@ -1,10 +1,10 @@
-import AmbientScene from './AmbientScene';
+import { RadarCanvas } from './canvases';
 import { PageHeader } from './motionKit';
 
 export default function NotFound() {
   return (
     <>
-      <AmbientScene />
+      <RadarCanvas />
       <main className="sf-page" style={{ textAlign: 'center', paddingTop: 90 }}>
         <PageHeader
           eyebrow="404 · OFF THE MAP"

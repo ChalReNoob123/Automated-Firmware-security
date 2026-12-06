@@ -157,7 +157,9 @@ export default function Showcase() {
             React before attackers do.
           </div>
           <div style={{ display: 'flex', gap: 14, justifyContent: 'center', marginTop: 22, flexWrap: 'wrap' }}>
-            <a className="sf-btn-primary" href="/emulator">Boot a twin</a>
+            <a className="sf-btn-primary" href="/intake">Ingest firmware</a>
+            <a className="sf-btn-ghost" href="/emulator">Boot a twin</a>
+            <a className="sf-btn-ghost" href="/lab">Open device lab</a>
             <a className="sf-btn-ghost" href="/copilot">Ask the Copilot</a>
           </div>
         </motion.div>

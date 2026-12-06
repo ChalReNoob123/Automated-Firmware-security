@@ -18,10 +18,8 @@
     "postcss": "^8.5.31",
     "source-map-js": "^1.2.2",
     "baseline-browser-mapping": "^2.11.0",
-    "vitest": {
-      "vite": "^8.3.5",
-      "esbuild": "^0.28.2"
-    }
+    "ws": "^8.23.1",
+    "cross-spawn": "^7.1.2"
   },
   "type": "module",
   "scripts": {
@@ -31,6 +29,11 @@
     "preview": "vite preview",
     "start": "pm2 start ecosystem.config.cjs --env production",
     "start:backend": "cross-env NODE_ENV=production node backend/server.js",
+    "host:24x7": "node scripts/host-24x7.mjs",
+    "check:deps": "node apps/web/scripts/check-deps.js",
+    "build:workspaces": "npm --prefix apps/workers run build && npm --prefix packages/graph-service run build && npm --prefix packages/mcp-servers run build && npm --prefix apps/api run build && npm --prefix apps/web run build",
+    "test:workspaces": "npm --prefix apps/web run test && npm --prefix apps/workers run test && npm --prefix packages/graph-service run test && npm --prefix packages/mcp-servers run test && npm --prefix apps/api run test",
+    "audit:prod": "npm audit --workspaces --omit=dev --audit-level=high",
     "typecheck": "node node_modules/typescript/bin/tsc --noEmit",
     "test": "vitest run",
     "audit:check": "npm audit --audit-level=high"
@@ -65,7 +68,7 @@
     "recharts": "^3.8.1",
     "speakeasy": "^2.0.0",
     "tailwind-merge": "3.4.0",
-    "ws": "^8.20.0",
+    "ws": "^8.23.1",
     "zod": "^4.4.3",
     "zustand": "^5.0.13"
   },
@@ -84,6 +87,6 @@
     "typescript": "5.9.3",
     "vite": "^7.3.2",
     "vite-plugin-singlefile": "2.3.0",
-    "vitest": "^4.1.5"
+    "vitest": "^5.0.5"
   }
 }

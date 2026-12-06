@@ -1,0 +1,119 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const appRoot = join(dirname(fileURLToPath(import.meta.url)), '..', 'app');
+
+function walkTsx(dir) {
+  const out = [];
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    const st = statSync(full);
+    if (st.isDirectory()) out.push(...walkTsx(full));
+    else if (/\.(ts|tsx)$/.test(name)) out.push(full);
+  }
+  return out;
+}
+
+test('no component calls framer-motion useReducedMotion directly (must use useSafeReducedMotion)', () => {
+  const offenders = [];
+  for (const file of walkTsx(appRoot)) {
+    const src = readFileSync(file, 'utf8');
+    if (/\buseReducedMotion\b/.test(src)) {
+      offenders.push(file);
+    }
+  }
+  assert.deepEqual(offenders, [], `Found unguarded framer-motion useReducedMotion: ${offenders.join(', ')}`);
+});
+
+test('useSafeReducedMotion initializes false on SSR and syncs in useEffect', () => {
+  const hookSrc = readFileSync(join(appRoot, 'lib', 'useSafeReducedMotion.ts'), 'utf8');
+  assert.match(hookSrc, /useState\(false\)/);
+  assert.match(hookSrc, /useEffect\(/);
+  assert.match(hookSrc, /prefers-reduced-motion:\s*reduce/);
+});
+
+test('ScrollProgress and MarqueeBand guard useScroll styles until client mount', () => {
+  const spSrc = readFileSync(join(appRoot, 'ScrollProgress.tsx'), 'utf8');
+  const mbSrc = readFileSync(join(appRoot, 'MarqueeBand.tsx'), 'utf8');
+  const logoSrc = readFileSync(join(appRoot, 'components', 'BrandLogo.tsx'), 'utf8');
+  const navSrc = readFileSync(join(appRoot, 'Nav.tsx'), 'utf8');
+
+  assert.match(spSrc, /if \(!mounted \|\| reduced\) return null;/);
+  assert.match(mbSrc, /!mounted \|\| reduced \? undefined/);
+  assert.match(logoSrc, /useId\(\)/);
+  assert.match(navSrc, /<aside[\s\S]*BrandLogo/);
+});
+
+test('Audio is always enabled by default without toggle chrome and Login/Signup are isolated from Nav', () => {
+  const sfxSrc = readFileSync(join(appRoot, 'audio', 'sfx.ts'), 'utf8');
+  const navSrc = readFileSync(join(appRoot, 'Nav.tsx'), 'utf8');
+  const menuSrc = readFileSync(join(appRoot, 'MenuOverlay.tsx'), 'utf8');
+  const shellSrc = readFileSync(join(appRoot, 'components', 'AppShell.tsx'), 'utf8');
+
+  assert.match(sfxSrc, /export function audioPreferred\(\): boolean \{\s*return typeof window !== 'undefined';\s*\}/);
+  assert.match(sfxSrc, /export function sfxComplete\(\)/);
+  assert.doesNotMatch(navSrc, /SoundToggle/);
+  assert.doesNotMatch(navSrc, /href="\/login"/);
+  assert.doesNotMatch(navSrc, /href="\/signup"/);
+  assert.match(navSrc, /Intl\.DateTimeFormat/);
+  assert.match(navSrc, /AUDIO \+ HAPTIC ACTIVE/);
+  assert.doesNotMatch(menuSrc, /href="\/login"/);
+  assert.match(shellSrc, /new Set\(\['\/login', '\/signup'\]\)/);
+  assert.match(shellSrc, /router\.replace\('\/login\?next=\/'\)/);
+  assert.ok(existsSync(join(appRoot, 'intake', 'page.tsx')));
+  assert.ok(existsSync(join(appRoot, 'telemetry', 'page.tsx')));
+
+  const authSrc = readFileSync(join(appRoot, 'auth', 'AuthForm.tsx'), 'utf8');
+  const copilotSrc = readFileSync(join(appRoot, 'CopilotPanel.tsx'), 'utf8');
+  assert.match(authSrc, /\/v1\/auth\/oauth\/\$\{provider\}\/start/);
+  assert.match(authSrc, /Google/);
+  assert.match(authSrc, /GitHub/);
+  assert.match(copilotSrc, /\/v1\/copilot\/automate/);
+});
+
+test('Device Lab connects to backend device, firmware, emulator twin, and pentest endpoints without SSR Date drift', () => {
+  const labSrc = readFileSync(join(appRoot, 'lab', 'AndroidLab.tsx'), 'utf8');
+  const helperSrc = readFileSync(join(appRoot, 'lab', 'labHelpers.ts'), 'utf8');
+
+  assert.match(labSrc, /useState<Date \| null>\(null\)/);
+  assert.match(labSrc, /\/v1\/devices/);
+  assert.match(labSrc, /\/v1\/firmware/);
+  assert.match(labSrc, /\/v1\/pipeline\/runs/);
+  assert.match(labSrc, /\/v1\/emulator\/sessions/);
+  assert.match(labSrc, /\/v1\/ops\/pentest\/run/);
+  assert.match(helperSrc, /verify-ota/);
+  assert.match(helperSrc, /scan-ports/);
+  assert.match(helperSrc, /buildLabDiagnosticBundle/);
+});
+
+test('SSR root cards use initial={false} and 24/7 PostgreSQL host launcher is wired', () => {
+  for (const rel of [
+    'DeviceWizard.tsx',
+    'EmulatorPanel.tsx',
+    'radar/RadarClient.tsx',
+    'audit/AuditConsole.tsx',
+    'xr/XrBlocksStudio.tsx',
+    'motionKit.tsx',
+  ]) {
+    const src = readFileSync(join(appRoot, rel), 'utf8');
+    assert.match(src, /initial=\{false\}/, `${rel} should use initial={false} on SSR-rendered motion elements`);
+  }
+  const authSrc = readFileSync(join(appRoot, 'auth', 'AuthForm.tsx'), 'utf8');
+  assert.match(authSrc, /Copy callback URL/);
+  assert.match(authSrc, /\/v1\/auth\/oauth\/status/);
+  assert.match(authSrc, /Re-check status/);
+  const navSrc = readFileSync(join(appRoot, 'Nav.tsx'), 'utf8');
+  assert.match(navSrc, /Filter modules…/);
+  const capSrc = readFileSync(join(appRoot, 'CapabilityIndex.tsx'), 'utf8');
+  assert.match(capSrc, /href=\{href\}/);
+
+  const repoRoot = join(appRoot, '..', '..', '..');
+  const hostSrc = readFileSync(join(repoRoot, 'scripts', 'host-24x7.mjs'), 'utf8');
+  assert.match(hostSrc, /embedded-postgres/);
+  assert.match(hostSrc, /_sf_migrations/);
+  assert.match(hostSrc, /CREATE DATABASE sentinelforge/);
+  assert.ok(existsSync(join(repoRoot, '.env.example')));
+});

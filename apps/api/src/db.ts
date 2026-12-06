@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Pool } from 'pg';
 import dotenv from 'dotenv';
 
@@ -45,24 +46,238 @@ export async function query<T extends Row = Row>(text: string, params: unknown[]
   return { rows: [] };
 }
 
+export type SiemAuditRecord = {
+  seq: number;
+  event: string;
+  severity: 'critical' | 'high' | 'medium' | 'info';
+  orgId: string | null;
+  userId: string | null;
+  targetId: string | null;
+  ip: string | null;
+  at: string;
+  prevHash: string;
+  entryHash: string;
+};
+
+const SIEM_RING_MAX = 500;
+const siemRing: SiemAuditRecord[] = [];
+let siemSeq = 0;
+let siemHeadHash = '0'.repeat(64);
+const criticalListeners: ((rec: SiemAuditRecord) => void)[] = [];
+const siemListeners: ((rec: SiemAuditRecord) => void)[] = [];
+
+export function onCriticalSiemEvent(fn: (rec: SiemAuditRecord) => void) {
+  criticalListeners.push(fn);
+}
+
+export function onSiemEvent(fn: (rec: SiemAuditRecord) => void): () => void {
+  siemListeners.push(fn);
+  return () => {
+    const idx = siemListeners.indexOf(fn);
+    if (idx >= 0) siemListeners.splice(idx, 1);
+  };
+}
+
+function classifyEventSeverity(event: string): SiemAuditRecord['severity'] {
+  if (/reuse_detected|rejected-tampered|rejected-backdoor|critical|bomb|breach/i.test(event)) return 'critical';
+  if (/locked|grind_blocked|rejected-downgrade|2fa_failed|password_change_failed|pentest_exposure/i.test(event)) return 'high';
+  if (/failed|rate_limited|revoked|anomaly/i.test(event)) return 'medium';
+  return 'info';
+}
+
+function hashSiemEntry(entry: Omit<SiemAuditRecord, 'seq' | 'entryHash'>): string {
+  return createHash('sha256')
+    .update(JSON.stringify([entry.event, entry.severity, entry.orgId, entry.userId, entry.targetId, entry.ip, entry.at, entry.prevHash]))
+    .digest('hex');
+}
+
+export function getSiemEvents(orgId?: string, limit = 100): SiemAuditRecord[] {
+  const filtered = orgId ? siemRing.filter((e) => e.orgId === orgId) : siemRing;
+  return filtered.slice(-Math.max(1, Math.min(limit, SIEM_RING_MAX))).reverse();
+}
+
+export async function getSiemEventsAsync(orgId?: string, limit = 100): Promise<SiemAuditRecord[]> {
+  const cap = Math.max(1, Math.min(limit, SIEM_RING_MAX));
+  if (pool) {
+    try {
+      const r = orgId
+        ? await pool.query(
+            `SELECT seq, org_id, user_id, target_id, event, severity, host(ip) AS ip, prev_hash, entry_hash, created_at
+             FROM siem_events WHERE org_id=$1 ORDER BY seq DESC LIMIT $2`,
+            [orgId, cap]
+          )
+        : await pool.query(
+            `SELECT seq, org_id, user_id, target_id, event, severity, host(ip) AS ip, prev_hash, entry_hash, created_at
+             FROM siem_events ORDER BY seq DESC LIMIT $1`,
+            [cap]
+          );
+      return r.rows.map((row) => ({
+        seq: Number(row.seq),
+        event: String(row.event),
+        severity: row.severity as SiemAuditRecord['severity'],
+        orgId: (row.org_id as string | null) ?? null,
+        userId: (row.user_id as string | null) ?? null,
+        targetId: (row.target_id as string | null) ?? null,
+        ip: (row.ip as string | null) ?? null,
+        at: new Date(row.created_at as string | Date).toISOString(),
+        prevHash: String(row.prev_hash),
+        entryHash: String(row.entry_hash),
+      }));
+    } catch {
+      /* fallback to in-memory ring when table isn't migrated yet */
+    }
+  }
+  return getSiemEvents(orgId, cap);
+}
+
+export function verifyAuditChain(): { intact: boolean; checked: number; brokenAtSeq?: number } {
+  for (let i = 0; i < siemRing.length; i++) {
+    const cur = siemRing[i];
+    const expected = hashSiemEntry({
+      event: cur.event,
+      severity: cur.severity,
+      orgId: cur.orgId,
+      userId: cur.userId,
+      targetId: cur.targetId,
+      ip: cur.ip,
+      at: cur.at,
+      prevHash: cur.prevHash,
+    });
+    if (expected !== cur.entryHash) return { intact: false, checked: i + 1, brokenAtSeq: cur.seq };
+    if (i > 0 && cur.prevHash !== siemRing[i - 1].entryHash) return { intact: false, checked: i + 1, brokenAtSeq: cur.seq };
+  }
+  return { intact: true, checked: siemRing.length };
+}
+
+export async function verifyAuditChainAsync(): Promise<{ intact: boolean; checked: number; brokenAtSeq?: number }> {
+  if (pool) {
+    try {
+      const r = await pool.query(
+        `SELECT seq, org_id, user_id, target_id, event, severity, host(ip) AS ip, prev_hash, entry_hash, created_at
+         FROM siem_events ORDER BY seq ASC LIMIT 2000`
+      );
+      const rows = r.rows;
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        const expected = hashSiemEntry({
+          event: String(row.event),
+          severity: row.severity as SiemAuditRecord['severity'],
+          orgId: (row.org_id as string | null) ?? null,
+          userId: (row.user_id as string | null) ?? null,
+          targetId: (row.target_id as string | null) ?? null,
+          ip: (row.ip as string | null) ?? null,
+          at: new Date(row.created_at as string | Date).toISOString(),
+          prevHash: String(row.prev_hash),
+        });
+        if (expected !== String(row.entry_hash)) return { intact: false, checked: i + 1, brokenAtSeq: Number(row.seq) };
+        if (i > 0 && String(row.prev_hash) !== String(rows[i - 1].entry_hash)) return { intact: false, checked: i + 1, brokenAtSeq: Number(row.seq) };
+      }
+      return { intact: true, checked: rows.length };
+    } catch {
+      /* fallback when table isn't migrated */
+    }
+  }
+  return verifyAuditChain();
+}
+
+let auditChainLock: Promise<void> = Promise.resolve();
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isUuid = (v?: string | null): v is string => typeof v === 'string' && UUID_RE.test(v);
+
 export async function audit(event: string, meta: { orgId?: string; userId?: string; targetId?: string; ip?: string }) {
-  const at = new Date().toISOString();
-  await query(`INSERT INTO auth_audit (org_id, user_id, target_id, event, ip) VALUES ($1,$2,$3,$4,$5)`, [
-    meta.orgId ?? null,
-    meta.userId ?? null,
-    meta.targetId ?? null,
-    event,
-    meta.ip ?? null,
-  ]);
-  // Audit shipping: best-effort POST to AUDIT_WEBHOOK (SIEM/Slack/etc).
-  // Fire-and-forget with a short timeout — shipping never blocks auth flows.
-  const hook = process.env.AUDIT_WEBHOOK;
-  if (hook) {
-    void fetch(hook, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(5000),
-      body: JSON.stringify({ event, orgId: meta.orgId ?? null, userId: meta.userId ?? null, targetId: meta.targetId ?? null, ip: meta.ip ?? null, at }),
-    }).catch(() => undefined);
+  let release!: () => void;
+  const prevLock = auditChainLock;
+  auditChainLock = new Promise<void>((r) => (release = r));
+  await prevLock;
+  try {
+    const at = new Date().toISOString();
+    const severity = classifyEventSeverity(event);
+    if (pool) {
+      try {
+        const head = await pool.query(`SELECT entry_hash FROM siem_events ORDER BY seq DESC LIMIT 1`);
+        if (head.rows[0]?.entry_hash) siemHeadHash = String(head.rows[0].entry_hash);
+      } catch {
+        /* ignore before migrate-013 */
+      }
+    }
+    const seq = ++siemSeq;
+    const base: Omit<SiemAuditRecord, 'entryHash'> = {
+      seq,
+      event,
+      severity,
+      orgId: meta.orgId ?? null,
+      userId: meta.userId ?? null,
+      targetId: meta.targetId ?? null,
+      ip: meta.ip ?? null,
+      at,
+      prevHash: siemHeadHash,
+    };
+    const entryHash = hashSiemEntry(base);
+    siemHeadHash = entryHash;
+    const record: SiemAuditRecord = { ...base, entryHash };
+    siemRing.push(record);
+    if (siemRing.length > SIEM_RING_MAX) siemRing.shift();
+    for (const fn of siemListeners) {
+      try {
+        fn(record);
+      } catch {
+        /* live stream listener failure never blocks audit */
+      }
+    }
+    if (record.severity === 'critical') {
+      for (const fn of criticalListeners) {
+        try {
+          fn(record);
+        } catch {
+          /* listener failure never blocks audit */
+        }
+      }
+    }
+
+    if (pool) {
+      const orgParam = isUuid(meta.orgId) ? meta.orgId : null;
+      const targetUserParam = isUuid(meta.targetId) ? meta.targetId : null;
+      await pool.query(
+        `INSERT INTO auth_audit (org_id, user_id, target_id, event, ip)
+         VALUES ($1, (SELECT id FROM users WHERE id=$2::uuid), (SELECT id FROM users WHERE id=$3::uuid), $4, $5)`,
+        [orgParam, isUuid(meta.userId) ? meta.userId : null, targetUserParam, event, meta.ip ?? null]
+      );
+      try {
+        await pool.query(
+          `INSERT INTO siem_events (org_id, user_id, target_id, event, severity, ip, prev_hash, entry_hash, created_at)
+           VALUES ($1, (SELECT id FROM users WHERE id=$2::uuid), $3, $4, $5, $6, $7, $8, $9)`,
+          [orgParam, isUuid(meta.userId) ? meta.userId : null, meta.targetId ?? null, event, severity, meta.ip ?? null, record.prevHash, record.entryHash, at]
+        );
+      } catch {
+        /* ignore before migrate-013 */
+      }
+    } else {
+      await query(`INSERT INTO auth_audit (org_id, user_id, target_id, event, ip) VALUES ($1,$2,$3,$4,$5)`, [
+        meta.orgId ?? null,
+        meta.userId ?? null,
+        meta.targetId ?? null,
+        event,
+        meta.ip ?? null,
+      ]);
+    }
+    // Audit shipping: best-effort POST to AUDIT_WEBHOOK / SIEM_WEBHOOK_URL (SIEM/Slack/etc).
+    // Fire-and-forget with a short timeout — shipping never blocks auth flows.
+    const hooks = [process.env.AUDIT_WEBHOOK, process.env.SIEM_WEBHOOK_URL].filter((u): u is string => !!u);
+    for (const hook of hooks) {
+      void fetch(hook, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(5000),
+        body: JSON.stringify({
+          cefVersion: 0,
+          vendor: 'SentinelForge',
+          product: 'FirmwareSecurityAPI',
+          ...record,
+        }),
+      }).catch(() => undefined);
+    }
+  } finally {
+    release();
   }
 }

@@ -7,14 +7,25 @@ import { publish } from './bus.js';
 import { acquire, type FirmwareRecord } from './stages/acquisition.js';
 import { planUnpack } from './stages/unpack.js';
 import { scanSecrets, scanSinks } from './stages/static.js';
-import { buildSbom, buildVex, inferComponents, type Stage4Result } from './stages/sbom.js';
+import { buildSbom, buildVex, enrichSbomFromStrings, type Stage4Result } from './stages/sbom.js';
+import { analyzeBinaryIntelligence, type BinaryIntelProfile } from './stages/binaryIntel.js';
 import { verifyRootOfTrust, type RoTEvidence, type RoTReport } from './stages/rootOfTrust.js';
 import { startSession, type BootSession, type EmulatorConfig } from './stages/emulator.js';
 import { parseCallGraph, traceTaint, type TaintPath } from './stages/taint.js';
 import { type FuzzResult } from './stages/fuzz.js';
 import { correlate, type ScoredFinding } from './stages/consensus.js';
 import { verifyPatch, type PatchReport } from './stages/patchVerify.js';
-import { parseElf, carveGzip, extractStrings, type ElfInfo, type GzipMember } from './stages/binary.js';
+import {
+  analyzeEntropy,
+  carveGzip,
+  extractStrings,
+  inspectElfHardening,
+  parseElf,
+  type ElfHardening,
+  type ElfInfo,
+  type EntropySummary,
+  type GzipMember,
+} from './stages/binary.js';
 import { type ProtoFinding } from './stages/protocol.js';
 import { offload, getPoolInfo } from './pool.js';
 
@@ -52,7 +63,17 @@ export type RunState = {
   firmware: FirmwareRecord;
   stages: Record<PipelineStage, StageStatus>;
   metrics: RunMetrics;
-  artifacts: { sbom?: Stage4Result['sbom']; vex?: Stage4Result['vex']; binary?: { elf?: ElfInfo | { valid: false; reason: string }; gzipMembers?: GzipMember[] } };
+  artifacts: {
+    sbom?: Stage4Result['sbom'];
+    vex?: Stage4Result['vex'];
+    intel?: BinaryIntelProfile;
+    binary?: {
+      elf?: ElfInfo | { valid: false; reason: string };
+      hardening?: ElfHardening | null;
+      entropy?: EntropySummary;
+      gzipMembers?: GzipMember[];
+    };
+  };
   findings: { secrets: ReturnType<typeof scanSecrets>; sinks: ReturnType<typeof scanSinks> };
   taintPaths: TaintPath[];
   fuzz: FuzzResult | null;
@@ -172,8 +193,13 @@ export async function runPipeline(
         plan = planUnpack(raw); // plan recorded; containerized worker executes extraction
         // Real parsing where the pure-TS decoders reach: ELF headers + gzip members.
         const kinds = new Set(plan.hits.map((h) => h.kind));
-        const binary: NonNullable<typeof state.artifacts.binary> = {};
-        if (kinds.has('elf')) binary.elf = parseElf(raw);
+        const binary: NonNullable<typeof state.artifacts.binary> = {
+          entropy: analyzeEntropy(raw),
+        };
+        if (kinds.has('elf')) {
+          binary.elf = parseElf(raw);
+          binary.hardening = inspectElfHardening(raw);
+        }
         if (kinds.has('gzip')) binary.gzipMembers = carveGzip(raw);
         if (Object.keys(binary).length) state.artifacts.binary = binary;
         return { planHits: plan.hits.length };
@@ -208,7 +234,8 @@ export async function runPipeline(
       tier1.push(
         runStage('sbom', () => {
           const hits = (plan ?? planUnpack(raw)).hits;
-          const sbom = buildSbom(firmware, inferComponents(hits));
+          const text = opts.textForStatic ?? extractStrings(raw);
+          const sbom = buildSbom(firmware, enrichSbomFromStrings(text, hits));
           const vex = buildVex([]);
           state.artifacts.sbom = sbom;
           state.artifacts.vex = vex;
@@ -234,7 +261,8 @@ export async function runPipeline(
       // resume directly into sbom (resumeFrom = 'sbom' re-runs it)
       await runStage('sbom', () => {
         const hits = (plan ?? planUnpack(raw)).hits;
-        const sbom = buildSbom(firmware, inferComponents(hits));
+        const text = opts.textForStatic ?? extractStrings(raw);
+        const sbom = buildSbom(firmware, enrichSbomFromStrings(text, hits));
         const vex = buildVex([]);
         state.artifacts.sbom = sbom;
         state.artifacts.vex = vex;
@@ -321,6 +349,22 @@ export async function runPipeline(
         snapshotRef: null,
       });
     }
+
+    const intelText = opts.textForStatic ?? extractStrings(raw);
+    state.artifacts.intel = analyzeBinaryIntelligence({
+      text: intelText,
+      elf: state.artifacts.binary?.elf,
+      hardening: state.artifacts.binary?.hardening,
+      entropy: state.artifacts.binary?.entropy,
+      sinks: state.findings.sinks,
+      sbom: state.artifacts.sbom?.components.map((c) => ({
+        type: (c.type === 'library' || c.type === 'operating-system' ? c.type : 'firmware') as 'library' | 'operating-system' | 'firmware',
+        name: c.name,
+        version: c.version,
+        purl: c.purl,
+        evidence: 'sbom',
+      })),
+    });
 
     // hand-off (Module 7+ owns graph/report — pipeline just sequences them per spec §5)
     state.handoff =

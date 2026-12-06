@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef } from 'react';
-import { useReducedMotion } from 'framer-motion';
+import { useSafeReducedMotion } from './lib/useSafeReducedMotion';
 import { GhostNum } from './motionKit';
 import DeviceWizard from './DeviceWizard';
 
@@ -20,7 +20,7 @@ const GRAD_WORD = WORDS.length - 1; // "proven?" keeps the gradient
 export default function ProveSection() {
   const sec = useRef<HTMLElement>(null);
   const spans = useRef<(HTMLSpanElement | null)[]>([]);
-  const reduced = useReducedMotion() ?? false;
+  const reduced = useSafeReducedMotion();
 
   useEffect(() => {
     if (reduced) return;

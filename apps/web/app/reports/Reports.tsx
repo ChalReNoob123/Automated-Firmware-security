@@ -93,11 +93,11 @@ export default function Reports() {
     })();
   }, []);
 
-  // Filename stamp stays ISO: it is a sortable machine value, not a label.
-  const stamp = new Date().toISOString().slice(0, 10);
+  // Filename stamp computed on download click so SSR render never depends on clock date.
+  const stamp = () => new Date().toISOString().slice(0, 10);
 
   return (
-    <motion.div initial={{ opacity: 0, y: 22 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6 }}>
+    <motion.div initial={false} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45 }}>
       <Card style={{ marginTop: 0 }}>
         {signedIn === false ? (
           <div style={{ textAlign: 'center' }}>
@@ -105,18 +105,37 @@ export default function Reports() {
             <a className="sf-btn sf-btn-accent" href="/login">Sign in</a>
           </div>
         ) : findings.length === 0 && !err ? (
-          <Empty title="Nothing to export yet" hint="Seed the demo dataset from /dashboard, or file findings from discovery runs." />
+          <Empty title="Nothing to export yet" hint="Upload a firmware image on /intake or run an endpoint audit in /audit or /xr to populate findings." />
         ) : (
           <>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
-              <button className="sf-btn sf-btn-accent" onClick={() => download(`sentinelforge-report-${stamp}.md`, toMarkdown(findings), 'text/markdown')}>
+              <button className="sf-btn sf-btn-accent" onClick={() => download(`sentinelforge-report-${stamp()}.md`, toMarkdown(findings), 'text/markdown')}>
                 Markdown (.md)
               </button>
-              <button className="sf-btn" onClick={() => download(`sentinelforge-findings-${stamp}.json`, JSON.stringify(findings, null, 2), 'application/json')}>
+              <button className="sf-btn" onClick={() => download(`sentinelforge-findings-${stamp()}.json`, JSON.stringify(findings, null, 2), 'application/json')}>
                 JSON
               </button>
-              <button className="sf-btn" onClick={() => download(`sentinelforge-vex-${stamp}.json`, JSON.stringify(toVex(findings), null, 2), 'application/json')}>
+              <button className="sf-btn" onClick={() => download(`sentinelforge-vex-${stamp()}.json`, JSON.stringify(toVex(findings), null, 2), 'application/json')}>
                 CycloneDX VEX
+              </button>
+              <button
+                className="sf-btn"
+                onClick={async () => {
+                  const [siem, wd] = await Promise.all([
+                    apiFetch('/v1/ops/siem/stream?limit=50').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+                    apiFetch('/v1/ops/watchdog/status').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+                  ]);
+                  const summary = [
+                    toMarkdown(findings),
+                    '',
+                    '## Enterprise Security & Compliance Telemetry',
+                    `- SIEM Audit Hash Chain: ${siem?.chain?.intact ? `INTACT (${siem.chain.checked} entries)` : 'UNVERIFIED'}`,
+                    `- Watchdog Health: ${wd ? `${wd.healthy ? 'HEALTHY' : 'INCIDENT'} (p95 ${wd.metrics?.p95LatencyMs ?? 0}ms, loop p99 ${wd.metrics?.eventLoopLagP99Ms ?? 0}ms)` : 'N/A'}`,
+                  ].join('\n');
+                  download(`sentinelforge-enterprise-audit-${stamp()}.md`, summary, 'text/markdown');
+                }}
+              >
+                Enterprise Audit (.md)
               </button>
               <button className="sf-btn" onClick={() => window.print()}>Print / PDF</button>
               <span style={{ marginLeft: 'auto', fontSize: 13, color: '#64748b', alignSelf: 'center' }}>{findings.length} finding(s)</span>

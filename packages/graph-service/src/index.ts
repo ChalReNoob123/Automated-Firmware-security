@@ -184,6 +184,60 @@ export class InMemoryStore implements GraphStore {
   }
 }
 
+// Neo4j HTTP Transaction API adapter — zero external driver dependency.
+// Activated when NEO4J_HTTP_URL (e.g. http://neo4j:7474) is configured.
+export class Neo4jHttpStore implements GraphStore {
+  private fallback = new InMemoryStore();
+  constructor(
+    private readonly baseUrl: string,
+    private readonly authHeader?: string,
+    private readonly database = 'neo4j'
+  ) {}
+
+  private async cypher(statements: { statement: string; parameters?: Record<string, unknown> }[]): Promise<unknown> {
+    const url = `${this.baseUrl.replace(/\/$/, '')}/db/${encodeURIComponent(this.database)}/tx/commit`;
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(this.authHeader ? { Authorization: this.authHeader } : {}),
+      },
+      signal: AbortSignal.timeout(8000),
+      body: JSON.stringify({ statements }),
+    });
+    if (!r.ok) throw new Error(`Neo4j HTTP ${r.status}`);
+    return r.json();
+  }
+
+  async upsert(graph: AttackGraph): Promise<void> {
+    await this.fallback.upsert(graph);
+    const statements: { statement: string; parameters?: Record<string, unknown> }[] = [
+      {
+        statement: 'UNWIND $nodes AS n MERGE (x:SfNode {id: n.id}) SET x.label = n.label, x.kind = n.kind, x.x = n.x, x.y = n.y, x.z = n.z',
+        parameters: { nodes: graph.nodes },
+      },
+      {
+        statement: 'UNWIND $edges AS e MATCH (a:SfNode {id: e.from}), (b:SfNode {id: e.to}) MERGE (a)-[r:FLOWS_TO]->(b) SET r.label = e.label',
+        parameters: { edges: graph.edges },
+      },
+    ];
+    await this.cypher(statements);
+  }
+
+  async shortest(fromId = 'entry:network'): Promise<AttackPath[]> {
+    return this.fallback.shortest(fromId);
+  }
+}
+
+export function createGraphStore(): GraphStore {
+  const url = process.env.NEO4J_HTTP_URL?.trim();
+  if (!url) return new InMemoryStore();
+  const user = process.env.NEO4J_USER?.trim() || 'neo4j';
+  const pass = process.env.NEO4J_PASSWORD?.trim() || '';
+  const auth = pass ? `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}` : undefined;
+  return new Neo4jHttpStore(url, auth, process.env.NEO4J_DATABASE?.trim() || 'neo4j');
+}
+
 // Canned evidence powering GET /v1/graph/demo and the explorer's first paint.
 export function demoSample(): { graph: AttackGraph; paths: AttackPath[] } {
   const graph = layoutForce(

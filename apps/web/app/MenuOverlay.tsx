@@ -1,6 +1,9 @@
 'use client';
 import { useEffect } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { usePathname } from 'next/navigation';
+import { AnimatePresence, motion } from 'framer-motion';
+import { useSafeReducedMotion } from './lib/useSafeReducedMotion';
+import BrandLogo from './components/BrandLogo';
 
 // Lusion-style fullscreen menu: opens from the nav burger, huge staggered links
 // with index numbers + one-line descriptions, ESC to close, body scroll locked
@@ -8,11 +11,15 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 // clicking one closes the overlay before the reload.
 const LINKS: [string, string, string][] = [
   ['Forge', '/', 'The full pipeline, live'],
-  ['Dashboard', '/dashboard', 'Fleet posture at a glance'],
+  ['Dashboard', '/dashboard', 'Fleet posture & throughput'],
+  ['Firmware Intake', '/intake', 'Upload & dissect binaries'],
+  ['SIEM & Watchdog', '/telemetry', 'Hash-chain alerts & health'],
+  ['XR Blocks', '/xr', 'Spatial 3D & WebXR workspace'],
   ['Devices', '/devices', 'Auto-detected, then attested'],
-  ['Device Lab', '/lab', 'Bench hardware, virtually'],
+  ['Device Lab', '/lab', 'Bench hardware & ADB'],
   ['Emulator', '/emulator', 'Boot · break · replay'],
   ['Attack Sim', '/attacks', 'Adversary emulation'],
+  ['Endpoint Audit', '/audit', 'IoT posture & network flows'],
   ['Radar', '/radar', 'CVE → verdict in minutes'],
   ['Reports', '/reports', 'Evidence, exported'],
   ['Copilot', '/copilot', 'Ask the engines'],
@@ -20,7 +27,8 @@ const LINKS: [string, string, string][] = [
 ];
 
 export default function MenuOverlay({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const reduced = useReducedMotion() ?? false;
+  const path = usePathname();
+  const reduced = useSafeReducedMotion();
 
   useEffect(() => {
     if (!open) return;
@@ -53,6 +61,9 @@ export default function MenuOverlay({ open, onClose }: { open: boolean; onClose:
           aria-modal="true"
           aria-label="Site menu"
         >
+          <div className="sf-menu-brand" style={{ position: 'absolute', top: 22, left: 26 }}>
+            <BrandLogo size={30} />
+          </div>
           <button className="sf-menu-close" onClick={onClose} aria-label="Close menu">
             CLOSE ✕
           </button>
@@ -64,17 +75,19 @@ export default function MenuOverlay({ open, onClose }: { open: boolean; onClose:
             variants={{ hidden: {}, show: { transition: { staggerChildren: reduced ? 0 : 0.05, delayChildren: reduced ? 0 : 0.08 } } }}
           >
             {LINKS.map(([label, href, desc], i) => (
-              <motion.a key={href} href={href} onClick={onClose} className="sf-menu-link" variants={item}>
+              <motion.a
+                key={href}
+                href={href}
+                onClick={onClose}
+                className={`sf-menu-link${path === href ? ' on' : ''}`}
+                aria-current={path === href ? 'page' : undefined}
+                variants={item}
+              >
                 <span className="sf-menu-idx">{String(i + 1).padStart(2, '0')}</span>
                 <span className="sf-menu-label">{label}</span>
                 <span className="sf-menu-desc">{desc}</span>
               </motion.a>
             ))}
-            <motion.a href="/login" onClick={onClose} className="sf-menu-link sf-menu-link-auth" variants={item}>
-              <span className="sf-menu-idx">··</span>
-              <span className="sf-menu-label">Sign in / Enroll</span>
-              <span className="sf-menu-desc">TOTP-protected console</span>
-            </motion.a>
           </motion.div>
           <div className="sf-menu-foot">attestation-gated · isolated workloads · reproducible findings</div>
         </motion.div>

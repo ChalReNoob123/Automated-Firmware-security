@@ -1,10 +1,10 @@
 // Automated patch verification (spec: binary-diff the new build against the prior
 // one to confirm the vulnerable code path is actually gone — not just a version
-// string bump). Method: 1 KiB content-defined-ish block matching (fixed 1 KiB grid
-// over both images) + dangerous-sink and secret set comparison on extracted text.
-// Verdicts: 'patched' | 'not-patched' | 'inconclusive', always with evidence.
+// string bump — and that no backdoor sinks, hardcoded secrets, or debug vectors
+// were introduced by a malicious/fake patch).
 import { createHash } from 'node:crypto';
 import { scanSecrets, scanSinks } from './static.js';
+import { probeDebugInterfaces } from './rootOfTrust.js';
 
 export type PatchVerdict = 'patched' | 'not-patched' | 'inconclusive';
 
@@ -15,7 +15,11 @@ export type PatchReport = {
   newBlocks: number;
   removedSinks: string[];
   remainingSinks: string[];
+  addedSinks: string[];
   removedSecrets: string[];
+  addedSecrets: string[];
+  addedDebugInterfaces: string[];
+  suspiciousAdditions: boolean;
   verdict: PatchVerdict;
   evidence: string[];
 };
@@ -53,16 +57,31 @@ export function verifyPatch(input: {
   const newSinks = new Set((input.newText ? scanSinks(input.newText) : []).map((s) => s.sink));
   const removedSinks = [...oldSinks].filter((s) => !newSinks.has(s));
   const remainingSinks = [...oldSinks].filter((s) => newSinks.has(s));
+  const addedSinks = [...newSinks].filter((s) => !oldSinks.has(s));
+
   const oldSecrets = new Set((input.oldText ? scanSecrets(input.oldText) : []).map((s) => `${s.ruleId}@${s.line}`));
   const newSecrets = new Set((input.newText ? scanSecrets(input.newText) : []).map((s) => `${s.ruleId}@${s.line}`));
   const removedSecrets = [...oldSecrets].filter((s) => !newSecrets.has(s));
+  const oldSecretRules = new Set((input.oldText ? scanSecrets(input.oldText) : []).map((s) => s.ruleId));
+  const addedSecrets = (input.newText ? scanSecrets(input.newText) : [])
+    .filter((s) => !oldSecretRules.has(s.ruleId))
+    .map((s) => `${s.ruleId}@${s.line}`);
+
+  const oldDebug = new Set((input.oldText ? probeDebugInterfaces(input.oldText) : []).map((d) => d.id));
+  const addedDebugInterfaces = (input.newText ? probeDebugInterfaces(input.newText) : [])
+    .filter((d) => !oldDebug.has(d.id))
+    .map((d) => d.id);
+  const suspiciousAdditions = addedSinks.length > 0 || addedSecrets.length > 0 || addedDebugInterfaces.length > 0;
 
   if (removedSinks.length) evidence.push(`eliminated sinks: ${removedSinks.join(', ')}`);
   if (remainingSinks.length) evidence.push(`still present: ${remainingSinks.join(', ')}`);
+  if (addedSinks.length) evidence.push(`MALICIOUS/REGRESSION WARNING — newly added sinks: ${addedSinks.join(', ')}`);
   if (removedSecrets.length) evidence.push(`rotated out ${removedSecrets.length} hardcoded secret(s)`);
+  if (addedSecrets.length) evidence.push(`BACKDOOR WARNING — newly introduced secret(s): ${addedSecrets.join(', ')}`);
+  if (addedDebugInterfaces.length) evidence.push(`BACKDOOR WARNING — exposed debug interface(s) added: ${addedDebugInterfaces.join(', ')}`);
 
   let verdict: PatchVerdict = 'inconclusive';
-  if (similarity === 1) {
+  if (similarity === 1 || suspiciousAdditions) {
     verdict = 'not-patched';
   } else if (input.vulnSink) {
     if (!newSinks.has(input.vulnSink) && oldSinks.has(input.vulnSink)) {
@@ -81,5 +100,19 @@ export function verifyPatch(input: {
     verdict = 'patched';
   }
 
-  return { similarity, commonBlocks: common, oldBlocks: A.size, newBlocks: B.size, removedSinks, remainingSinks, removedSecrets, verdict, evidence };
+  return {
+    similarity,
+    commonBlocks: common,
+    oldBlocks: A.size,
+    newBlocks: B.size,
+    removedSinks,
+    remainingSinks,
+    addedSinks,
+    removedSecrets,
+    addedSecrets,
+    addedDebugInterfaces,
+    suspiciousAdditions,
+    verdict,
+    evidence,
+  };
 }

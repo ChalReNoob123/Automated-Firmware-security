@@ -1,11 +1,11 @@
-import AmbientScene from '../AmbientScene';
+import { RadarCanvas } from '../canvases';
 import { PageHeader } from '../motionKit';
 import RadarClient from './RadarClient';
 
 export default function RadarPage() {
   return (
     <>
-      <AmbientScene />
+      <RadarCanvas />
       <main className="sf-page" style={{ maxWidth: 1180 }}>
         <PageHeader
           eyebrow="SENTINELFORGE v3 · PREDICTIVE DEFENSE"

@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { BrandMark } from './components/BrandLogo';
 
 // Command palette — Ctrl/Cmd+K. Award-site staple, real utility: one modal to
 // reach every surface. Keyboard-first (arrows/enter/escape), pointer-friendly,
@@ -10,17 +11,19 @@ type Item = { eyebrow: string; label: string; hint: string; href: string };
 
 const ITEMS: Item[] = [
   { eyebrow: 'PAGES', label: 'Forge', hint: 'Landing story', href: '/' },
-  { eyebrow: 'PAGES', label: 'Dashboard', hint: 'Whole fleet at a glance', href: '/dashboard' },
+  { eyebrow: 'PAGES', label: 'Dashboard', hint: 'Fleet posture & throughput', href: '/dashboard' },
+  { eyebrow: 'PAGES', label: 'Firmware Intake', hint: 'Upload binaries, SBOM & ELF analysis', href: '/intake' },
+  { eyebrow: 'PAGES', label: 'SIEM & Watchdog', hint: 'Real-time threat stream & diagnostics', href: '/telemetry' },
+  { eyebrow: 'PAGES', label: 'XR Blocks', hint: 'Spatial 3D & WebXR fleet workspace', href: '/xr' },
   { eyebrow: 'PAGES', label: 'Devices', hint: 'Connect real hardware', href: '/devices' },
-  { eyebrow: 'PAGES', label: 'Device Lab', hint: 'Virtual bench hardware', href: '/lab' },
+  { eyebrow: 'PAGES', label: 'Device Lab', hint: 'Virtual bench hardware & ADB', href: '/lab' },
   { eyebrow: 'PAGES', label: 'Emulator', hint: 'Boot. Break. Replay.', href: '/emulator' },
   { eyebrow: 'PAGES', label: 'Attack Sim', hint: 'Mirai-style takeover', href: '/attacks' },
+  { eyebrow: 'PAGES', label: 'Endpoint Audit', hint: 'IoT posture & network telemetry', href: '/audit' },
   { eyebrow: 'PAGES', label: 'Radar', hint: 'N-day disclosure tracking', href: '/radar' },
   { eyebrow: 'PAGES', label: 'Reports', hint: 'Export the verdict', href: '/reports' },
   { eyebrow: 'PAGES', label: 'Copilot', hint: 'Ask the engines', href: '/copilot' },
-  { eyebrow: 'ACCOUNT', label: 'Login', hint: 'Back to the bench', href: '/login' },
-  { eyebrow: 'ACCOUNT', label: 'Sign up', hint: 'Claim a workspace', href: '/signup' },
-  { eyebrow: 'ACCOUNT', label: 'Security center', hint: 'Sessions, password, authenticator', href: '/account' },
+  { eyebrow: 'SYSTEM', label: 'Account', hint: 'Sessions, password, authenticator', href: '/account' },
 ];
 
 export default function Palette() {
@@ -109,7 +112,7 @@ export default function Palette() {
       <div className="sf-palette" role="dialog" aria-modal="true" aria-label="Command palette">
         <div className="sf-palette-head">
           <span className="sf-palette-glyph" aria-hidden>
-            ◈
+            <BrandMark size={20} />
           </span>
           <input
             ref={inputRef}

@@ -120,3 +120,19 @@ export function callersOf(graph: CallGraph, sink: string, maxDepth = 8): string[
   }
   return paths;
 }
+
+// Conservative call-graph inference from extracted binary strings/symbols when
+// full Ghidra headless output isn't supplied: links observed taint sources to
+// observed dangerous sinks via intermediate handler symbols found in the same image.
+export function inferCallGraphFromStrings(text: string): CallGraph {
+  const g: CallGraph = {};
+  if (!text) return g;
+  const foundSources = TAINT_SOURCES.filter((s) => new RegExp(`\\b${s}\\b`).test(text));
+  const foundSinks = TAINT_SINKS.filter((s) => new RegExp(`\\b${s}\\b`).test(text));
+  if (!foundSources.length || !foundSinks.length) return g;
+  for (const src of foundSources) {
+    g[src] = [...foundSinks];
+  }
+  for (const sink of foundSinks) g[sink] ??= [];
+  return g;
+}

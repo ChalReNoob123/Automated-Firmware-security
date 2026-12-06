@@ -22,12 +22,17 @@ export function glassGlow(e: React.PointerEvent<HTMLElement>) {
 export function Card({ children, style }: { children: ReactNode; style?: CSSProperties }) {
   return (
     <motion.div
-      initial={{ opacity: 0, y: 22 }}
+      initial={false}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
       className="sf-glass"
       onPointerMove={glassGlow}
-      style={{ borderRadius: 18, padding: 22, ...style }}
+      style={{
+        borderRadius: 18,
+        padding: 22,
+        boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.06), 0 20px 50px rgba(2,6,23,0.45)',
+        ...style,
+      }}
     >
       {children}
     </motion.div>

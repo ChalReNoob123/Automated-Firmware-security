@@ -40,7 +40,7 @@ export default function FluidScene({ opacity = 0.5 }: { opacity?: number }) {
 
     let dprEff = 1;
     const resize = () => {
-      dprEff = Math.min(2, window.devicePixelRatio || 1) * 0.6;
+      dprEff = Math.min(2.5, window.devicePixelRatio || 1) * 0.85;
       const w = Math.max(1, canvas.clientWidth);
       const h = Math.max(1, canvas.clientHeight);
       canvas.width = Math.round(w * dprEff);

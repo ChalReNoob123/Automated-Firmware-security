@@ -1,11 +1,11 @@
-import AmbientScene from '../AmbientScene';
+import { EmulatorCanvas } from '../canvases';
 import { PageHeader } from '../motionKit';
 import EmulatorPanel from '../EmulatorPanel';
 
 export default function EmulatorPage() {
   return (
     <>
-      <AmbientScene />
+      <EmulatorCanvas />
       <main className="sf-page">
         <PageHeader
           eyebrow="SENTINELFORGE v3 · DIGITAL TWIN"

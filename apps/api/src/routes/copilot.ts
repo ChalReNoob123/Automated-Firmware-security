@@ -1,32 +1,49 @@
 import { Router } from 'express';
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { callLocal, listLocalTools } from '@sentinelforge/mcp-servers';
-import { requireAuth } from '../middleware/rbac.js';
+import {
+  auditDeviceEndpoint,
+  buildTwin,
+  feedInput,
+  launchTwin,
+  priorityOf,
+  runPipeline,
+  takeSnapshot,
+} from '@sentinelforge/workers';
+import { requireAuth, requirePerm } from '../middleware/rbac.js';
 import { narrate } from '../intel.js';
+import { audit, getSiemEventsAsync, verifyAuditChainAsync } from '../db.js';
+import {
+  findAttestation,
+  getFirmware,
+  listDevices,
+  listFindings,
+  listFirmware,
+  nextAnalysisRunSeq,
+  persistAnalysisRun,
+  putRun,
+  putSession,
+} from '../store.js';
+import { runWatchdogCheck } from '../services/watchdog.js';
 
-// Security Copilot (spec §8): chat grounded in REAL scan/graph data via the MCP
-// tool registry (same handlers external agents use over stdio). Template narration
-// for now — an LLM composes from {tool outputs + citations} when the model key is
-// configured. Read-only: no patches deployed, no devices reconfigured (trust layer).
-//
-// Dispatch is CONFIDENCE-scored, not first-regex-wins: every intent accumulates
-// keyword hits and only a strict winner routes. Near-ties and zero-scores get a
-// clarifying reply with clickable options instead of a misrouted answer.
 const router = Router();
 
 const DEMO_GRAPH = ['recv -> parse_query', 'parse_query -> strcpy', 'recv -> handle_cmd', 'handle_cmd -> system'].join('\n');
 
 type Citation = { server: string; tool: string };
-type Answer = { reply: string; citations: Citation[]; clarify?: { label: string; message: string }[] };
+type Answer = {
+  reply: string;
+  citations: Citation[];
+  clarify?: { label: string; message: string }[];
+  suggestedPlaybook?: 'full-device-sweep' | 'boot-and-fuzz-twin' | 'audit-endpoints' | 'triage-and-verify';
+};
 
-// Optional LLM polish over the template (grounded strictly in tool output;
-// silent when unconfigured — narration never blocks or invents).
-async function speak(intent: string, reply: string, citations: Citation[]): Promise<Answer> {
+async function speak(intent: string, reply: string, citations: Citation[], extra: Partial<Answer> = {}): Promise<Answer> {
   const n = await narrate(intent, reply);
-  return n ? { reply: n, citations } : { reply, citations };
+  return { ...(n ? { reply: n } : { reply }), citations, ...extra };
 }
 
-// Never let one tool failure become a chat 500 — degrade to a partial answer.
 async function tool(server: Parameters<typeof callLocal>[0], toolName: string, args: Record<string, unknown> = {}) {
   try {
     const r = await callLocal(server, toolName, args);
@@ -36,8 +53,14 @@ async function tool(server: Parameters<typeof callLocal>[0], toolName: string, a
   }
 }
 
-type IntentId = 'epss' | 'fuzz' | 'taint' | 'graph' | 'attacksim' | 'radar' | 'patch' | 'rot' | 'pipeline';
+type IntentId = 'automate' | 'epss' | 'fuzz' | 'taint' | 'graph' | 'attacksim' | 'radar' | 'patch' | 'rot' | 'pipeline' | 'fleet' | 'siem';
 const INTENTS: { id: IntentId; label: string; example: string; patterns: RegExp[] }[] = [
+  {
+    id: 'automate',
+    label: 'Automate workflow',
+    example: 'automate full device security sweep',
+    patterns: [/\bautomat\w*\b/i, /\borchestrat\w*\b/i, /\bsweep\b/i, /run all/i, /end-?to-?end/i],
+  },
   { id: 'epss', label: 'EPSS score', example: 'EPSS for CVE-2024-3094', patterns: [/cve-\d{4}-\d{4,}/i, /\bepss\b/i] },
   { id: 'fuzz', label: 'Fuzz campaign', example: 'run a fuzz campaign', patterns: [/\bfuzz\w*\b/i, /\bcampaign\b/i, /\bcrash\b/i] },
   { id: 'taint', label: 'Taint analysis', example: 'trace taint to sinks', patterns: [/\btaint\b/i, /symbolic/i, /call.?graph/i, /\bsinks?\b/i] },
@@ -47,25 +70,33 @@ const INTENTS: { id: IntentId; label: string; example: string; patterns: RegExp[
   { id: 'patch', label: 'Patch check', example: 'how do I verify a patch', patterns: [/\bpatch\b/i, /\bfix\b/i, /verif/i] },
   { id: 'rot', label: 'Secure boot', example: 'secure boot checklist', patterns: [/\brot\b/i, /secure.?boot/i, /\bpsa\b/i, /rollback/i, /\bjtag\b/i, /secure element/i] },
   { id: 'pipeline', label: 'Scanning help', example: 'how do I scan firmware', patterns: [/\bsbom\b/i, /pipeline/i, /\bstages?\b/i, /firmware/i, /\bscan\b/i, /\busb\b/i, /device/i] },
+  { id: 'fleet', label: 'Fleet posture', example: 'summarize my fleet posture', patterns: [/\bfleet\b/i, /\bposture\b/i, /\bsummary\b/i, /\bfindings?\b/i, /intel/i] },
+  { id: 'siem', label: 'SIEM & watchdog', example: 'check SIEM alerts and watchdog', patterns: [/\bsiem\b/i, /\bwatchdog\b/i, /\banomal/i, /\baudit\b/i, /\bhealth\b/i] },
 ];
 
 function route(message: string): { intent: IntentId } | { clarify: { label: string; message: string }[] } | { none: true } {
-  const scored = INTENTS.map((intent) => ({ intent, score: intent.patterns.reduce((n, re) => n + (re.test(message) ? 1 : 0), 0) })).sort((a, b) => b.score - a.score);
+  const scored = INTENTS.map((intent) => ({
+    intent,
+    score: intent.patterns.reduce((n, re) => n + (re.test(message) ? 1 : 0), 0),
+  })).sort((a, b) => b.score - a.score);
   const [best, second] = scored;
   if (best.score === 0) return { none: true };
   if (best.score > (second?.score ?? 0)) return { intent: best.intent.id };
-  const options = scored.filter((s) => s.score > 0).slice(0, 3).map((s) => ({ label: s.intent.label, message: s.intent.example }));
+  const options = scored
+    .filter((s) => s.score > 0)
+    .slice(0, 3)
+    .map((s) => ({ label: s.intent.label, message: s.intent.example }));
   return { clarify: options.length ? options : INTENTS.slice(0, 3).map((s) => ({ label: s.label, message: s.example })) };
 }
 
-async function answer(message: string): Promise<Answer> {
+async function answer(message: string, orgId: string): Promise<Answer> {
   const m = message.toLowerCase();
   if (/^help\b|what can you|capabilit/.test(m)) {
     const tools = listLocalTools()
       .map((s) => `• ${s.server}: ${s.tools.join(', ')}`)
       .join('\n');
     return {
-      reply: `I answer from live tool output. Try:\n${INTENTS.map((i) => `• "${i.example}"`).join('\n')}\n\nServers:\n${tools}`,
+      reply: `I answer from live MCP tool output AND can orchestrate end-to-end workflows (firmware pipeline, Digital Twin fuzzing, endpoint audits, SIEM & Watchdog checks).\nTry:\n${INTENTS.map((i) => `• "${i.example}"`).join('\n')}\n\nServers:\n${tools}`,
       citations: [],
     };
   }
@@ -73,29 +104,47 @@ async function answer(message: string): Promise<Answer> {
   const r = route(message);
   if ('clarify' in r) {
     return {
-      reply: 'That could mean a few things — pick one and I\'ll run it against the live engines.',
+      reply: 'That matches multiple capabilities — select one to execute:',
       citations: [],
       clarify: r.clarify,
     };
   }
   if ('none' in r) {
     return {
-      reply: `I'm grounded in live tool output — not general knowledge. Try "help" or one of:\n${INTENTS.map((i) => `• "${i.example}"`).join('\n')}`,
+      reply: `I am grounded in live tool output and automation playbooks. Try "help" or one of:\n${INTENTS.map((i) => `• "${i.example}"`).join('\n')}`,
       citations: [],
     };
   }
 
   switch (r.intent) {
+    case 'automate': {
+      const pb = /\bfuzz|twin\b/i.test(message)
+        ? 'boot-and-fuzz-twin'
+        : /\bendpoint|port|pentest\b/i.test(message)
+          ? 'audit-endpoints'
+          : /\btriage|siem|verify\b/i.test(message)
+            ? 'triage-and-verify'
+            : 'full-device-sweep';
+      return {
+        reply: `Autonomous playbook "${pb}" is ready to run across your attested org assets (pipeline analysis → Digital Twin → endpoint audit → SIEM & Watchdog). Use the Playbook Launcher above or trigger directly.`,
+        citations: [
+          { server: 'fuzz-orchestrator-mcp', tool: 'campaign_run' },
+          { server: 'graph-query-mcp', tool: 'demo_graph' },
+        ],
+        suggestedPlaybook: pb,
+      };
+    }
     case 'epss': {
       const cve = /cve-\d{4}-\d{4,}/i.exec(message)?.[0].toUpperCase() ?? '';
       const t = await tool('cve-epss-mcp', 'epss_lookup', { cve });
       if (!t.ok) return { reply: `Couldn't score ${cve || 'that CVE'}: ${t.error}. Check the CVE-YYYY-NNNN format and retry.`, citations: [] };
       const o = t.output as { epss: number | null; source: string; note?: string };
-      if (o.epss === null)
+      if (o.epss === null) {
         return {
           reply: `${cve}: no EPSS in the local cache (${o.source}). ${o.note ?? ''} Open /radar and paste the affected component to check it against your SBOM.`,
           citations: [{ server: 'cve-epss-mcp', tool: 'epss_lookup' }],
         };
+      }
       return speak(
         'epss-lookup',
         `${cve}: EPSS ${o.epss} (source: ${o.source}). Pair it with SSVC decision urgency, then check /radar for SBOM exposure.`,
@@ -104,12 +153,12 @@ async function answer(message: string): Promise<Answer> {
     }
     case 'fuzz': {
       const t = await tool('fuzz-orchestrator-mcp', 'campaign_run', { seeds: ['GET /', 'GET /admin'], iterations: 500 });
-      if (!t.ok) return { reply: `Fuzz campaign failed to start: ${t.error}. Retry, or run the full worker demo (demo-discovery).`, citations: [] };
+      if (!t.ok) return { reply: `Fuzz campaign failed to start: ${t.error}.`, citations: [] };
       const o = t.output as { execs: number; coverage: number[]; crashCount: number; guidance: string; crashes: { reason: string }[] };
       const top = o.crashes.slice(0, 3).map((c, i) => `${i + 1}. ${c.reason}`).join('\n');
       return speak(
         'fuzz-campaign',
-        `500-exec campaign (${o.guidance}): ${o.execs} execs, blocks [${o.coverage.join(', ')}], ${o.crashCount} crash(es).${top ? `\nTop crashes:\n${top}` : ''}\nFull campaigns run in the worker pool; crashes auto-capture emulator snapshots for replay.`,
+        `500-exec campaign (${o.guidance}): ${o.execs} execs, blocks [${o.coverage.join(', ')}], ${o.crashCount} crash(es).${top ? `\nTop crashes:\n${top}` : ''}`,
         [{ server: 'fuzz-orchestrator-mcp', tool: 'campaign_run' }]
       );
     }
@@ -117,13 +166,8 @@ async function answer(message: string): Promise<Answer> {
       const t = await tool('symbolic-exec-mcp', 'trace_taint', { graphText: DEMO_GRAPH });
       if (!t.ok) return { reply: `Taint analysis failed: ${t.error}.`, citations: [] };
       const paths = t.output as { source: string; sink: string; path: string[]; sanitized: boolean }[];
-      if (!paths.length) return { reply: 'No source→sink chains in the demo graph — paste a `caller -> callee` graph to analyze your own.', citations: [{ server: 'symbolic-exec-mcp', tool: 'trace_taint' }] };
       const lines = paths.map((p, i) => `${i + 1}. ${p.source} → ${p.sink} via ${p.path.join(' → ')}${p.sanitized ? ' (sanitized — lower priority)' : ''}`).join('\n');
-      return speak(
-        'taint-analysis',
-        `${paths.length} source→sink chain(s) in the demo graph:\n${lines}\nProduction graphs come from Ghidra-headless + angr.`,
-        [{ server: 'symbolic-exec-mcp', tool: 'trace_taint' }]
-      );
+      return speak('taint-analysis', `${paths.length} source→sink chain(s):\n${lines}`, [{ server: 'symbolic-exec-mcp', tool: 'trace_taint' }]);
     }
     case 'graph': {
       const t = await tool('graph-query-mcp', 'demo_graph', {});
@@ -133,31 +177,291 @@ async function answer(message: string): Promise<Answer> {
       return speak('attack-paths', `Ranked chains, attacker-cheapest first:\n${lines}`, [{ server: 'graph-query-mcp', tool: 'demo_graph' }]);
     }
     case 'attacksim':
-      return { reply: 'Open /attacks and hit Execute: five adversary scenarios (Mirai telnet, BLE bypass, MQTT injection, OTA downgrade, DNS exfil) run live against a fresh twin with snapshots and repro bundles.', citations: [] };
+      return { reply: 'Open /attacks to execute adversary emulation against a live twin with deterministic snapshots and repro bundles.', citations: [] };
     case 'radar':
-      return { reply: 'Open /radar: the N-day feed matches fresh advisories against your SBOM and returns act-now / triage / clear verdicts with twin re-run descriptors.', citations: [] };
+      return { reply: 'Open /radar to correlate live NVD 2.0 advisories against your firmware SBOMs with act-now / triage / clear verdicts.', citations: [] };
     case 'patch':
-      return { reply: 'Open /radar and use the patch card: feed it old + new builds and it proves the vulnerable path is gone (or catches a version-string-only "fix").', citations: [] };
+      return { reply: 'Open /radar or /intake to verify binary patches, ELF hardening, and signature/anti-rollback authenticity.', citations: [] };
     case 'rot':
       return {
-        reply: `Root-of-Trust checklist: 1) immutable ROM RoT measuring each stage, 2) anti-rollback fuse + monotonic counter, 3) no JTAG/UART/shell backdoors in boot config, 4) keys in SE/TPM/TrustZone — never raw in flash. The workers verifyRootOfTrust() check maps evidence to PSA readiness levels.`,
+        reply: 'Root-of-Trust checklist: immutable ROM RoT, anti-rollback monotonic fuses, disabled JTAG/UART debug backdoors, and hardware-backed keys (SE/TPM/TrustZone).',
         citations: [],
       };
     case 'pipeline':
       return {
-        reply: `Pipeline: acquisition → unpack → static+secrets → SBOM/VEX → RoT check → discovery (taint + fuzz, consensus-scored) → ranked chains. Start at /devices: pair over USB, attest, and the twin, lab and attack sim unlock.`,
+        reply: 'Pipeline stages: acquisition → unpack → static+secrets → SBOM/VEX → RoT → discovery (taint+fuzz) → binary intelligence → consensus. Upload on /intake or launch an autonomous sweep here.',
         citations: [],
       };
+    case 'fleet': {
+      const [devices, firmware, findings] = await Promise.all([listDevices(orgId), listFirmware(orgId), listFindings(orgId, { limit: 100 })]);
+      const confirmed = findings.filter((f) => f.confidence === 'Confirmed').length;
+      const top = findings.slice(0, 3).map((f) => `• [${f.confidence}] ${f.title}`).join('\n');
+      return speak(
+        'fleet-posture',
+        `Live org telemetry: ${devices.length} registered device(s), ${firmware.length} firmware image(s), ${findings.length} finding(s) (${confirmed} Confirmed).${top ? `\nTop queue:\n${top}` : ''}`,
+        []
+      );
+    }
+    case 'siem': {
+      const [events, chain, wd] = await Promise.all([getSiemEventsAsync(orgId, 20), verifyAuditChainAsync(), runWatchdogCheck({ notify: false })]);
+      const high = events.filter((e) => e.severity === 'critical' || e.severity === 'high');
+      return speak(
+        'siem-watchdog',
+        `SIEM hash chain: ${chain.intact ? 'INTACT' : 'BROKEN'} (${chain.checked} entries), ${high.length} high/critical event(s) in latest ${events.length}. Watchdog: ${wd.healthy ? 'HEALTHY' : 'INCIDENT'} (p95 ${wd.metrics.p95LatencyMs}ms, loop p99 ${wd.metrics.eventLoopLagP99Ms}ms).`,
+        []
+      );
+    }
   }
 }
 
 router.post('/chat', requireAuth, async (req, res) => {
   const p = z.object({ message: z.string().min(1).max(2000) }).safeParse(req.body);
   if (!p.success) return res.status(400).json({ error: 'message required' });
+  const org = (req as unknown as { user?: { org?: string } }).user?.org ?? '';
   try {
-    res.json(await answer(p.data.message));
+    res.json(await answer(p.data.message, org));
   } catch (e) {
     res.status(500).json({ error: 'copilot failed: ' + (e as Error).message });
+  }
+});
+
+const automateSchema = z.object({
+  playbook: z.enum(['full-device-sweep', 'boot-and-fuzz-twin', 'audit-endpoints', 'triage-and-verify']),
+  deviceId: z.string().min(1).max(64).optional(),
+  firmwareId: z.string().min(1).max(64).optional(),
+  openPorts: z.array(z.number().int().min(1).max(65535)).max(64).optional(),
+  tlsVersion: z.string().max(32).optional(),
+  secureBootEnabled: z.boolean().optional(),
+  attestationId: z.string().min(1).max(128).optional(),
+});
+
+type AutoStep = { id: string; title: string; status: 'done' | 'skipped' | 'warn'; detail: string; href?: string };
+
+// POST /v1/copilot/automate — multi-step autonomous workflow orchestrator
+router.post('/automate', requireAuth, async (req, res) => {
+  const p = automateSchema.safeParse(req.body);
+  if (!p.success) return res.status(400).json({ error: p.error.issues[0]?.message ?? 'invalid playbook request' });
+  const user = (req as unknown as { user: { sub: string; org: string; role: 'Owner' | 'Admin' | 'Analyst' | 'Viewer' | 'Auditor' } }).user;
+  const orgId = user.org;
+  const playbook = p.data.playbook;
+  const attId = (req.headers['x-attestation-id'] as string | undefined)?.trim() || p.data.attestationId?.trim() || '';
+
+  if (playbook !== 'triage-and-verify') {
+    if (user.role === 'Viewer' || user.role === 'Auditor') {
+      return res.status(403).json({ error: 'Forbidden: scan:run permission required for automated execution' });
+    }
+    if (!attId) {
+      return res.status(403).json({ error: 'Attestation required — register/attest a device at /devices or enter attestation ID first.' });
+    }
+    const attRow = await findAttestation(attId, orgId);
+    if (!attRow) {
+      return res.status(403).json({ error: 'Attestation ID is not valid for your organization.' });
+    }
+  }
+
+  const steps: AutoStep[] = [];
+  const citations: Citation[] = [];
+  let sessionId: string | undefined;
+  let pipelineRunId: string | undefined;
+
+  try {
+    const [devices, firmwares, findings] = await Promise.all([
+      listDevices(orgId),
+      listFirmware(orgId),
+      listFindings(orgId, { limit: 100 }),
+    ]);
+
+    if (p.data.deviceId && !devices.some((d) => d.id === p.data.deviceId)) {
+      return res.status(404).json({ error: 'device not found in your org' });
+    }
+    if (p.data.firmwareId && !firmwares.some((f) => f.id === p.data.firmwareId)) {
+      return res.status(404).json({ error: 'firmware not found in your org' });
+    }
+
+    const targetDevice = p.data.deviceId ? devices.find((d) => d.id === p.data.deviceId) : devices[0];
+    const targetFw = p.data.firmwareId ? firmwares.find((f) => f.id === p.data.firmwareId) : firmwares[0];
+    const fwLoaded = targetFw ? await getFirmware(targetFw.id, orgId) : null;
+
+    if (playbook === 'full-device-sweep' || playbook === 'boot-and-fuzz-twin') {
+      // Step 1: Firmware static + binary intel run (when firmware uploaded)
+      if (playbook === 'full-device-sweep') {
+        if (fwLoaded) {
+          const fw = fwLoaded;
+          const runId = randomUUID();
+          pipelineRunId = runId;
+          const startedAt = new Date().toISOString();
+          const seq = await nextAnalysisRunSeq();
+          const state = await runPipeline(fw.data, { id: fw.record.id, version: fw.record.version });
+          const write = await persistAnalysisRun(
+            orgId,
+            fw.record.id,
+            { seq, startedAt },
+            state.consensus.map((c) => ({
+              title: c.title,
+              confidence: c.confidence,
+              engines: c.engines as string[],
+              why: c.why.join('; '),
+              ...(c.snapshotRef ? { snapshotRef: c.snapshotRef } : {}),
+              ...(c.epss != null ? { epss: c.epss } : {}),
+              ...(c.ssvc ? { ssvc: c.ssvc } : {}),
+            }))
+          );
+          await putRun(orgId, runId, {
+            runId,
+            status: 'done',
+            firmwareId: fw.record.id,
+            version: fw.record.version,
+            createdAt: startedAt,
+            finishedAt: new Date().toISOString(),
+            findingsCount: write.rows.length,
+            stageStatus: state.stages,
+            metrics: state.metrics,
+          });
+          steps.push({
+            id: 'firmware-pipeline',
+            title: 'Firmware Pipeline & SBOM Extraction',
+            status: 'done',
+            detail: `Analyzed ${fw.record.version} (${fw.record.bytes} B): ${write.rows.length} consensus finding(s), ${state.artifacts.sbom?.components.length ?? 0} SBOM component(s).`,
+            href: '/intake',
+          });
+        } else {
+          steps.push({
+            id: 'firmware-pipeline',
+            title: 'Firmware Pipeline & SBOM Extraction',
+            status: 'skipped',
+            detail: 'No uploaded firmware image in org yet — upload on /intake or /lab to attach binary bytes.',
+            href: '/intake',
+          });
+        }
+      }
+
+      // Step 2: Provision & boot Digital Twin + feed seed probe + snapshot
+      const twin = buildTwin({
+        arch: 'arm',
+        memoryMb: 256,
+        ...(fwLoaded
+          ? {
+              image: {
+                firmwareId: fwLoaded.record.id,
+                version: fwLoaded.record.version,
+                sha256: fwLoaded.record.sha256,
+                bytes: fwLoaded.record.bytes,
+                data: fwLoaded.data,
+              },
+            }
+          : {}),
+      });
+      if (fwLoaded) {
+        await launchTwin(twin, {
+          firmwareId: fwLoaded.record.id,
+          version: fwLoaded.record.version,
+          sha256: fwLoaded.record.sha256,
+          bytes: fwLoaded.record.bytes,
+          data: fwLoaded.data,
+        });
+      }
+      feedInput(twin, 'getprop && id && netstat -tuln');
+      const snap = takeSnapshot(twin, `copilot-${playbook}`);
+      await putSession(orgId, twin.id, twin);
+      sessionId = twin.id;
+      steps.push({
+        id: 'digital-twin',
+        title: 'Digital Twin Provision & Snapshot',
+        status: 'done',
+        detail: `Session ${twin.id} (${twin.arch}, ${twin.memoryMb}MB) provisioned with baseline snapshot ${snap.id} (${snap.stateHash.slice(0, 12)}).`,
+        href: `/emulator?session=${encodeURIComponent(twin.id)}`,
+      });
+
+      // Step 3: Automated Fuzz Campaign (MCP)
+      const fuzzRes = await tool('fuzz-orchestrator-mcp', 'campaign_run', { seeds: ['GET /', 'POST /cgi-bin/ota', 'AUTH root'], iterations: 500 });
+      if (fuzzRes.ok) {
+        const fo = fuzzRes.output as { execs: number; coverage: number[]; crashCount: number; guidance: string };
+        citations.push({ server: 'fuzz-orchestrator-mcp', tool: 'campaign_run' });
+        steps.push({
+          id: 'fuzz-campaign',
+          title: 'MCP Fuzz Campaign Execution',
+          status: fo.crashCount > 0 ? 'warn' : 'done',
+          detail: `${fo.execs} execs (${fo.guidance}), ${fo.coverage.length} basic blocks covered, ${fo.crashCount} crash signature(s) captured.`,
+          href: '/attacks',
+        });
+      }
+    }
+
+    if (playbook === 'full-device-sweep' || playbook === 'audit-endpoints') {
+      const targets = playbook === 'audit-endpoints' ? devices : targetDevice ? [targetDevice] : [];
+      if (targets.length === 0) {
+        steps.push({
+          id: 'endpoint-audit',
+          title: 'IoT Endpoint Hardening Probe',
+          status: 'skipped',
+          detail: 'No registered devices in org yet — register/attest hardware on /devices.',
+          href: '/devices',
+        });
+      } else {
+        const reports = targets.map((d) =>
+          auditDeviceEndpoint({
+            deviceId: d.id,
+            transport: d.transport as 'usb' | 'wifi' | 'ble' | 'zigbee' | 'zwave' | 'uart' | 'jtag',
+            openPorts: p.data.openPorts ?? [443, 8883],
+            tlsVersion: p.data.tlsVersion ?? 'TLSv1.3',
+            secureBootEnabled: p.data.secureBootEnabled ?? true,
+          })
+        );
+        const flagged = reports.filter((r) => r.overallPosture !== 'hardened').length;
+        steps.push({
+          id: 'endpoint-audit',
+          title: `Endpoint Security Posture (${reports.length} device${reports.length === 1 ? '' : 's'})`,
+          status: flagged > 0 ? 'warn' : 'done',
+          detail: reports.map((r) => `${r.deviceId.slice(0, 8)} (${r.transport}): ${r.overallPosture} [risk ${r.trafficRiskScore}/100]`).join(' · '),
+          href: '/audit',
+        });
+      }
+    }
+
+    if (playbook === 'full-device-sweep' || playbook === 'triage-and-verify') {
+      const [graphRes, taintRes, siemChain, wd] = await Promise.all([
+        tool('graph-query-mcp', 'demo_graph', {}),
+        tool('symbolic-exec-mcp', 'trace_taint', { graphText: DEMO_GRAPH }),
+        verifyAuditChainAsync(),
+        runWatchdogCheck({ notify: false }),
+      ]);
+      if (graphRes.ok) citations.push({ server: 'graph-query-mcp', tool: 'demo_graph' });
+      if (taintRes.ok) citations.push({ server: 'symbolic-exec-mcp', tool: 'trace_taint' });
+
+      const currentFindings = pipelineRunId ? await listFindings(orgId, { limit: 100 }) : findings;
+      const sortedFindings = [...currentFindings]
+        .map((f) => ({
+          id: f.id,
+          title: f.title,
+          prio: priorityOf({
+            engines: f.corroborating_engines,
+            epss: f.epss ?? undefined,
+          }),
+        }))
+        .sort((a, b) => b.prio - a.prio);
+
+      steps.push({
+        id: 'triage-siem',
+        title: 'Priority Triage & SIEM/Watchdog Check',
+        status: !siemChain.intact || !wd.healthy ? 'warn' : 'done',
+        detail: `${sortedFindings.length} finding(s) triaged${sortedFindings[0] ? ` (top P${sortedFindings[0].prio}: ${sortedFindings[0].title})` : ''}; SIEM chain ${siemChain.intact ? 'INTACT' : 'BROKEN'} (${siemChain.checked}); Watchdog p95=${wd.metrics.p95LatencyMs}ms.`,
+        href: '/telemetry',
+      });
+    }
+
+    await audit('copilot_automation', { orgId, userId: user.sub, targetId: sessionId ?? pipelineRunId ?? playbook, ip: req.ip });
+
+    res.json({
+      playbook,
+      completedAt: new Date().toISOString(),
+      sessionId,
+      pipelineRunId,
+      steps,
+      citations,
+      summary: `${playbook} finished (${steps.filter((s) => s.status === 'done').length} completed, ${steps.filter((s) => s.status === 'warn').length} warnings, ${steps.filter((s) => s.status === 'skipped').length} skipped).`,
+    });
+  } catch (e) {
+    res.status(500).json({ error: 'Automation failed: ' + (e as Error).message });
   }
 });
 

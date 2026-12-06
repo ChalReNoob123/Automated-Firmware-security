@@ -9,20 +9,20 @@ import { CountUp } from './motionKit';
 import { API_URL } from './lib/auth';
 
 function useStats() {
-  const [stats, setStats] = useState({ modules: 11, chains: 3, engines: 7, stages: 8 });
+  const [stats, setStats] = useState({ modules: 13, engines: 11, mcp: 7, stages: 8 });
   useEffect(() => {
     let live = true;
     (async () => {
       try {
-        const [demo, mods] = await Promise.all([
-          fetch(`${API_URL}/v1/graph/demo`, { signal: AbortSignal.timeout(10000) }).then((r) => (r.ok ? r.json() : null)),
+        const [caps, mods] = await Promise.all([
+          fetch(`${API_URL}/v1/capabilities`, { signal: AbortSignal.timeout(10000) }).then((r) => (r.ok ? r.json() : null)),
           fetch(`${API_URL}/v1/modules`, { signal: AbortSignal.timeout(10000) }).then((r) => (r.ok ? r.json() : null)),
         ]);
         if (live)
           setStats({
-            modules: mods?.modules?.length ?? 11,
-            chains: demo?.paths?.length ?? 3,
-            engines: 7,
+            modules: mods?.modules?.length ?? 13,
+            engines: caps?.engines?.length ?? 11,
+            mcp: 7,
             stages: 8,
           });
       } catch {
@@ -56,8 +56,8 @@ export default function CinematicHero() {
   const depthStyle = immobile ? undefined : { y: sinkY, opacity: fade, filter: blurFilter };
   const chips = [
     { v: stats.modules, l: 'PLATFORM MODULES' },
-    { v: stats.chains, l: 'RANKED CHAINS LIVE' },
-    { v: stats.engines, l: 'MCP ENGINES' },
+    { v: stats.engines, l: 'ANALYSIS ENGINES' },
+    { v: stats.mcp, l: 'MCP SERVERS' },
     { v: stats.stages, l: 'PIPELINE STAGES' },
   ];
   return (

@@ -317,4 +317,66 @@ describe('postgres integration', () => {
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) expect(String(row.analysis_run_seq)).toBe(String(newer.seq));
   });
+
+  it('persists SIEM hash-chained events and XR spatial presence across queries in Postgres', async () => {
+    const userId = '33333333-3333-4333-8333-333333333333';
+    await outside.query(
+      `INSERT INTO users (id, org_id, email, username, password_hash, role) VALUES ($1,$2,'pgops@t.test','pgops','hash','Analyst') ON CONFLICT DO NOTHING`,
+      [userId, ORG]
+    );
+    const opsToken = jwt.sign({ sub: userId, org: ORG, role: 'Auditor', jti: `pg-ops-${Date.now()}` }, JWT_SECRET, {
+      expiresIn: '15m',
+      issuer: 'sentinelforge',
+      audience: 'sentinelforge-api',
+    });
+    const { audit } = await import('../src/db.js');
+    await audit('pg_siem_test_event', { orgId: ORG, userId });
+
+    const siemRes = await request(app).get('/v1/ops/siem/stream').set('Authorization', `Bearer ${opsToken}`).expect(200);
+    expect(siemRes.body.chain.intact).toBe(true);
+    expect(siemRes.body.events.some((e: { event: string }) => e.event === 'pg_siem_test_event')).toBe(true);
+
+    const verifyRes = await request(app).get('/v1/ops/audit/verify').set('Authorization', `Bearer ${opsToken}`).expect(200);
+    expect(verifyRes.body.intact).toBe(true);
+
+    await request(app)
+      .post('/v1/ops/spatial/presence')
+      .set('Authorization', `Bearer ${opsToken}`)
+      .send({ username: 'pgops', selectedBlockId: 'ops:siem', cursor: [1, 2, 3] })
+      .expect(200);
+
+    const spRes = await request(app).get('/v1/ops/spatial/presence').set('Authorization', `Bearer ${opsToken}`).expect(200);
+    expect(spRes.body.peers.some((p: { username: string }) => p.username === 'pgops')).toBe(true);
+  });
+
+  it('handles non-UUID ids and non-user audit targets without Postgres 22P02/23503 errors', async () => {
+    const userId = '33333333-3333-4333-8333-333333333333';
+    const fakeDeviceId = '44444444-4444-4444-8444-444444444444';
+    const analystToken = jwt.sign({ sub: userId, org: ORG, role: 'Analyst', jti: `pg-uuid-${Date.now()}` }, JWT_SECRET, {
+      expiresIn: '15m',
+      issuer: 'sentinelforge',
+      audience: 'sentinelforge-api',
+    });
+
+    await request(app).get('/v1/findings/nonexistent').set('Authorization', `Bearer ${analystToken}`).expect(404);
+    await request(app)
+      .post('/v1/ops/pentest/run')
+      .set('Authorization', `Bearer ${analystToken}`)
+      .set('x-attestation-id', 'not-a-uuid')
+      .send({ deviceId: fakeDeviceId })
+      .expect(403);
+
+    const { audit } = await import('../src/db.js');
+    await audit('copilot_automation', { orgId: ORG, userId, targetId: 'emu_non_uuid' });
+    await audit('pentest_audit_completed', { orgId: ORG, userId, targetId: fakeDeviceId });
+
+    const auditorToken = jwt.sign({ sub: userId, org: ORG, role: 'Auditor', jti: `pg-aud-${Date.now()}` }, JWT_SECRET, {
+      expiresIn: '15m',
+      issuer: 'sentinelforge',
+      audience: 'sentinelforge-api',
+    });
+
+    const verifyRes = await request(app).get('/v1/ops/audit/verify').set('Authorization', `Bearer ${auditorToken}`).expect(200);
+    expect(verifyRes.body.intact).toBe(true);
+  });
 });

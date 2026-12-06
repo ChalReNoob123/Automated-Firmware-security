@@ -3,6 +3,7 @@ import { motion, useMotionTemplate, useMotionValue, useSpring } from 'framer-mot
 import { DecodeText, SplitWords } from './motionText';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useSafeReducedMotion } from './lib/useSafeReducedMotion';
 
 // Shared motion kit. Everything here respects prefers-reduced-motion — the
 // fleet of ambient animations must never ship as an accessibility cliff.
@@ -22,10 +23,11 @@ export function Reveal({
   y?: number;
   once?: boolean;
 }) {
+  const reduced = useSafeReducedMotion();
   return (
     <motion.div
-      initial={{ opacity: 0, y, filter: 'blur(8px)' }}
-      whileInView={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+      initial={false}
+      whileInView={reduced ? undefined : { opacity: 1, y: 0, filter: 'blur(0px)' }}
       viewport={{ once, margin: '-60px' }}
       transition={{ duration: 0.7, delay, ease: EASE }}
     >
@@ -51,15 +53,10 @@ const headerRule = {
 
 export function PageHeader({ eyebrow, title, sub }: { eyebrow: string; title: string; sub?: ReactNode }) {
   const path = usePathname();
-  const [reduced, setReduced] = useState(false);
+  const reduced = useSafeReducedMotion();
   const [on, setOn] = useState(false);
   useEffect(() => {
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const sync = () => setReduced(mq.matches);
-    sync();
-    mq.addEventListener('change', sync);
     setOn(true); // the decode runs once per page load
-    return () => mq.removeEventListener('change', sync);
   }, []);
   // console-style path tag pinned to the header's top-right
   const pathTag =
@@ -67,11 +64,13 @@ export function PageHeader({ eyebrow, title, sub }: { eyebrow: string; title: st
   if (reduced) {
     return (
       <div className="sf-page-head">
-        <p className="sf-eyebrow">{eyebrow}</p>
+        <div className="sf-head-meta">
+          <p className="sf-eyebrow">{eyebrow}</p>
+          {pathTag}
+        </div>
         <h1 className="sf-h1 sf-gradient-text">{title}</h1>
         {sub && <p className="sf-sub">{sub}</p>}
         <div className="sf-header-rule" aria-hidden />
-        {pathTag}
       </div>
     );
   }
@@ -82,7 +81,10 @@ export function PageHeader({ eyebrow, title, sub }: { eyebrow: string; title: st
       animate="show"
       variants={{ hidden: {}, show: { transition: { staggerChildren: 0.085 } } }}
     >
-      <DecodeText text={eyebrow} active={on} className="sf-eyebrow" />
+      <div className="sf-head-meta">
+        <DecodeText text={eyebrow} active={on} className="sf-eyebrow" />
+        {pathTag}
+      </div>
       <SplitWords as="h1" text={title} className="sf-h1" />
       {sub && (
         <motion.p variants={headerItem} className="sf-sub">
@@ -90,7 +92,6 @@ export function PageHeader({ eyebrow, title, sub }: { eyebrow: string; title: st
         </motion.p>
       )}
       <motion.div aria-hidden className="sf-header-rule" variants={headerRule} />
-      {pathTag}
     </motion.div>
   );
 }
@@ -113,7 +114,7 @@ export function Tilt({
   className?: string;
   style?: CSSProperties;
 }) {
-  const [immobile, setImmobile] = useState(false);
+  const immobile = useSafeReducedMotion();
   const box = useRef<HTMLDivElement>(null);
   const rx = useMotionValue(0);
   const ry = useMotionValue(0);
@@ -123,10 +124,6 @@ export function Tilt({
   const srx = useSpring(rx, { stiffness: 160, damping: 16 });
   const sry = useSpring(ry, { stiffness: 160, damping: 16 });
   const glareBg = useMotionTemplate`radial-gradient(340px circle at ${gx}% ${gy}%, rgba(255,255,255,0.11), transparent 60%)`;
-
-  useEffect(() => {
-    setImmobile(window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  }, []);
 
   if (immobile) {
     return (
@@ -312,10 +309,7 @@ export function MaskWords({
   stagger?: number;
   style?: CSSProperties;
 }) {
-  const [reduced, setReduced] = useState(false);
-  useEffect(() => {
-    setReduced(window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  }, []);
+  const reduced = useSafeReducedMotion();
   if (reduced) {
     return <Tag className={className} style={style}>{text}</Tag>;
   }

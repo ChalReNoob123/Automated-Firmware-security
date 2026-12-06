@@ -1,0 +1,14 @@
+.pgdata/
+logs/
+backups/
+artifacts/
+.env
+.env.local
+node_modules/
+apps/*/node_modules/
+packages/*/node_modules/
+apps/web/.next/
+apps/web/test-results/
+apps/web/playwright-report/
+.git/
+*.sqlite*

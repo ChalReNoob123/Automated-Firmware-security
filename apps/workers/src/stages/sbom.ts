@@ -58,6 +58,42 @@ export function inferComponents(hits: ContainerHit[]): SbomComponent[] {
   return comps;
 }
 
+const PACKAGE_PATTERNS: { name: string; re: RegExp; type: SbomComponent['type'] }[] = [
+  { name: 'openssl', re: /\bOpenSSL\s+(\d+\.\d+\.\d+[a-z]?)\b/i, type: 'library' },
+  { name: 'busybox', re: /\bBusyBox\s+v?(\d+\.\d+(?:\.\d+)?)\b/i, type: 'operating-system' },
+  { name: 'linux', re: /\bLinux\s+version\s+(\d+\.\d+(?:\.\d+)?)/i, type: 'operating-system' },
+  { name: 'dropbear', re: /\bdropbear[_-]?(\d{4}\.\d+)\b/i, type: 'library' },
+  { name: 'dnsmasq', re: /\bdnsmasq[- ]v?(\d+\.\d+(?:\.\d+)?)\b/i, type: 'library' },
+  { name: 'mosquitto', re: /\bmosquitto\s+v?(\d+\.\d+\.\d+)\b/i, type: 'library' },
+  { name: 'mbedtls', re: /\bmbed\s*TLS\s+(\d+\.\d+\.\d+)\b/i, type: 'library' },
+  { name: 'curl', re: /\bcurl\/(\d+\.\d+\.\d+)\b/i, type: 'library' },
+  { name: 'zlib', re: /\bzlib\s+(\d+\.\d+\.\d+)\b/i, type: 'library' },
+  { name: 'sqlite', re: /\bsqlite\s+(\d+\.\d+\.\d+)\b/i, type: 'library' },
+  { name: 'lua', re: /\bLua\s+(\d+\.\d+(?:\.\d+)?)\b/i, type: 'library' },
+];
+
+// Enrich SBOM with real component versions carved from firmware binary strings.
+export function enrichSbomFromStrings(text: string, hits: ContainerHit[]): SbomComponent[] {
+  const base = inferComponents(hits);
+  const seen = new Set(base.map((c) => `${c.name}@${c.version}`));
+  for (const pat of PACKAGE_PATTERNS) {
+    const m = pat.re.exec(text);
+    if (!m?.[1]) continue;
+    const version = m[1];
+    const key = `${pat.name}@${version}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    base.push({
+      type: pat.type,
+      name: pat.name,
+      version,
+      purl: `pkg:generic/${pat.name}@${version}`,
+      evidence: `string banner match: ${m[0].slice(0, 64)}`,
+    });
+  }
+  return base;
+}
+
 export function buildVex(
   statements: VexStatement[]
 ): { bomFormat: 'CycloneDX'; specVersion: '1.5'; version: 1; vulnerabilities: unknown[] } {

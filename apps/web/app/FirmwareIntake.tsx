@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion } from 'framer-motion';
+import { useSafeReducedMotion } from './lib/useSafeReducedMotion';
 import { Badge, Card, Code, glassGlow } from './components/ui';
 import { apiFetch, getAccess } from './lib/auth';
 
@@ -27,8 +28,21 @@ type RunDoc = {
   removed?: string[];
   artifacts?: {
     elf?: { valid: boolean; machine?: string; bits?: number; endian?: string };
+    hardening?: { pie: boolean; nxStack: boolean | null; relro: boolean; issues: string[] } | null;
+    entropy?: { overallEntropy: number; highEntropyRegions: number; suspiciousPacking: boolean };
     gzipMembers?: number;
+    bombSuspected?: boolean;
     components?: number;
+    sbomComponents?: { name: string; version: string; purl?: string }[];
+    intel?: {
+      frameworks: string[];
+      toolchains: string[];
+      weakCrypto: string[];
+      networkExposure: string[];
+      attackSurfaceScore: number;
+      exploitMitigationPosture: string;
+      recommendations: string[];
+    };
     sha256?: string;
   };
   stageStatus?: Record<string, string>;
@@ -42,7 +56,7 @@ const human = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(2)
 const CONF_TONE: Record<string, 'green' | 'amber' | 'gray'> = { Confirmed: 'green', Likely: 'amber', Unconfirmed: 'gray' };
 
 export default function FirmwareIntake() {
-  const reduced = useReducedMotion() ?? false;
+  const reduced = useSafeReducedMotion();
   const fileRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [version, setVersion] = useState('');
@@ -143,10 +157,9 @@ export default function FirmwareIntake() {
         <Badge tone="cyan">REAL BYTES</Badge>
       </div>
       <p style={{ color: '#94a3b8', fontSize: 12.5, lineHeight: 1.6, margin: '0 0 14px', maxWidth: 760 }}>
-        Drop an image from the target device. The run hashes it, parses the container layout and ELF header, carves
-        printable strings out of the bytes, and scans those for secrets and dangerous sinks — then files every verdict
-        into the queue with its evidence attached. Discovery and fuzzing stay on the demo profile; they need a call
-        graph or a harness, and inventing crashes on a real image would be worse than skipping the stage.
+        Drop an image from the target device. The run hashes it, analyzes Shannon entropy and ELF protections (PIE/NX/RELRO),
+        checks for gzip decompression bombs, extracts CycloneDX SBOM component versions, and scans carved strings for secrets
+        and dangerous sinks — filing every evidence-backed verdict into the queue.
       </p>
 
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -234,6 +247,23 @@ export default function FirmwareIntake() {
               <span>
                 SBOM <b style={{ color: '#e2e8f0' }}>{run.artifacts.components ?? 0}</b> · GZ{' '}
                 <b style={{ color: '#e2e8f0' }}>{run.artifacts.gzipMembers ?? 0}</b>
+                {run.artifacts.bombSuspected && <Badge tone="rose">GZ BOMB BLOCKED</Badge>}
+              </span>
+            )}
+            {run?.artifacts?.entropy && (
+              <span>
+                ENTROPY{' '}
+                <b style={{ color: run.artifacts.entropy.suspiciousPacking ? '#fcd34d' : '#6ee7b7' }}>
+                  {run.artifacts.entropy.overallEntropy}/8 ({run.artifacts.entropy.highEntropyRegions} high windows)
+                </b>
+              </span>
+            )}
+            {run?.artifacts?.hardening && (
+              <span>
+                ELF SEC{' '}
+                <b style={{ color: run.artifacts.hardening.issues.length ? '#fcd34d' : '#6ee7b7' }}>
+                  PIE={String(run.artifacts.hardening.pie)} RELRO={String(run.artifacts.hardening.relro)}
+                </b>
               </span>
             )}
             {run && (
@@ -242,6 +272,44 @@ export default function FirmwareIntake() {
               </span>
             )}
           </div>
+
+          {run?.artifacts?.sbomComponents?.length ? (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
+              {run.artifacts.sbomComponents.map((c) => (
+                <Badge key={`${c.name}@${c.version}`} tone="cyan">
+                  {c.name}@{c.version}
+                </Badge>
+              ))}
+            </div>
+          ) : null}
+
+          {run?.artifacts?.intel && (
+            <div style={{ marginTop: 12, padding: '10px 12px', borderRadius: 10, background: 'rgba(15,23,42,0.55)', fontSize: 12 }}>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 6 }}>
+                <b style={{ color: '#22d3ee', letterSpacing: 1 }}>BINARY INTELLIGENCE</b>
+                <Badge tone={run.artifacts.intel.attackSurfaceScore >= 50 ? 'rose' : run.artifacts.intel.attackSurfaceScore >= 20 ? 'amber' : 'green'}>
+                  EXPOSURE {run.artifacts.intel.attackSurfaceScore}/100
+                </Badge>
+                <span style={{ color: '#94a3b8' }}>Posture: {run.artifacts.intel.exploitMitigationPosture}</span>
+                {run.artifacts.intel.frameworks.length > 0 && (
+                  <span style={{ color: '#cbd5e1' }}>RTOS/Stack: {run.artifacts.intel.frameworks.join(', ')}</span>
+                )}
+              </div>
+              {run.artifacts.intel.weakCrypto.length > 0 && (
+                <div style={{ color: '#fca5a5' }}>Weak crypto: {run.artifacts.intel.weakCrypto.join(', ')}</div>
+              )}
+              {run.artifacts.intel.networkExposure.length > 0 && (
+                <div style={{ color: '#fcd34d' }}>Network surfaces: {run.artifacts.intel.networkExposure.join(', ')}</div>
+              )}
+              {run.artifacts.intel.recommendations.length > 0 && (
+                <ul style={{ margin: '6px 0 0', paddingLeft: 16, color: '#94a3b8' }}>
+                  {run.artifacts.intel.recommendations.slice(0, 3).map((rec) => (
+                    <li key={rec}>{rec}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
 
           {run?.findings?.length ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 12 }}>
