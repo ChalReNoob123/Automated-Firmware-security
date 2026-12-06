@@ -1,0 +1,25 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "version": 2,
+  "installCommand": "npm install --no-audit --no-fund",
+  "buildCommand": "npm --prefix apps/workers run build && npm --prefix packages/graph-service run build && npm --prefix packages/mcp-servers run build && npm --prefix apps/api run build && node apps/api/scripts/migrate-prod.mjs",
+  "builds": [
+    {
+      "src": "apps/api/api/index.mjs",
+      "use": "@vercel/node",
+      "config": {
+        "maxDuration": 60,
+        "includeFiles": [
+          "apps/api/dist/**",
+          "apps/workers/dist/**",
+          "packages/graph-service/dist/**",
+          "packages/mcp-servers/dist/**",
+          "packages/db/**"
+        ]
+      }
+    }
+  ],
+  "routes": [
+    { "src": "/(.*)", "dest": "apps/api/api/index.mjs" }
+  ]
+}

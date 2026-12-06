@@ -96,11 +96,13 @@ export type GzipMember = {
   mtime: number;
   os: string;
   name?: string;
-  inflatedBytes: number | null; // null when trailing data defeats whole-buffer inflate
+  inflatedBytes: number | null; // null when trailing data defeats whole-buffer inflate or cap exceeded
+  bombSuspected?: boolean;
 };
 
 const GZ_OS: Record<number, string> = { 0: 'FAT', 3: 'Unix', 7: 'Macintosh', 11: 'NTFS' };
 const INFLATE_CAP = 32 * 1024 * 1024;
+const MAX_INFLATE_OUTPUT = 32 * 1024 * 1024;
 
 export function carveGzip(buf: Uint8Array): GzipMember[] {
   const out: GzipMember[] = [];
@@ -132,10 +134,13 @@ export function carveGzip(buf: Uint8Array): GzipMember[] {
       if (s) name = s;
     }
     let inflatedBytes: number | null = null;
+    let bombSuspected = false;
     try {
       const slice = Buffer.from(buf.subarray(off, Math.min(buf.length, off + INFLATE_CAP)));
-      inflatedBytes = gunzipSync(slice).length;
-    } catch {
+      inflatedBytes = gunzipSync(slice, { maxOutputLength: MAX_INFLATE_OUTPUT }).length;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      if (code === 'ERR_BUFFER_TOO_LARGE') bombSuspected = true;
       inflatedBytes = null;
     }
     out.push({
@@ -144,6 +149,7 @@ export function carveGzip(buf: Uint8Array): GzipMember[] {
       os: GZ_OS[buf[off + 9]] ?? `unknown(${buf[off + 9]})`,
       ...(name ? { name } : {}),
       inflatedBytes,
+      ...(bombSuspected ? { bombSuspected: true } : {}),
     });
     if (out.length >= 64) break; // sanity bound on pathological blobs
   }
@@ -179,4 +185,110 @@ export function detectNativeTools(): NativeCaps {
     ghidra: onPath('ghidraRun') || onPath('analyzeHeadless'),
     qemu,
   };
+}
+
+export type EntropyWindow = {
+  offset: number;
+  bytes: number;
+  entropy: number; // 0..8 bits/byte
+  packedOrEncrypted: boolean;
+};
+
+export type EntropySummary = {
+  overallEntropy: number;
+  highEntropyRegions: number;
+  windowsScanned: number;
+  suspiciousPacking: boolean;
+  regions: EntropyWindow[];
+};
+
+// Sliding-window Shannon entropy over firmware bytes (detects encrypted blobs,
+// packed payloads, or obfuscated zero-day stages embedded inside images).
+export function analyzeEntropy(buf: Uint8Array, windowBytes = 4096, maxRegions = 32): EntropySummary {
+  if (!buf.length) return { overallEntropy: 0, highEntropyRegions: 0, windowsScanned: 0, suspiciousPacking: false, regions: [] };
+  const step = Math.max(256, windowBytes);
+  const calc = (slice: Uint8Array) => {
+    const counts = new Uint32Array(256);
+    for (let i = 0; i < slice.length; i++) counts[slice[i]]++;
+    let h = 0;
+    const len = slice.length;
+    for (let b = 0; b < 256; b++) {
+      const c = counts[b];
+      if (!c) continue;
+      const p = c / len;
+      h -= p * Math.log2(p);
+    }
+    return +h.toFixed(3);
+  };
+
+  const overallEntropy = calc(buf.subarray(0, Math.min(buf.length, 1024 * 1024)));
+  const regions: EntropyWindow[] = [];
+  let highEntropyRegions = 0;
+  let windowsScanned = 0;
+  for (let off = 0; off < buf.length && windowsScanned < 2048; off += step) {
+    const slice = buf.subarray(off, Math.min(buf.length, off + step));
+    if (slice.length < 64) continue;
+    windowsScanned++;
+    const e = calc(slice);
+    const packedOrEncrypted = e >= 7.2;
+    if (packedOrEncrypted) {
+      highEntropyRegions++;
+      if (regions.length < maxRegions) regions.push({ offset: off, bytes: slice.length, entropy: e, packedOrEncrypted });
+    }
+  }
+  return {
+    overallEntropy,
+    highEntropyRegions,
+    windowsScanned,
+    suspiciousPacking: highEntropyRegions > 0 && overallEntropy >= 6.8,
+    regions,
+  };
+}
+
+export type ElfHardening = {
+  pie: boolean;
+  nxStack: boolean | null; // null when no PT_GNU_STACK header present
+  relro: boolean;
+  issues: string[];
+};
+
+// Inspect ELF program headers (when present in the buffer) for NX stack, PIE,
+// and GNU_RELRO exploit-mitigation posture.
+export function inspectElfHardening(buf: Uint8Array): ElfHardening | null {
+  const info = parseElf(buf);
+  if (!info.valid) return null;
+  const le = info.endian === 'little';
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const u32 = (o: number) => (le ? view.getUint32(o, true) : view.getUint32(o, false));
+  const u16 = (o: number) => (le ? view.getUint16(o, true) : view.getUint16(o, false));
+  const u64 = (o: number) => Number(le ? view.getBigUint64(o, true) : view.getBigUint64(o, false));
+
+  const is64 = info.bits === 64;
+  const phOff = is64 ? u64(32) : u32(28);
+  const phEntSize = u16(is64 ? 54 : 42);
+  const phNum = Math.min(info.phCount, 64);
+
+  const PT_GNU_STACK = 0x6474e551;
+  const PT_GNU_RELRO = 0x6474e552;
+  const PF_X = 0x1;
+
+  let nxStack: boolean | null = null;
+  let relro = false;
+  if (phOff > 0 && phEntSize >= (is64 ? 56 : 32)) {
+    for (let i = 0; i < phNum; i++) {
+      const off = phOff + i * phEntSize;
+      if (off + phEntSize > buf.length) break;
+      const pType = u32(off);
+      const pFlags = is64 ? u32(off + 4) : u32(off + 24);
+      if (pType === PT_GNU_STACK) nxStack = (pFlags & PF_X) === 0;
+      if (pType === PT_GNU_RELRO) relro = true;
+    }
+  }
+
+  const pie = info.exeType === 'DYN';
+  const issues: string[] = [];
+  if (!pie) issues.push('ELF is non-PIE (ASLR weakened)');
+  if (nxStack === false) issues.push('PT_GNU_STACK is executable (NX disabled)');
+  if (!relro) issues.push('No PT_GNU_RELRO segment (GOT overwrite exposure)');
+  return { pie, nxStack, relro, issues };
 }

@@ -88,7 +88,8 @@ export async function launchImage(opts: {
     dir = await mkdtemp(join(tmpdir(), 'sf-twin-'));
     const imagePath = join(dir, 'firmware.bin');
     await writeFile(imagePath, opts.image);
-    const args = ['-nographic', '-monitor', 'none', '-m', String(opts.memoryMb), '-kernel', imagePath];
+    const safeMemMb = Math.min(2048, Math.max(64, Math.floor(opts.memoryMb || 256)));
+    const args = ['-nographic', '-monitor', 'none', '-net', 'none', '-no-reboot', '-m', String(safeMemMb), '-kernel', imagePath];
 
     // A .cmd/.bat override needs cmd.exe, but never `shell: true`: that
     // concatenates args unescaped (Node DEP0190). cmd.exe /c keeps each arg

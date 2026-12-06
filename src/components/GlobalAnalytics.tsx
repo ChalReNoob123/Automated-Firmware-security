@@ -222,7 +222,11 @@ export default function GlobalAnalytics() {
                   <YAxis yAxisId="right" orientation="right" stroke="#818cf8" fontSize={10} tickLine={false} axisLine={false} />
                   <RechartsTooltip 
                     contentStyle={{ backgroundColor: '#083344', borderColor: 'rgba(34,211,238,0.3)', borderRadius: '1rem', backdropFilter: 'blur(10px)', color: '#cffafe' }}
-                    labelFormatter={(v) => new Date(v).toLocaleTimeString()}
+                    labelFormatter={(v) =>
+                      typeof v === 'string' || typeof v === 'number'
+                        ? new Date(v).toLocaleTimeString()
+                        : String(v ?? '')
+                    }
                   />
                   <Area yAxisId="left" type="monotone" dataKey="requests" name="Requests" stroke="#22d3ee" strokeWidth={3} fillOpacity={1} fill="url(#colorReq)" activeDot={{ r: 6, fill: '#22d3ee', stroke: '#fff', strokeWidth: 2 }} />
                   <Area yAxisId="right" type="monotone" dataKey="avg_ms" name="Avg Latency (ms)" stroke="#818cf8" strokeWidth={3} fillOpacity={1} fill="url(#colorLat)" activeDot={{ r: 6, fill: '#818cf8', stroke: '#fff', strokeWidth: 2 }} />

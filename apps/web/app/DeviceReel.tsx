@@ -141,13 +141,24 @@ export default function DeviceReel() {
             )}
             <div className="sf-reel-scan" aria-hidden />
           </div>
-          {/* HUD chrome floats in true 3D above the clipped glass */}
+          {/* HUD chrome & interactive playback controls float in 3D above the glass */}
           <div className="sf-reel-hud" aria-hidden>
-            <div>SF://FEED · HARDWARE REEL</div>
+            <div>SF://4K FEED · HARDWARE REEL</div>
             <div>
               {String(Math.min(idx, slides.length - 1) + 1).padStart(2, '0')} / {String(slides.length).padStart(2, '0')}
-              {paused ? ' · HOLD' : ''}
+              {paused ? ' · HOLD' : ' · LIVE'}
             </div>
+          </div>
+          <div className="sf-reel-controls">
+            <button type="button" aria-label="Previous slide" onClick={() => setIdx((i) => (i - 1 + slides.length) % slides.length)}>
+              ‹
+            </button>
+            <button type="button" aria-label={paused ? 'Resume playback' : 'Pause playback'} onClick={() => setPaused((v) => !v)}>
+              {paused ? '▶' : '❚❚'}
+            </button>
+            <button type="button" aria-label="Next slide" onClick={() => setIdx((i) => (i + 1) % slides.length)}>
+              ›
+            </button>
           </div>
           <div className="sf-reel-brackets" aria-hidden />
           <div className="sf-reel-rail" aria-hidden>

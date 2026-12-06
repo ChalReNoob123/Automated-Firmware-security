@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sentinelforge
+  labels:
+    app.kubernetes.io/part-of: sentinelforge
+    pod-security.kubernetes.io/enforce: restricted

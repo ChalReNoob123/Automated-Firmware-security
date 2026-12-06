@@ -1,9 +1,12 @@
 import { Router, type Response } from 'express';
 import { z } from 'zod';
 import speakeasy from 'speakeasy';
-import { createHash, randomBytes } from 'node:crypto';
+import jwt from 'jsonwebtoken';
+import { createHash, createHmac, createPublicKey, randomBytes, randomUUID, timingSafeEqual, type JsonWebKey } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { audit, query } from '../db.js';
-import { signAccess, signRefresh, signTemp, verifyRefresh, verifyTemp } from '../auth.js';
+import { signAccess, signInviteToken, signRefresh, signTemp, verifyInviteToken, verifyRefresh, verifyTemp } from '../auth.js';
 import { requireAuth, requirePerm } from '../middleware/rbac.js';
 import {
   countUnusedRecoveryCodes,
@@ -14,6 +17,7 @@ import {
   findUserById,
   findUserByIdentifier,
   hashPassword,
+  isAccessRevoked,
   listActiveRefreshForUser,
   listOrgUsers,
   replaceRecoveryCodes,
@@ -137,16 +141,35 @@ const inviteSchema = z.object({
   role: z.enum(['Admin', 'Analyst', 'Viewer', 'Auditor']), // Owner is signup-only — an Admin must never mint a superior
 });
 
-const COOKIE_NAME = process.env.NODE_ENV === 'production' ? '__Host-sf_refresh' : 'sf_refresh';
+const isHttpsEnv = () => /^https:/i.test(process.env.PUBLIC_API_URL ?? '') || process.env.COOKIE_SECURE === '1';
+const useHostCookie = () => process.env.NODE_ENV === 'production' && isHttpsEnv();
+const isCrossSiteOrigins = () => {
+  try {
+    const web = process.env.PUBLIC_WEB_URL;
+    const api = process.env.PUBLIC_API_URL;
+    if (!web || !api) return false;
+    return new URL(web).hostname !== new URL(api).hostname;
+  } catch {
+    return false;
+  }
+};
+const cookieName = () => (useHostCookie() ? '__Host-sf_refresh' : 'sf_refresh');
+const COOKIE_NAME = cookieName();
 
-const refreshCookie = (res: Response, token: string, days: number) =>
-  res.cookie(COOKIE_NAME, token, {
-    httpOnly: true,
-    path: '/',
-    sameSite: 'strict',
+const refreshCookieAttrs = (sameSite: 'strict' | 'lax' = 'strict') => ({
+  httpOnly: true,
+  path: '/',
+  sameSite: (useHostCookie() && isCrossSiteOrigins() ? 'none' : sameSite) as 'strict' | 'lax' | 'none',
+  ...(useHostCookie() ? { secure: true } : {}),
+});
+
+const refreshCookie = (res: Response, token: string, days: number, sameSite: 'strict' | 'lax' = 'strict') =>
+  res.cookie(cookieName(), token, {
+    ...refreshCookieAttrs(sameSite),
     maxAge: days * 24 * 60 * 60 * 1000,
-    ...(process.env.NODE_ENV === 'production' ? { secure: true } : {}),
   });
+
+const clearRefreshCookie = (res: Response) => res.clearCookie(cookieName(), refreshCookieAttrs());
 
 // POST /v1/auth/signup — creates org (caller becomes Owner) + user.
 router.post('/signup', async (req, res) => {
@@ -354,7 +377,7 @@ router.post('/logout', requireAuth, async (req, res) => {
   }
   await revokeAccess(u.jti, (u.exp ?? Math.floor(Date.now() / 1000) + 900) * 1000);
   await audit('logout', { userId: u.sub, ip: req.ip });
-  res.clearCookie(COOKIE_NAME);
+  clearRefreshCookie(res);
   res.json({ success: true });
 });
 
@@ -415,7 +438,7 @@ router.post('/sessions/revoke', requireAuth, async (req, res) => {
   const selfRevoked = (await currentCookieJti(req)) === p.data.jti;
   if (selfRevoked) {
     await revokeAccess(u.jti, (u.exp ?? Math.floor(Date.now() / 1000) + 900) * 1000);
-    res.clearCookie(COOKIE_NAME);
+    clearRefreshCookie(res);
   }
   await audit('session_revoked', { userId: u.sub, orgId: u.org, ip: req.ip });
   res.json({ success: true, selfRevoked });
@@ -427,7 +450,7 @@ router.post('/sessions/revoke-all', requireAuth, async (req, res) => {
   const revoked = await revokeAllRefreshForUser(u.sub);
   await revokeAccess(u.jti, (u.exp ?? Math.floor(Date.now() / 1000) + 900) * 1000);
   await audit('sessions_revoked_all', { userId: u.sub, orgId: u.org, ip: req.ip });
-  res.clearCookie(COOKIE_NAME);
+  clearRefreshCookie(res);
   res.json({ success: true, revoked });
 });
 
@@ -521,8 +544,437 @@ router.post('/recovery-codes', requireAuth, async (req, res) => {
   res.json({ codes, remaining: codes.length });
 });
 
-// SAML SSO hook (spec §2 optional SSO) — stub handshake; real passport-saml wiring is a follow-up.
-router.get('/sso/saml', (_req, res) => res.json({ sso: 'saml-stub', next: 'redirect-to-idp' }));
+// Google & GitHub OAuth 2.0 Integration (Authorization Code + HMAC CSRF state)
+const OAUTH_PROVIDERS = ['google', 'github'] as const;
+type OAuthProvider = (typeof OAUTH_PROVIDERS)[number];
+
+const OAUTH_STATE_KEY = process.env.JWT_SECRET ?? 'dev-secret-change-me';
+
+function sanitizeNextPath(raw: unknown): string {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  return /^\/(?!\/)/.test(s) && s.length <= 200 ? s : '/dashboard';
+}
+
+function readLiveOAuthEnv(key: string): string {
+  const direct = process.env[key]?.trim();
+  if (direct) return direct;
+  if (process.env.NODE_ENV === 'test') return '';
+  for (const rel of ['.env', '../../.env']) {
+    try {
+      const p = resolve(process.cwd(), rel);
+      if (!existsSync(p)) continue;
+      for (const line of readFileSync(p, 'utf8').split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const eq = trimmed.indexOf('=');
+        if (eq > 0 && trimmed.slice(0, eq).trim() === key) {
+          return trimmed.slice(eq + 1).trim().replace(/^(['"])(.*)\1$/, '$2');
+        }
+      }
+    } catch {
+      /* ignore .env read errors */
+    }
+  }
+  return '';
+}
+
+function signOAuthState(provider: OAuthProvider, mode: 'login' | 'signup', nextPath = '/dashboard'): string {
+  const jti = `oauth_${randomBytes(12).toString('hex')}`;
+  const safeNext = Buffer.from(sanitizeNextPath(nextPath), 'utf8').toString('base64url');
+  const payload = `${jti}:${provider}:${mode}:${Date.now()}:${safeNext}`;
+  const sig = createHmac('sha256', OAUTH_STATE_KEY).update(payload).digest('hex').slice(0, 32);
+  return `${Buffer.from(payload, 'utf8').toString('base64url')}.${sig}`;
+}
+
+async function consumeOAuthState(
+  raw: string,
+  expectedProvider: OAuthProvider
+): Promise<{ mode: 'login' | 'signup'; next: string } | null> {
+  const parts = raw.split('.');
+  if (parts.length !== 2) return null;
+  const [b64, sig] = parts;
+  let payload = '';
+  try {
+    payload = Buffer.from(b64, 'base64url').toString('utf8');
+  } catch {
+    return null;
+  }
+  const expectedSig = createHmac('sha256', OAUTH_STATE_KEY).update(payload).digest('hex').slice(0, 32);
+  if (sig.length !== expectedSig.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) return null;
+  const [jti, provider, mode, tsRaw, nextB64] = payload.split(':');
+  const ts = Number(tsRaw);
+  if (!jti || provider !== expectedProvider || (mode !== 'login' && mode !== 'signup') || !Number.isFinite(ts) || Date.now() - ts > 10 * 60_000) {
+    return null;
+  }
+  if (await isAccessRevoked(jti)) return null;
+  await revokeAccess(jti, Date.now() + 10 * 60_000);
+  let next = '/dashboard';
+  if (nextB64) {
+    try {
+      next = sanitizeNextPath(Buffer.from(nextB64, 'base64url').toString('utf8'));
+    } catch {
+      next = '/dashboard';
+    }
+  }
+  return { mode, next };
+}
+
+function oauthProviderConfig(provider: OAuthProvider) {
+  const apiBase = (process.env.PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
+  const webBase = (process.env.PUBLIC_WEB_URL ?? 'http://localhost:3006').replace(/\/$/, '');
+  const callbackUrl = `${apiBase}/v1/auth/oauth/${provider}/callback`;
+  if (provider === 'google') {
+    const clientId = readLiveOAuthEnv('GOOGLE_CLIENT_ID');
+    const clientSecret = readLiveOAuthEnv('GOOGLE_CLIENT_SECRET');
+    const missingEnv = [
+      ...(!clientId ? ['GOOGLE_CLIENT_ID'] : []),
+      ...(!clientSecret ? ['GOOGLE_CLIENT_SECRET'] : []),
+    ];
+    return {
+      configured: Boolean(clientId && clientSecret),
+      clientIdConfigured: Boolean(clientId),
+      clientSecretConfigured: Boolean(clientSecret),
+      clientId,
+      clientSecret,
+      callbackUrl,
+      webBase,
+      consoleUrl: 'https://console.cloud.google.com/apis/credentials',
+      requiredEnv: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'] as const,
+      missingEnv,
+      buildAuthUrl: (state: string) =>
+        `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(callbackUrl)}&response_type=code&scope=${encodeURIComponent('openid email profile')}&state=${encodeURIComponent(state)}&prompt=select_account`,
+    };
+  }
+  const clientId = readLiveOAuthEnv('GITHUB_CLIENT_ID');
+  const clientSecret = readLiveOAuthEnv('GITHUB_CLIENT_SECRET');
+  const missingEnv = [
+    ...(!clientId ? ['GITHUB_CLIENT_ID'] : []),
+    ...(!clientSecret ? ['GITHUB_CLIENT_SECRET'] : []),
+  ];
+  const createAppUrl = `https://github.com/settings/applications/new?oauth_application%5Bname%5D=SentinelForge&oauth_application%5Burl%5D=${encodeURIComponent(webBase)}&oauth_application%5Bcallback_url%5D=${encodeURIComponent(callbackUrl)}`;
+  return {
+    configured: Boolean(clientId && clientSecret),
+    clientIdConfigured: Boolean(clientId),
+    clientSecretConfigured: Boolean(clientSecret),
+    clientId,
+    clientSecret,
+    callbackUrl,
+    webBase,
+    consoleUrl: 'https://github.com/settings/developers',
+    createAppUrl,
+    requiredEnv: ['GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET'] as const,
+    missingEnv,
+    buildAuthUrl: (state: string) =>
+      `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(callbackUrl)}&scope=${encodeURIComponent('read:user user:email')}&state=${encodeURIComponent(state)}`,
+  };
+}
+
+type GoogleJwk = JsonWebKey & { kid?: string; alg?: string; use?: string };
+let googleJwksCache: { keys: GoogleJwk[]; expiresAt: number } = { keys: [], expiresAt: 0 };
+
+export async function verifyGoogleIdToken(
+  idToken: string,
+  expectedClientId: string,
+  fetchCerts: () => Promise<GoogleJwk[]> = async () => {
+    const r = await fetch('https://www.googleapis.com/oauth2/v3/certs', { signal: AbortSignal.timeout(6000) });
+    if (!r.ok) throw new Error('Unable to reach Google JWKS endpoint');
+    const j = (await r.json()) as { keys?: GoogleJwk[] };
+    return Array.isArray(j.keys) ? j.keys : [];
+  }
+): Promise<{ email: string; name: string }> {
+  const decoded = jwt.decode(idToken, { complete: true }) as { header?: { alg?: string; kid?: string } } | null;
+  const alg = decoded?.header?.alg;
+  const kid = decoded?.header?.kid;
+  if (alg !== 'RS256' || !kid) throw new Error('Invalid Google ID token header');
+
+  const now = Date.now();
+  if (googleJwksCache.keys.length === 0 || now > googleJwksCache.expiresAt || !googleJwksCache.keys.some((k) => k.kid === kid)) {
+    const freshKeys = await fetchCerts();
+    googleJwksCache = { keys: freshKeys, expiresAt: now + 30 * 60_000 };
+  }
+  const jwk = googleJwksCache.keys.find((k) => k.kid === kid);
+  if (!jwk) throw new Error('Google signing key not found');
+
+  const pubKey = createPublicKey({ key: jwk, format: 'jwk' });
+  const verified = jwt.verify(idToken, pubKey, {
+    algorithms: ['RS256'],
+    audience: expectedClientId,
+    issuer: ['https://accounts.google.com', 'accounts.google.com'],
+  }) as { email?: string; email_verified?: boolean | string; name?: string };
+
+  const verifiedFlag = verified.email_verified === true || verified.email_verified === 'true';
+  if (!verified.email || !verifiedFlag) throw new Error('Google account email is not verified');
+  const email = verified.email.toLowerCase();
+  const name = (verified.name || email.split('@')[0] || 'operator').replace(/[^a-zA-Z0-9_.-]/g, '_');
+  return { email, name };
+}
+
+async function findOrProvisionOAuthUser(email: string, suggestedName: string) {
+  let user = await findUserByIdentifier(email);
+  if (!user) {
+    const orgName = `${suggestedName.slice(0, 24)}-workspace`;
+    const { id: orgId } = await createOrg(orgName);
+    const uniqueHandle = `${suggestedName.slice(0, 22)}_${randomUUID().slice(0, 5)}`;
+    user = await createUser({
+      orgId,
+      email,
+      username: uniqueHandle,
+      passwordHash: await hashPassword(randomBytes(24).toString('hex')),
+      role: 'Owner',
+    });
+  }
+  return user;
+}
+
+router.get('/oauth/status', (_req, res) => {
+  const g = oauthProviderConfig('google');
+  const gh = oauthProviderConfig('github');
+  res.json({
+    google: {
+      configured: g.configured,
+      tokenSignInReady: g.clientIdConfigured,
+      clientIdConfigured: g.clientIdConfigured,
+      clientSecretConfigured: g.clientSecretConfigured,
+      ...(g.clientIdConfigured ? { clientId: g.clientId } : {}),
+      callbackUrl: g.callbackUrl,
+      consoleUrl: g.consoleUrl,
+      requiredEnv: g.requiredEnv,
+      missingEnv: g.missingEnv,
+    },
+    github: {
+      configured: gh.configured,
+      tokenSignInReady: false,
+      clientIdConfigured: gh.clientIdConfigured,
+      clientSecretConfigured: gh.clientSecretConfigured,
+      callbackUrl: gh.callbackUrl,
+      consoleUrl: gh.consoleUrl,
+      createAppUrl: 'createAppUrl' in gh ? gh.createAppUrl : undefined,
+      requiredEnv: gh.requiredEnv,
+      missingEnv: gh.missingEnv,
+    },
+  });
+});
+
+// Secretless Google Identity Services (ID Token) login/signup using Google's RS256 JWKS.
+router.post('/oauth/google/token', async (req, res) => {
+  const p = z
+    .object({
+      credential: z.string().min(20).max(8192),
+      rememberMe: z.boolean().optional(),
+    })
+    .safeParse(req.body);
+  if (!p.success) return res.status(400).json({ error: 'Valid Google ID token credential required' });
+
+  const cfg = oauthProviderConfig('google');
+  if (!cfg.clientIdConfigured || !cfg.clientId) {
+    return res.status(503).json({ error: 'GOOGLE_CLIENT_ID is not configured on the API server' });
+  }
+
+  try {
+    const { email, name } = await verifyGoogleIdToken(p.data.credential, cfg.clientId);
+    const user = await findOrProvisionOAuthUser(email, name);
+
+    if (user.totp_enrolled) {
+      await audit('oauth_google_2fa_challenge', { orgId: user.org_id, userId: user.id, ip: req.ip });
+      return res.json({ step: '2fa', tempToken: signTemp(user.id) });
+    }
+
+    const days = p.data.rememberMe ? 30 : 7;
+    const access = signAccess({ id: user.id, orgId: user.org_id, role: user.role });
+    const refresh = signRefresh({ id: user.id }, days);
+    await storeRefresh(refresh.jti, user.id, refresh.expiresAt);
+    refreshCookie(res, refresh.token, days, 'lax');
+    await updateUser(user.id, { last_login: new Date().toISOString(), failed_attempts: 0, locked_until: 0 });
+    await audit('oauth_google_token_login', { orgId: user.org_id, userId: user.id, ip: req.ip });
+    res.json({
+      success: true,
+      accessToken: access.token,
+      sessionId: refresh.jti,
+      user: { id: user.id, username: user.username, email: user.email, role: user.role, orgId: user.org_id },
+    });
+  } catch (e) {
+    await audit('oauth_google_token_failed', { ip: req.ip });
+    res.status(401).json({ error: (e as Error).message || 'Google sign-in verification failed' });
+  }
+});
+
+router.get('/oauth/:provider/start', (req, res) => {
+  const provider = String(req.params.provider ?? '').toLowerCase() as OAuthProvider;
+  if (!OAUTH_PROVIDERS.includes(provider)) {
+    return res.status(400).json({ error: 'Unsupported OAuth provider (expected google or github)' });
+  }
+  const mode = req.query.mode === 'signup' ? 'signup' : 'login';
+  const nextPath = sanitizeNextPath(req.query.next);
+  const cfg = oauthProviderConfig(provider);
+  const state = signOAuthState(provider, mode, nextPath);
+  if (!cfg.configured) {
+    return res.json({
+      configured: false,
+      clientIdConfigured: cfg.clientIdConfigured,
+      clientSecretConfigured: cfg.clientSecretConfigured,
+      provider,
+      callbackUrl: cfg.callbackUrl,
+      consoleUrl: cfg.consoleUrl,
+      ...('createAppUrl' in cfg && cfg.createAppUrl ? { createAppUrl: cfg.createAppUrl } : {}),
+      requiredEnv: cfg.requiredEnv,
+      missingEnv: cfg.missingEnv,
+      next: `Set ${cfg.missingEnv.join(' and ')} in .env to enable live ${provider} OAuth`,
+    });
+  }
+  const authUrl = cfg.buildAuthUrl(state);
+  if (req.query.format === 'json') {
+    return res.json({ configured: true, provider, callbackUrl: cfg.callbackUrl, consoleUrl: cfg.consoleUrl, authUrl });
+  }
+  return res.redirect(authUrl);
+});
+
+router.get('/oauth/:provider/callback', async (req, res) => {
+  const provider = String(req.params.provider ?? '').toLowerCase() as OAuthProvider;
+  if (!OAUTH_PROVIDERS.includes(provider)) return res.status(400).json({ error: 'Unsupported OAuth provider' });
+  const cfg = oauthProviderConfig(provider);
+  const oauthErr = typeof req.query.error === 'string' ? req.query.error : '';
+  if (oauthErr) {
+    const desc = typeof req.query.error_description === 'string' ? req.query.error_description : oauthErr;
+    return res.redirect(`${cfg.webBase}/login?oauth=error&provider=${provider}&reason=${encodeURIComponent(desc)}`);
+  }
+  if (!cfg.configured) {
+    return res.redirect(
+      `${cfg.webBase}/login?oauth=error&provider=${provider}&reason=${encodeURIComponent(`${provider} OAuth credentials are not configured on the API server`)}`
+    );
+  }
+
+  const code = typeof req.query.code === 'string' ? req.query.code : '';
+  const stateRaw = typeof req.query.state === 'string' ? req.query.state : '';
+  const verified = await consumeOAuthState(stateRaw, provider);
+  if (!code || !verified) {
+    return res.redirect(
+      `${cfg.webBase}/login?oauth=error&provider=${provider}&reason=${encodeURIComponent('Invalid, replayed, or expired OAuth state/code')}`
+    );
+  }
+
+  try {
+    let email = '';
+    let suggestedName = '';
+    if (provider === 'google') {
+      const tokRes = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code,
+          client_id: cfg.clientId,
+          client_secret: cfg.clientSecret,
+          redirect_uri: cfg.callbackUrl,
+          grant_type: 'authorization_code',
+        }),
+      });
+      const tokJson = (await tokRes.json()) as { access_token?: string };
+      if (!tokRes.ok || !tokJson.access_token) throw new Error('Google token exchange failed');
+      const uRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+        headers: { Authorization: `Bearer ${tokJson.access_token}` },
+      });
+      const uJson = (await uRes.json()) as { email?: string; email_verified?: boolean; name?: string };
+      if (!uJson.email || uJson.email_verified === false) throw new Error('Google verified email unavailable');
+      email = uJson.email.toLowerCase();
+      suggestedName = (uJson.name || email.split('@')[0] || 'operator').replace(/[^a-zA-Z0-9_.-]/g, '_');
+    } else {
+      const tokRes = await fetch('https://github.com/login/oauth/access_token', {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client_id: cfg.clientId,
+          client_secret: cfg.clientSecret,
+          code,
+          redirect_uri: cfg.callbackUrl,
+        }),
+      });
+      const tokJson = (await tokRes.json()) as { access_token?: string; error?: string; error_description?: string };
+      if (!tokRes.ok || !tokJson.access_token) {
+        throw new Error(tokJson.error_description || tokJson.error || 'GitHub token exchange failed');
+      }
+      const ghHeaders = {
+        Authorization: `Bearer ${tokJson.access_token}`,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'SentinelForge-OAuth',
+      };
+      const [uRes, eRes] = await Promise.all([
+        fetch('https://api.github.com/user', { headers: ghHeaders }),
+        fetch('https://api.github.com/user/emails', { headers: ghHeaders }),
+      ]);
+      if (!uRes.ok) throw new Error(`GitHub user profile request failed (${uRes.status})`);
+      const uJson = (await uRes.json()) as { login?: string; email?: string };
+      const eJson = eRes.ok
+        ? ((await eRes.json()) as { email: string; primary: boolean; verified: boolean }[])
+        : [];
+      const verifiedPrimary = Array.isArray(eJson) ? eJson.find((x) => x.verified && x.primary) ?? eJson.find((x) => x.verified) : null;
+      email = (verifiedPrimary?.email ?? uJson.email ?? '').toLowerCase();
+      if (!email) throw new Error('GitHub verified email unavailable');
+      suggestedName = (uJson.login || email.split('@')[0] || 'operator').replace(/[^a-zA-Z0-9_.-]/g, '_');
+    }
+
+    const user = await findOrProvisionOAuthUser(email, suggestedName);
+
+    // Defense-in-depth: if the user already has TOTP MFA enrolled, require the
+    // second factor instead of letting an OAuth token bypass MFA.
+    if (user.totp_enrolled) {
+      await audit(`oauth_${provider}_2fa_challenge`, { orgId: user.org_id, userId: user.id, ip: req.ip });
+      return res.redirect(`${cfg.webBase}/login?oauth=2fa&provider=${provider}&temp=${encodeURIComponent(signTemp(user.id))}`);
+    }
+
+    const refresh = signRefresh({ id: user.id }, 7);
+    await storeRefresh(refresh.jti, user.id, refresh.expiresAt);
+    refreshCookie(res, refresh.token, 7, 'lax');
+    await updateUser(user.id, { last_login: new Date().toISOString(), failed_attempts: 0, locked_until: 0 });
+    await audit(`oauth_${provider}_login`, { orgId: user.org_id, userId: user.id, ip: req.ip });
+    return res.redirect(`${cfg.webBase}/login?oauth=success&provider=${provider}&next=${encodeURIComponent(verified.next)}`);
+  } catch (e) {
+    return res.redirect(`${cfg.webBase}/login?oauth=error&reason=${encodeURIComponent((e as Error).message)}`);
+  }
+});
+
+// SAML/OIDC SSO integration: uses SSO_IDP_LOGIN_URL + SSO_ENTITY_ID + HMAC-signed
+// state nonce when configured, or reports unconfigured state cleanly.
+router.get('/sso/saml', (_req, res) => {
+  const idpUrl = process.env.SSO_IDP_LOGIN_URL?.trim();
+  const entityId = process.env.SSO_ENTITY_ID?.trim() || 'sentinelforge-sp';
+  const apiBase = (process.env.PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
+  const callbackUrl = process.env.SSO_CALLBACK_URL?.trim() || `${apiBase}/v1/auth/sso/callback`;
+  const nonce = randomBytes(16).toString('hex');
+  const sig = createHash('sha256').update(`${nonce}:${entityId}:${process.env.JWT_SECRET ?? 'dev'}`).digest('hex').slice(0, 24);
+  const state = `${nonce}.${sig}`;
+  if (!idpUrl) {
+    return res.json({ configured: false, sso: 'saml-unconfigured', entityId, callbackUrl, state, next: 'configure SSO_IDP_LOGIN_URL' });
+  }
+  const sep = idpUrl.includes('?') ? '&' : '?';
+  const redirectUrl = `${idpUrl}${sep}SAMLRequest=${encodeURIComponent(entityId)}&RelayState=${encodeURIComponent(state)}`;
+  res.json({ configured: true, sso: 'saml-ready', entityId, callbackUrl, state, redirectUrl });
+});
+
+// POST /v1/auth/sso/callback — verifies RelayState nonce and exchanges a signed
+// IdP assertion (HMAC-SHA256 when SSO_SHARED_SECRET is set) for a SentinelForge session.
+router.post('/sso/callback', async (req, res) => {
+  const secret = process.env.SSO_SHARED_SECRET?.trim();
+  if (!secret) return res.status(501).json({ error: 'SSO_SHARED_SECRET is not configured on this server' });
+  const p = z.object({ email: z.string().email(), state: z.string().min(10), assertionHmac: z.string().min(16) }).safeParse(req.body);
+  if (!p.success) return res.status(400).json({ error: 'email, state, and assertionHmac required' });
+
+  const [nonce, sig] = p.data.state.split('.');
+  const entityId = process.env.SSO_ENTITY_ID?.trim() || 'sentinelforge-sp';
+  const expectedStateSig = createHash('sha256').update(`${nonce}:${entityId}:${process.env.JWT_SECRET ?? 'dev'}`).digest('hex').slice(0, 24);
+  if (!nonce || sig !== expectedStateSig) return res.status(401).json({ error: 'Invalid SSO state' });
+
+  const expectedHmac = createHash('sha256').update(`${p.data.email.toLowerCase()}:${p.data.state}:${secret}`).digest('hex');
+  if (p.data.assertionHmac !== expectedHmac) return res.status(401).json({ error: 'Invalid IdP assertion signature' });
+
+  const user = await findUserByIdentifier(p.data.email);
+  if (!user) return res.status(404).json({ error: 'User not provisioned in organization' });
+  const access = signAccess({ id: user.id, orgId: user.org_id, role: user.role });
+  const refresh = signRefresh({ id: user.id }, 7);
+  await storeRefresh(refresh.jti, user.id, refresh.expiresAt);
+  refreshCookie(res, refresh.token, 7);
+  await audit('sso_login_success', { orgId: user.org_id, userId: user.id, ip: req.ip });
+  res.json({ success: true, accessToken: access.token, sessionId: refresh.jti, user: { id: user.id, username: user.username, role: user.role } });
+});
 
 // Temp password for invited users: 20 chars, one symbol guaranteed from each
 // required class (upper/lower/digit/special), the rest drawn from a mixed set.
@@ -576,8 +1028,42 @@ router.post('/invite', requireAuth, requirePerm('manage:users'), async (req, res
     passwordHash: await hashPassword(tempPassword),
     role: p.data.role,
   });
+  const inviteToken = signInviteToken(user.id, u.org);
+  const webBase = (process.env.WEB_BASE_URL?.trim() || process.env.PUBLIC_WEB_URL?.trim() || 'http://localhost:3006').replace(/\/$/, '');
+  const inviteUrl = `${webBase}/login?invite=${encodeURIComponent(inviteToken)}`;
+  const mailHook = process.env.INVITE_WEBHOOK_URL?.trim();
+  if (mailHook) {
+    void fetch(mailHook, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(5000),
+      body: JSON.stringify({ to: user.email, username: user.username, role: user.role, orgId: u.org, inviteUrl }),
+    }).catch(() => undefined);
+  }
   await audit('user_invited', { orgId: u.org, userId: u.sub, ip: req.ip });
-  res.status(201).json({ userId: user.id, orgId: user.org_id, role: user.role, username: user.username, email: user.email, tempPassword });
+  res.status(201).json({ userId: user.id, orgId: user.org_id, role: user.role, username: user.username, email: user.email, tempPassword, inviteToken, inviteUrl });
+});
+
+// POST /v1/auth/accept-invite — redeem a signed single-use invite token to set
+// the invitee's chosen password and initiate TOTP MFA enrollment.
+router.post('/accept-invite', async (req, res) => {
+  const p = z.object({ inviteToken: z.string().min(16), password: passwordSchema }).safeParse(req.body);
+  if (!p.success) return res.status(400).json({ error: p.error.issues[0]?.message ?? 'inviteToken and strong password required' });
+  try {
+    const claims = verifyInviteToken(p.data.inviteToken);
+    const { isAccessRevoked } = await import('../store.js');
+    if (await isAccessRevoked(claims.jti)) return res.status(401).json({ error: 'Invite token already used' });
+    const user = await findUserById(claims.sub);
+    if (!user || user.org_id !== claims.org) return res.status(404).json({ error: 'Invited account not found' });
+    await updateUser(user.id, { password_hash: await hashPassword(p.data.password), failed_attempts: 0, locked_until: 0 });
+    await revokeAccess(claims.jti, Date.now() + 24 * 60 * 60 * 1000);
+    const secret = speakeasy.generateSecret({ name: `SentinelForge (${user.username})`, length: 20 });
+    await updateUser(user.id, { totp_secret: secret.base32, totp_enrolled: false });
+    await audit('invite_accepted', { orgId: user.org_id, userId: user.id, ip: req.ip });
+    res.json({ step: 'enroll', tempToken: signTemp(user.id), otpauthUrl: secret.otpauth_url, manualKey: secret.base32 });
+  } catch {
+    res.status(401).json({ error: 'Invalid or expired invite token' });
+  }
 });
 
 // Audit trail — restricted to roles holding read:audit (Auditor, Admin, Owner).

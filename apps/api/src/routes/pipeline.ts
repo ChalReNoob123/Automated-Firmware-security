@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { requireAuth } from '../middleware/rbac.js';
 import { requireAttestation } from './devices.js';
 import { getFirmware, getRunDoc, nextAnalysisRunSeq, persistAnalysisRun, putRun } from '../store.js';
-import { priorityOf, runPipeline, type RunMetrics } from '@sentinelforge/workers';
+import { createLimiter, priorityOf, runPipeline, type RunMetrics } from '@sentinelforge/workers';
 
 const router = Router();
 
@@ -34,8 +34,21 @@ type QueuedRun = {
   removed?: string[];
   artifacts?: {
     elf?: { valid: boolean; machine?: string; bits?: number; endian?: string };
+    hardening?: { pie: boolean; nxStack: boolean | null; relro: boolean; issues: string[] } | null;
+    entropy?: { overallEntropy: number; highEntropyRegions: number; suspiciousPacking: boolean };
     gzipMembers?: number;
+    bombSuspected?: boolean;
     components?: number;
+    sbomComponents?: { name: string; version: string; purl?: string }[];
+    intel?: {
+      frameworks: string[];
+      toolchains: string[];
+      weakCrypto: string[];
+      networkExposure: string[];
+      attackSurfaceScore: number;
+      exploitMitigationPosture: string;
+      recommendations: string[];
+    };
     sha256?: string;
   };
   error?: string;
@@ -82,21 +95,26 @@ const rememberMetric = (org: string, runId: string, m: RunMetrics) => {
 // Actually execute a queued demo run with the pooled engine. Fire-and-forget:
 // the 202 says "queued" honestly, and the run doc transitions queued → running
 // → done/failed as the engine works. In-flight guard prevents double-executes.
+// Bounded async concurrency limiter for queued firmware runs — preserves
+// event-loop responsiveness and bounds memory under heavy burst traffic.
+const runQueueLimiter = createLimiter(4);
 const inFlight = new Set<string>();
 async function executeQueuedDemo(org: string, run: QueuedRun) {
   if (inFlight.has(run.runId)) return;
   inFlight.add(run.runId);
   try {
     await putRun(org, run.runId, { ...run, status: 'running', profile: 'demo' });
-    const state = await runPipeline(demoImage(), { version: run.version, id: run.firmwareId }, {
-      textForStatic: DEMO_TEXT,
-      discovery: {
-        callGraphText: 'recv -> strcpy',
-        fuzzHarness: 'demo',
-        fuzzIterations: 20_000,
-        protocol: { machine: 'ble-gatt', target: 'demo-buggy', iterations: 4_000 },
-      },
-    });
+    const state = await runQueueLimiter.run(() =>
+      runPipeline(demoImage(), { version: run.version, id: run.firmwareId }, {
+        textForStatic: DEMO_TEXT,
+        discovery: {
+          callGraphText: 'recv -> strcpy',
+          fuzzHarness: 'demo',
+          fuzzIterations: 20_000,
+          protocol: { machine: 'ble-gatt', target: 'demo-buggy', iterations: 4_000 },
+        },
+      })
+    );
     const done: QueuedRun = {
       ...run,
       status: 'done',
@@ -127,7 +145,7 @@ async function executeQueuedUpload(org: string, run: QueuedRun, data: Uint8Array
   inFlight.add(run.runId);
   try {
     await putRun(org, run.runId, { ...run, status: 'running' });
-    const state = await runPipeline(data, { id: run.firmwareId, version: run.version });
+    const state = await runQueueLimiter.run(() => runPipeline(data, { id: run.firmwareId, version: run.version }));
     // Ordering comes from the sequence, not the clock. One transaction writes this
     // run's verdicts and prunes the ones it no longer produces; a run whose
     // sequence is already behind the image's applied sequence writes nothing.
@@ -172,6 +190,14 @@ async function executeQueuedUpload(org: string, run: QueuedRun, data: Uint8Array
       }),
     }));
     const elf = state.artifacts.binary?.elf;
+    const ent = state.artifacts.binary?.entropy;
+    const hard = state.artifacts.binary?.hardening ?? null;
+    const gz = state.artifacts.binary?.gzipMembers ?? [];
+    const sbomList = (state.artifacts.sbom?.components ?? []).slice(0, 24).map((c) => ({
+      name: c.name,
+      version: c.version,
+      ...(c.purl ? { purl: c.purl } : {}),
+    }));
     const done: QueuedRun = {
       ...run,
       seq: runSeq,
@@ -185,8 +211,13 @@ async function executeQueuedUpload(org: string, run: QueuedRun, data: Uint8Array
       firmwareSha256: state.firmware.sha256,
       artifacts: {
         elf: elf && elf.valid ? { valid: true, machine: elf.machine, bits: elf.bits, endian: elf.endian } : { valid: false },
-        gzipMembers: state.artifacts.binary?.gzipMembers?.length ?? 0,
+        ...(hard ? { hardening: hard } : {}),
+        ...(ent ? { entropy: { overallEntropy: ent.overallEntropy, highEntropyRegions: ent.highEntropyRegions, suspiciousPacking: ent.suspiciousPacking } } : {}),
+        gzipMembers: gz.length,
+        bombSuspected: gz.some((m) => m.bombSuspected),
         components: state.artifacts.sbom?.components.length ?? 0,
+        sbomComponents: sbomList,
+        ...(state.artifacts.intel ? { intel: state.artifacts.intel } : {}),
         sha256: state.firmware.sha256,
       },
     };

@@ -1,4 +1,4 @@
-import AmbientScene from '../../AmbientScene';
+import { FindingCanvas } from '../../canvases';
 import { PageHeader } from '../../motionKit';
 import FindingDetail from './FindingDetail';
 
@@ -14,7 +14,7 @@ export default async function FindingPage({ params }: { params: Promise<{ id: st
   const { id } = await params;
   return (
     <>
-      <AmbientScene />
+      <FindingCanvas />
       <main className="sf-page" style={{ maxWidth: 1180 }}>
         <PageHeader
           eyebrow="SENTINELFORGE v3 · EVIDENCE CHAIN"

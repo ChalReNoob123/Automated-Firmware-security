@@ -1,7 +1,8 @@
 'use client';
-import { useRef } from 'react';
-import { motion, useAnimationFrame, useMotionValue, useReducedMotion, useScroll, useSpring, useTransform, useVelocity } from 'framer-motion';
+import { useEffect, useRef, useState } from 'react';
+import { motion, useAnimationFrame, useMotionValue, useScroll, useSpring, useTransform, useVelocity } from 'framer-motion';
 import { glassGlow } from './components/ui';
+import { useSafeReducedMotion } from './lib/useSafeReducedMotion';
 
 // Round-17 "tactility": a full-bleed drift of glass plates under the threat
 // ticker whose speed and shear lean into your scroll velocity — flick the
@@ -23,7 +24,11 @@ const PLATES: [string, string][] = [
 ];
 
 export default function MarqueeBand() {
-  const reduced = useReducedMotion() ?? false;
+  const reduced = useSafeReducedMotion();
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
   const track = useRef<HTMLDivElement>(null);
   const paused = useRef(false);
   const base = useMotionValue(0);
@@ -60,7 +65,7 @@ export default function MarqueeBand() {
       }}
       aria-label="Platform capability band"
     >
-      <motion.div ref={track} className="sf-marquee-track" style={reduced ? undefined : { x: base, skewX: skew }}>
+      <motion.div ref={track} className="sf-marquee-track" style={!mounted || reduced ? undefined : { x: base, skewX: skew }}>
         {[0, 1].map((half) => (
           <div key={half} className="sf-marquee-half" aria-hidden={half === 1}>
             {PLATES.map(([name, color]) => (

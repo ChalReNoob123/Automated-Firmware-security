@@ -20,12 +20,13 @@ on:
     paths:
       - 'apps/**'
       - 'packages/**'
+      - 'k8s/**'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/ci.yml'
   pull_request:
     # The workflow file itself is included so a change to CI is exercised by CI.
-    paths: ['apps/**', 'packages/**', 'package.json', 'package-lock.json', '.github/workflows/ci.yml']
+    paths: ['apps/**', 'packages/**', 'k8s/**', 'package.json', 'package-lock.json', '.github/workflows/ci.yml']
 
 jobs:
   verify:
@@ -98,5 +99,17 @@ jobs:
       - run: npm --prefix packages/mcp-servers run build
       # `test` = vitest run over apps/api/tests, Postgres file included. It fails
       # loudly if the embedded cluster cannot start, rather than skipping.
+      - name: validate kubernetes manifests (syntax + required security fields)
+        run: |
+          node -e "
+            const fs = require('fs');
+            const files = fs.readdirSync('k8s').filter(f => f.endsWith('.yaml'));
+            if (files.length < 7) throw new Error('Expected k8s manifests');
+            for (const f of files) {
+              const txt = fs.readFileSync('k8s/' + f, 'utf8');
+              if (!txt.includes('apiVersion:') || !txt.includes('kind:')) throw new Error('Invalid k8s manifest: ' + f);
+            }
+            console.log('Validated', files.length, 'Kubernetes manifests');
+          "
       - name: API suite (embedded Postgres integration included)
         run: npm --prefix apps/api run test

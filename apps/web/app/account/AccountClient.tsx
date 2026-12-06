@@ -1,7 +1,8 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { AnimatePresence, motion, useReducedMotion, type MotionProps } from 'framer-motion';
+import { AnimatePresence, motion, type MotionProps } from 'framer-motion';
+import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { Card, glassGlow } from '../components/ui';
 import { Reveal } from '../motionKit';
 import { apiFetch, getMe, setAccess, setSessionId, API_URL } from '../lib/auth';
@@ -81,7 +82,7 @@ function Hint({ children }: { children: React.ReactNode }) {
 // repeated-but-changed error remounts → re-animates AND re-announces
 // (role="alert" fires on mount). Reduced motion gets a plain fade.
 function Note({ tone, shake, style, children }: { tone: 'ok' | 'err'; shake?: boolean; style?: React.CSSProperties; children: React.ReactNode }) {
-  const reduced = useReducedMotion() ?? false;
+  const reduced = useSafeReducedMotion();
   const animate = reduced
     ? { opacity: 1 }
     : shake
@@ -153,7 +154,7 @@ export default function AccountClient() {
   const [teamActionErr, setTeamActionErr] = useState('');
 
   // round 30: choreography state
-  const reduced = useReducedMotion() ?? false;
+  const reduced = useSafeReducedMotion();
   // Row motion shared by both lists: rise in from the left, COLLAPSE out on
   // removal (x-slid + height→0, so siblings reflow through it). Reduced
   // motion strips every transform — opacity only, no layout animation.

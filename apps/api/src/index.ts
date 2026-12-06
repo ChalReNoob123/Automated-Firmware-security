@@ -1,11 +1,17 @@
 import dotenv from 'dotenv';
 import { app } from './app.js';
 import { pool } from './db.js';
+import { startWatchdogLoop } from './services/watchdog.js';
+import { attachOpsWebSocket } from './ws.js';
 
 dotenv.config();
 
 const port = Number(process.env.API_PORT ?? 4000);
-const server = app.listen(port, () => console.log(`[sentinelforge-api] listening on :${port}`));
+const server = app.listen(port, () => {
+  console.log(`[sentinelforge-api] listening on :${port}`);
+  startWatchdogLoop();
+});
+const closeWs = attachOpsWebSocket(server);
 
 // Graceful shutdown: stop accepting connections, drain in-flight requests, then
 // close the pool. Prevents dropped requests during deploys/scale events.
@@ -14,6 +20,7 @@ const shutdown = async (signal: string) => {
   if (closing) return;
   closing = true;
   console.log(`[sentinelforge-api] ${signal} — draining…`);
+  closeWs();
   server.close(async () => {
     try {
       await pool?.end();

@@ -1,4 +1,4 @@
-import AmbientScene from '../AmbientScene';
+import { AccountCanvas } from '../canvases';
 import { PageHeader } from '../motionKit';
 import AccountClient from './AccountClient';
 
@@ -9,7 +9,7 @@ import AccountClient from './AccountClient';
 export default function AccountPage() {
   return (
     <>
-      <AmbientScene />
+      <AccountCanvas />
       <main className="sf-page" style={{ paddingTop: 90 }}>
         <PageHeader
           eyebrow="SENTINELFORGE v3 · ACCOUNT"

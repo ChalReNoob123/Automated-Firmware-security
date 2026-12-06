@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { motion, useReducedMotion, type Variants } from 'framer-motion';
+import { motion, type Variants } from 'framer-motion';
+import { useSafeReducedMotion } from './lib/useSafeReducedMotion';
 
 // Motion-text kit for the story acts: a terminal-style decode for eyebrows and
 // word-by-word blur-up reveals for titles. Both collapse to plain text under
@@ -77,7 +78,7 @@ export function SplitWords({
   className?: string;
   as?: 'h1' | 'h2';
 }) {
-  const reduced = useReducedMotion() ?? false;
+  const reduced = useSafeReducedMotion();
   const words = text.split(' ');
   const inner = (
     <>

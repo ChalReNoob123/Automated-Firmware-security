@@ -1,28 +1,29 @@
 'use client';
 import { useEffect, useRef } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion } from 'framer-motion';
+import { useSafeReducedMotion } from './lib/useSafeReducedMotion';
 
 // Lusion "Featured Work" structure → SentinelForge capability index: numbered
 // full-width rows, big type, tag pills, and a description that unfolds on
 // hover (CSS grid-rows trick — animates without JS layout thrash).
 
-const CAPS: [string, string, string[]][] = [
-  ['Root of Trust', 'Secure-boot chain, anti-rollback, SE-backed keys — PSA mapped.', ['secure-boot', 'psa', 'keys']],
-  ['Acquisition → SBOM', 'Binwalk unpacking, secret scan, CycloneDX + VEX output.', ['binwalk', 'cyclonedx', 'vex']],
-  ['Digital Twin', 'QEMU emulation with snapshot + step-by-step replay.', ['qemu', 'snapshot', 'replay']],
-  ['Taint Tracking', 'Attacker input to dangerous sinks, sanitizer-aware.', ['taint', 'sinks', 'sanitizers']],
-  ['AI Fuzzing', 'Coverage-guided, novelty + sink-proximity mutation loop.', ['coverage', 'novelty', 'sinks']],
-  ['Consensus', 'Confirmed only on 2+ engines. No alert floods.', ['2+ engines', 'triage', 'reasoning']],
-  ['Attack Paths', 'Shortest exploit chains, ranked by attacker cost.', ['chains', 'graph', 'ranked']],
-  ['MCP + Copilot', 'Seven tool servers; chat grounded in live scan data.', ['mcp', '7 engines', 'grounded']],
-  ['N-Day Radar', 'New CVE hits your SBOM → verdict in minutes.', ['cve', 'sbom', 'minutes']],
-  ['Patch Verify', 'Binary diff proves the vulnerable path is gone.', ['diff', 'sinks', 'proof']],
-  ['Auth & Audit', 'RBAC, TOTP, SSO, attestation-gated testing.', ['rbac', 'totp', 'attestation']],
+const CAPS: [string, string, string[], string][] = [
+  ['Root of Trust', 'Secure-boot chain, anti-rollback, SE-backed keys — PSA mapped.', ['secure-boot', 'psa', 'keys'], '/telemetry'],
+  ['Acquisition → SBOM', 'Binwalk unpacking, secret scan, CycloneDX + VEX output.', ['binwalk', 'cyclonedx', 'vex'], '/intake'],
+  ['Digital Twin', 'QEMU emulation with snapshot + step-by-step replay.', ['qemu', 'snapshot', 'replay'], '/emulator'],
+  ['Taint Tracking', 'Attacker input to dangerous sinks, sanitizer-aware.', ['taint', 'sinks', 'sanitizers'], '/audit'],
+  ['AI Fuzzing', 'Coverage-guided, novelty + sink-proximity mutation loop.', ['coverage', 'novelty', 'sinks'], '/attacks'],
+  ['Consensus', 'Confirmed only on 2+ engines. No alert floods.', ['2+ engines', 'triage', 'reasoning'], '/dashboard'],
+  ['Attack Paths', 'Shortest exploit chains, ranked by attacker cost.', ['chains', 'graph', 'ranked'], '/xr'],
+  ['MCP + Copilot', 'Seven tool servers; chat grounded in live scan data.', ['mcp', '7 engines', 'grounded'], '/copilot'],
+  ['N-Day Radar', 'New CVE hits your SBOM → verdict in minutes.', ['cve', 'sbom', 'minutes'], '/radar'],
+  ['Patch Verify', 'Binary diff proves the vulnerable path is gone.', ['diff', 'sinks', 'proof'], '/lab'],
+  ['Auth & Audit', 'RBAC, TOTP, SSO, attestation-gated testing.', ['rbac', 'totp', 'attestation'], '/account'],
 ];
 
 export default function CapabilityIndex() {
   const root = useRef<HTMLDivElement>(null);
-  const reduced = useReducedMotion() ?? false;
+  const reduced = useSafeReducedMotion();
 
   // spotlight glow follows the pointer across rows (CSS vars, delegated)
   useEffect(() => {
@@ -52,8 +53,14 @@ export default function CapabilityIndex() {
       variants={{ hidden: {}, show: { transition: { staggerChildren: reduced ? 0 : 0.055 } } }}
       style={{ marginTop: 8 }}
     >
-      {CAPS.map(([name, desc, tags], i) => (
-        <motion.div key={name} variants={item} className="sf-cap-row">
+      {CAPS.map(([name, desc, tags, href], i) => (
+        <motion.a
+          key={name}
+          href={href}
+          variants={item}
+          className="sf-cap-row"
+          style={{ textDecoration: 'none', color: 'inherit' }}
+        >
           <span className="sf-cap-idx">{String(i + 1).padStart(2, '0')}</span>
           <span className="sf-cap-name">{name}</span>
           <span className="sf-cap-tags">
@@ -66,7 +73,7 @@ export default function CapabilityIndex() {
               <span>{desc}</span>
             </span>
           </span>
-        </motion.div>
+        </motion.a>
       ))}
     </motion.div>
   );

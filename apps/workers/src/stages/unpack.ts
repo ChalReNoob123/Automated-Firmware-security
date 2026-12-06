@@ -1,3 +1,11 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+
 // Stage 2 — Unpacking. Magic-byte container detection (binwalk/unblob do the real
 // extraction in the containerized worker; this module decides WHAT to run and WHERE).
 // Scans offset 0 plus embedded signatures in the first 64 KiB (common for OEM multi-image blobs).
@@ -70,4 +78,39 @@ export function planUnpack(buf: Uint8Array): UnpackPlan {
     extraction: hits.map((h) => `${h.tool}  # ${h.kind} @0x${h.offset.toString(16)}`),
     extractable: hits.length > 0,
   };
+}
+
+export type NativeUnpackResult = {
+  executed: boolean;
+  tool: 'binwalk' | 'unblob' | 'none';
+  extractedFiles: string[];
+  note: string;
+};
+
+// Opt-in isolated native extraction (`NATIVE_UNPACK=1`). Runs binwalk/unblob in
+// an ephemeral temp directory with shell disabled and cleans up immediately.
+export async function executeNativeUnpack(buf: Uint8Array, tool: 'binwalk' | 'unblob' | 'none' = 'none'): Promise<NativeUnpackResult> {
+  if (process.env.NATIVE_UNPACK !== '1' || tool === 'none') {
+    return {
+      executed: false,
+      tool: 'none',
+      extractedFiles: [],
+      note: 'native extraction is opt-in (set NATIVE_UNPACK=1 inside isolated worker pods)',
+    };
+  }
+  let dir = '';
+  try {
+    dir = await mkdtemp(join(tmpdir(), 'sf-unpack-'));
+    const imgPath = join(dir, 'firmware.bin');
+    const outDir = join(dir, 'out');
+    await writeFile(imgPath, buf);
+    const args = tool === 'binwalk' ? ['-e', '--directory', outDir, imgPath] : ['--extract-dir', outDir, imgPath];
+    await execFileAsync(tool, args, { timeout: 25_000, maxBuffer: 4 * 1024 * 1024 });
+    const entries = await readdir(outDir).catch(() => []);
+    return { executed: true, tool, extractedFiles: entries.slice(0, 100), note: `extracted ${entries.length} entry/entries via ${tool}` };
+  } catch (e) {
+    return { executed: false, tool, extractedFiles: [], note: `native unpack failed: ${(e as Error).message}` };
+  } finally {
+    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
 }

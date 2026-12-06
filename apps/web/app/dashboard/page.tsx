@@ -1,4 +1,4 @@
-import AmbientScene from '../AmbientScene';
+import { DashboardCanvas } from '../canvases';
 import { PageHeader } from '../motionKit';
 import Dashboard from './Dashboard';
 import FirmwareIntake from '../FirmwareIntake';
@@ -6,7 +6,7 @@ import FirmwareIntake from '../FirmwareIntake';
 export default function DashboardPage() {
   return (
     <>
-      <AmbientScene />
+      <DashboardCanvas />
       <main className="sf-page" style={{ maxWidth: 1180 }}>
         <PageHeader
           eyebrow="SENTINELFORGE v3 · FLEET POSTURE"

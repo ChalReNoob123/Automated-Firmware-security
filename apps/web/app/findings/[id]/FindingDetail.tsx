@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion } from 'framer-motion';
+import { useSafeReducedMotion } from '../../lib/useSafeReducedMotion';
 import { Badge, Card, Code, Empty, glassGlow } from '../../components/ui';
 import { apiFetch, getAccess } from '../../lib/auth';
 import { confidenceOf, confidenceRule, familiesOf, familyLabel, priorityBand, priorityBreakdown, type Confidence } from '../../lib/engines';
@@ -56,7 +57,7 @@ function ContributionRow({ label, detail, pts, color }: { label: string; detail:
 }
 
 export default function FindingDetail({ id }: { id: string }) {
-  const reduced = useReducedMotion() ?? false;
+  const reduced = useSafeReducedMotion();
   const [state, setState] = useState<'loading' | 'ready' | 'signed-out' | 'missing' | 'error'>('loading');
   const [finding, setFinding] = useState<Finding | null>(null);
   const [err, setErr] = useState('');

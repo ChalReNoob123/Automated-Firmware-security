@@ -60,7 +60,9 @@ export default function EmulatorPanel() {
       const snap = qs.get('snapshot');
       const fromFinding = qs.get('finding');
       if (fromFinding) setOrigin(fromFinding);
-      const last = localStorage.getItem('sf_last_session');
+      const qsSession = qs.get('session');
+      if (qsSession) localStorage.setItem('sf_last_session', qsSession);
+      const last = qsSession || localStorage.getItem('sf_last_session');
       if (!tok) return;
       // Image picker: what the twin can boot. `?firmware=` preselects one, so
       // the intake panel can hand off to a twin already standing for that image.
@@ -220,7 +222,7 @@ export default function EmulatorPanel() {
 
   return (
     <motion.section
-      initial={{ opacity: 0, y: 26 }}
+      initial={false}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
       className="sf-glass"

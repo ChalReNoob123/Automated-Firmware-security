@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion } from 'framer-motion';
+import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { Badge, Card, Empty, Stat, glassGlow } from '../components/ui';
 import { CountUp, Tilt } from '../motionKit';
 import { apiFetch, getAccess, API_URL } from '../lib/auth';
@@ -10,7 +11,7 @@ import Throughput from './Throughput';
 
 // Fleet dashboard: findings queue health, confidence mix, priority trend,
 // engine coverage, recent activity — all from live API data (findings,
-// capabilities, modules, audit). Seeds a demo dataset on empty fleets.
+// capabilities, modules, audit); empty fleets render an explicit empty state.
 //
 // Round 27 (data-viz motion pass): every chart now lands with choreography —
 // donut arcs sweep into place with one console tick each, the trend line
@@ -38,7 +39,7 @@ type Finding = {
 };
 
 function Donut({ parts }: { parts: { label: string; value: number; color: string }[] }) {
-  const reduced = useReducedMotion() ?? false;
+  const reduced = useSafeReducedMotion();
   const total = Math.max(1, parts.reduce((a, p) => a + p.value, 0));
   const realTotal = parts.reduce((a, p) => a + p.value, 0);
   let acc = 0;
@@ -130,7 +131,7 @@ function Donut({ parts }: { parts: { label: string; value: number; color: string
 }
 
 function Trend({ values }: { values: number[] }) {
-  const reduced = useReducedMotion() ?? false;
+  const reduced = useSafeReducedMotion();
   const W = 560;
   const H = 120;
   const max = Math.max(1, ...values);
@@ -235,7 +236,7 @@ function Trend({ values }: { values: number[] }) {
 }
 
 function Bars({ items }: { items: { label: string; value: number }[] }) {
-  const reduced = useReducedMotion() ?? false;
+  const reduced = useSafeReducedMotion();
   const max = Math.max(1, ...items.map((i) => i.value));
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -288,14 +289,13 @@ function Bars({ items }: { items: { label: string; value: number }[] }) {
 }
 
 export default function Dashboard() {
-  const reduced = useReducedMotion() ?? false;
+  const reduced = useSafeReducedMotion();
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [findings, setFindings] = useState<Finding[]>([]);
   const [engines, setEngines] = useState<string[]>([]);
   const [persistence, setPersistence] = useState('');
   const [modules, setModules] = useState<string[]>([]);
   const [err, setErr] = useState('');
-  const [busy, setBusy] = useState(false);
   const pinged = useRef(false); // the "data landed" ping fires once per mount
 
   const load = async () => {
@@ -332,20 +332,6 @@ export default function Dashboard() {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const seed = async () => {
-    setBusy(true);
-    try {
-      const r = await apiFetch('/v1/findings/demo', { method: 'POST' });
-      if (!r.ok) throw new Error(`seed HTTP ${r.status}`);
-      await load();
-      sfxPing(0.026); // the seeded queue just surfaced
-    } catch (e) {
-      setErr((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const counts = {
     Confirmed: findings.filter((f) => f.confidence === 'Confirmed').length,
@@ -411,12 +397,29 @@ export default function Dashboard() {
           >
             <Throughput />
           </motion.div>
+          <div
+            className="sf-glass"
+            onPointerMove={glassGlow}
+            style={{ borderRadius: 14, padding: '12px 16px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between' }}
+          >
+            <span style={{ fontSize: 12.5, color: '#94a3b8' }}>Modular security consoles</span>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <a className="sf-btn sf-btn-accent" style={{ fontSize: 12, padding: '6px 12px' }} href="/intake">Firmware Intake →</a>
+              <a className="sf-btn" style={{ fontSize: 12, padding: '6px 12px' }} href="/telemetry">SIEM &amp; Watchdog →</a>
+              <a className="sf-btn" style={{ fontSize: 12, padding: '6px 12px' }} href="/lab">Device Lab →</a>
+              <a className="sf-btn" style={{ fontSize: 12, padding: '6px 12px' }} href="/xr">XR Blocks →</a>
+            </div>
+          </div>
           {signedIn && findings.length === 0 && !err && (
             <Card style={{ marginTop: 0, textAlign: 'center' }}>
-              <Empty title="Fleet is quiet — suspiciously quiet" hint="Seed the representative queue or file findings from discovery runs." />
-              <button className="sf-btn sf-btn-accent" style={{ marginTop: 12 }} onClick={seed} disabled={busy}>
-                {busy ? 'Seeding…' : 'Load demo dataset'}
-              </button>
+              <Empty
+                title="No firmware findings recorded yet"
+                hint="Upload a real firmware image above or attest a hardware device at /devices to generate live evidence-backed findings."
+              />
+              <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 12, flexWrap: 'wrap' }}>
+                <a className="sf-btn sf-btn-accent" href="/devices">Register &amp; Attest Device</a>
+                <a className="sf-btn" href="/xr">Open XR Blocks</a>
+              </div>
             </Card>
           )}
           {findings.length > 0 && (

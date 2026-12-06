@@ -1,0 +1,37 @@
+name: sentinelforge-watchdog-24x7
+on:
+  schedule:
+    # Runs every 30 minutes 24/7 to verify live endpoint health, latency, and diagnostics
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+jobs:
+  health-and-diagnostics:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe live API /health and /ready
+        if: ${{ vars.SENTINELFORGE_API_URL != '' }}
+        env:
+          API_URL: ${{ vars.SENTINELFORGE_API_URL }}
+          ALERT_WEBHOOK: ${{ secrets.DEV_ALERT_WEBHOOK }}
+        run: |
+          set -euo pipefail
+          START=$(date +%s%3N)
+          CODE=$(curl -sS -o /tmp/health.json -w "%{http_code}" --max-time 10 "$API_URL/health" || echo "000")
+          END=$(date +%s%3N)
+          MS=$((END - START))
+          echo "GET /health -> HTTP $CODE in ${MS}ms"
+          if [ "$CODE" != "200" ] || [ "$MS" -gt 2000 ]; then
+            if [ -n "${ALERT_WEBHOOK:-}" ]; then
+              curl -sS -X POST "$ALERT_WEBHOOK" \
+                -H "Content-Type: application/json" \
+                -d "{\"service\":\"sentinelforge-ci-watchdog\",\"severity\":\"critical\",\"httpCode\":\"$CODE\",\"latencyMs\":$MS}" || true
+            fi
+            exit 1
+          fi
+          READY_CODE=$(curl -sS -o /tmp/ready.json -w "%{http_code}" --max-time 10 "$API_URL/ready" || echo "000")
+          echo "GET /ready -> HTTP $READY_CODE"
+          test "$READY_CODE" = "200"
+      - name: Skip external probe when SENTINELFORGE_API_URL is unset
+        if: ${{ vars.SENTINELFORGE_API_URL == '' }}
+        run: echo "Configure repository variable SENTINELFORGE_API_URL to enable external 24/7 probing."

@@ -39,6 +39,9 @@ const mem = {
 export const hashPassword = (pw: string) => bcrypt.hash(pw, 12);
 export const verifyPassword = (pw: string, hash: string) => bcrypt.compare(pw, hash);
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isUuid = (v?: string | null): v is string => typeof v === 'string' && UUID_RE.test(v);
+
 export async function createOrg(name: string): Promise<{ id: string }> {
   if (pool) {
     const r = await pool.query(`INSERT INTO orgs (name) VALUES ($1) RETURNING id`, [name]);
@@ -60,6 +63,7 @@ export async function findUserByIdentifier(identifier: string): Promise<UserRow 
 
 export async function findUserById(id: string): Promise<UserRow | undefined> {
   if (pool) {
+    if (!isUuid(id)) return undefined;
     const r = await pool.query(`SELECT * FROM users WHERE id=$1`, [id]);
     return r.rows[0] as UserRow | undefined;
   }
@@ -96,21 +100,40 @@ export async function createUser(input: { orgId: string; email: string; username
 // stays transparent; the route maps the row shape and never leaks secrets.
 export async function listOrgUsers(orgId: string): Promise<UserRow[]> {
   if (pool) {
+    if (!isUuid(orgId)) return [];
     const r = await pool.query(`SELECT * FROM users WHERE org_id=$1 ORDER BY username ASC`, [orgId]);
     return r.rows as UserRow[];
   }
   return [...mem.users.values()].filter((u) => u.org_id === orgId).sort((a, b) => a.username.localeCompare(b.username));
 }
 
-export async function updateUser(id: string, patch: Partial<UserRow>): Promise<void> {  if (pool) {
-    const keys = Object.keys(patch) as (keyof UserRow)[];
-    if (!keys.length) return;
+const UPDATABLE_USER_COLUMNS = new Set<keyof UserRow>([
+  'email',
+  'username',
+  'password_hash',
+  'role',
+  'totp_secret',
+  'totp_enrolled',
+  'failed_attempts',
+  'locked_until',
+  'last_login',
+]);
+
+export async function updateUser(id: string, patch: Partial<UserRow>): Promise<void> {
+  const keys = (Object.keys(patch) as (keyof UserRow)[]).filter((k) => UPDATABLE_USER_COLUMNS.has(k));
+  if (!keys.length) return;
+  if (pool) {
+    if (!isUuid(id)) return;
     const sets = keys.map((k, i) => `${k}=$${i + 2}`).join(', ');
     await pool.query(`UPDATE users SET ${sets} WHERE id=$1`, [id, ...keys.map((k) => patch[k])]);
     return;
   }
   const u = mem.users.get(id);
-  if (u) mem.users.set(id, { ...u, ...patch });
+  if (u) {
+    const safePatch: Partial<UserRow> = {};
+    for (const k of keys) (safePatch as Record<string, unknown>)[k] = patch[k];
+    mem.users.set(id, { ...u, ...safePatch });
+  }
 }
 
 // Round 29: member removal. The pg branch cascades to refresh_tokens
@@ -120,6 +143,7 @@ export async function updateUser(id: string, patch: Partial<UserRow>): Promise<v
 // live refresh, no recovery codes.
 export async function deleteUser(id: string): Promise<void> {
   if (pool) {
+    if (!isUuid(id)) return;
     await pool.query(`DELETE FROM users WHERE id=$1`, [id]);
     return;
   }
@@ -341,6 +365,7 @@ export async function createDevice(input: { orgId: string; name: string; transpo
 
 export async function listDevices(orgId: string): Promise<DeviceRow[]> {
   if (pool) {
+    if (!isUuid(orgId)) return [];
     const r = await pool.query(`SELECT id, org_id, name, transport, fingerprint, created_at FROM devices WHERE org_id=$1 ORDER BY created_at DESC LIMIT 200`, [orgId]);
     return r.rows;
   }
@@ -349,6 +374,7 @@ export async function listDevices(orgId: string): Promise<DeviceRow[]> {
 
 export async function createAttestation(input: { orgId: string; deviceId: string; userId: string; scope: string; legalBasis: string }): Promise<AttestationRow> {
   if (pool) {
+    if (!isUuid(input.deviceId) || !isUuid(input.orgId) || !isUuid(input.userId)) throw new Error('device not found in your org');
     const dev = await pool.query(`SELECT id FROM devices WHERE id=$1 AND org_id=$2`, [input.deviceId, input.orgId]);
     if (dev.rowCount === 0) throw new Error('device not found in your org');
     const r = await pool.query(
@@ -366,6 +392,7 @@ export async function createAttestation(input: { orgId: string; deviceId: string
 // The gate: an attestation id is valid only if the row exists in the caller's org.
 export async function findAttestation(id: string, orgId: string): Promise<AttestationRow | undefined> {
   if (pool) {
+    if (!isUuid(id) || !isUuid(orgId)) return undefined;
     const r = await pool.query(`SELECT * FROM attestations WHERE id=$1 AND org_id=$2`, [id, orgId]);
     return r.rows[0];
   }
@@ -628,6 +655,7 @@ export async function persistAnalysisRun(
   verdicts: AnalysisVerdict[]
 ): Promise<AnalysisWrite> {
   if (pool) {
+    if (!isUuid(orgId) || !isUuid(firmwareId)) throw new Error('firmware not found in this org');
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
@@ -666,6 +694,7 @@ export async function persistAnalysisRun(
 export async function listFindings(orgId: string, opts: { confidence?: string; limit?: number } = {}): Promise<FindingRow[]> {
   const limit = Math.min(Math.max(opts.limit ?? 100, 1), 500);
   if (pool) {
+    if (!isUuid(orgId)) return [];
     const r = await pool.query(
       `SELECT id, org_id, firmware_id, title, emb3d, cvss_v4, epss, ssvc, confidence, corroborating_engines, why_flagged, snapshot_ref, source, created_at
        FROM findings WHERE org_id=$1 ${opts.confidence ? 'AND confidence=$2' : ''} ORDER BY created_at DESC LIMIT $${opts.confidence ? 3 : 2}`,
@@ -682,6 +711,7 @@ export async function listFindings(orgId: string, opts: { confidence?: string; l
 // deep link — org scoping stays in the WHERE clause, never in the caller.
 export async function getFinding(id: string, orgId: string): Promise<FindingRow | null> {
   if (pool) {
+    if (!isUuid(id) || !isUuid(orgId)) return null;
     const r = await pool.query(
       `SELECT id, org_id, firmware_id, title, emb3d, cvss_v4, epss, ssvc, confidence, corroborating_engines, why_flagged, snapshot_ref, source, created_at
        FROM findings WHERE id=$1 AND org_id=$2`,
@@ -695,6 +725,7 @@ export async function getFinding(id: string, orgId: string): Promise<FindingRow 
 
 export async function deleteFinding(id: string, orgId: string): Promise<boolean> {
   if (pool) {
+    if (!isUuid(id) || !isUuid(orgId)) return false;
     const r = await pool.query(`DELETE FROM findings WHERE id=$1 AND org_id=$2`, [id, orgId]);
     return (r.rowCount ?? 0) > 0;
   }
@@ -766,6 +797,7 @@ export async function putFirmware(input: {
 
 export async function getFirmware(id: string, orgId: string): Promise<{ record: FirmwareRow; data: Uint8Array } | null> {
   if (pool) {
+    if (!isUuid(id) || !isUuid(orgId)) return null;
     const r = await pool.query(
       `SELECT f.id, f.org_id, f.device_id, f.version, f.sha256, f.bytes, f.encrypted_at_rest, f.created_at, b.data
        FROM firmware f LEFT JOIN firmware_blobs b ON b.firmware_id=f.id
@@ -787,6 +819,7 @@ export async function getFirmware(id: string, orgId: string): Promise<{ record: 
 // pulling a single megabyte of image through the API.
 export async function listFirmware(orgId: string): Promise<FirmwareRow[]> {
   if (pool) {
+    if (!isUuid(orgId)) return [];
     const r = await pool.query(
       `SELECT id, org_id, device_id, version, sha256, bytes, encrypted_at_rest, created_at
        FROM firmware WHERE org_id=$1 ORDER BY created_at DESC LIMIT 100`,

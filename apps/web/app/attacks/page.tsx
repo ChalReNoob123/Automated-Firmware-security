@@ -1,11 +1,11 @@
-import AmbientScene from '../AmbientScene';
+import { AttacksCanvas } from '../canvases';
 import { PageHeader } from '../motionKit';
 import AttackRunner from './AttackRunner';
 
 export default function AttacksPage() {
   return (
     <>
-      <AmbientScene />
+      <AttacksCanvas />
       <main className="sf-page" style={{ maxWidth: 1180 }}>
         <PageHeader
           eyebrow="SENTINELFORGE v3 · ADVERSARY EMULATION"

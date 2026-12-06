@@ -14,7 +14,7 @@ import {
   User,
   UserPlus,
 } from "lucide-react";
-import { API_BASE, Token, apiPost } from "../utils/api";
+import { Token, apiPost } from "../utils/api";
 
 type Step = "identify" | "signup" | "password" | "enroll" | "2fa";
 
@@ -385,9 +385,12 @@ export default function LoginScreen({ onLoginSuccess }: { onLoginSuccess: () => 
   const strengthLabel = ['Very Weak','Weak','Fair','Strong','Very Strong'][passwordScore] || 'None';
   const strengthColor = ['bg-rose-500','bg-orange-400','bg-amber-400','bg-cyan-400','bg-emerald-400'][passwordScore] || 'bg-slate-700';
 
-  const post = async (path: string, body: object) => {
+  const post = async <T = { tempToken: string; step?: string; qrCode?: string; accessToken: string; user: Parameters<typeof Token.setUser>[0] }>(
+    path: string,
+    body: object
+  ): Promise<T> => {
     try {
-      return await apiPost(path, body);
+      return (await apiPost(path, body)) as T;
     } catch (err: any) {
       if (err.message === "Failed to fetch" || err.message?.includes("NetworkError") || err.message?.includes("fetch")) {
         throw new Error("Cannot reach Central Command. Check your network connection or server status.");
@@ -410,7 +413,7 @@ export default function LoginScreen({ onLoginSuccess }: { onLoginSuccess: () => 
       const data = await post("/api/auth/login", { identifier, password, rememberMe });
       setTempToken(data.tempToken);
       if (data.step === "enroll") {
-        setQrCode(data.qrCode);
+        setQrCode(data.qrCode ?? "");
         setStep("enroll");
       } else {
         setStep("2fa");

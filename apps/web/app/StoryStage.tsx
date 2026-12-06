@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
-import { motion, useMotionValue, useMotionValueEvent, useReducedMotion, useTransform, type MotionValue, type Variants } from 'framer-motion';
+import { motion, useMotionValue, useMotionValueEvent, useTransform, type MotionValue, type Variants } from 'framer-motion';
+import { useSafeReducedMotion } from './lib/useSafeReducedMotion';
 import { CountUp, Magnetic } from './motionKit';
 import { DecodeText, SplitWords } from './motionText';
 import { useStory } from './storyStore';
@@ -64,20 +65,20 @@ const riseItem: Variants = {
 };
 
 function useStats() {
-  const [stats, setStats] = useState({ modules: 11, chains: 3, engines: 7, stages: 8 });
+  const [stats, setStats] = useState({ modules: 13, engines: 11, mcp: 7, stages: 8 });
   useEffect(() => {
     let live = true;
     (async () => {
       try {
-        const [demo, mods] = await Promise.all([
-          fetch(`${API_URL}/v1/graph/demo`, { signal: AbortSignal.timeout(10000) }).then((r) => (r.ok ? r.json() : null)),
+        const [caps, mods] = await Promise.all([
+          fetch(`${API_URL}/v1/capabilities`, { signal: AbortSignal.timeout(10000) }).then((r) => (r.ok ? r.json() : null)),
           fetch(`${API_URL}/v1/modules`, { signal: AbortSignal.timeout(10000) }).then((r) => (r.ok ? r.json() : null)),
         ]);
         if (live)
           setStats({
-            modules: mods?.modules?.length ?? 11,
-            chains: demo?.paths?.length ?? 3,
-            engines: 7,
+            modules: mods?.modules?.length ?? 13,
+            engines: caps?.engines?.length ?? 11,
+            mcp: 7,
             stages: 8,
           });
       } catch {
@@ -146,7 +147,7 @@ function Rail({ p }: { p: MotionValue<number> }) {
 
 export default function StoryStage() {
   const ref = useRef<HTMLDivElement>(null);
-  const reduced = useReducedMotion() ?? false;
+  const reduced = useSafeReducedMotion();
   const p = useMotionValue(0);
   const [active, setActive] = useState(0);
   const stats = useStats();
@@ -252,8 +253,8 @@ export default function StoryStage() {
             {(
               [
                 [stats.modules, 'PLATFORM MODULES'],
-                [stats.chains, 'RANKED CHAINS LIVE'],
-                [stats.engines, 'MCP ENGINES'],
+                [stats.engines, 'ANALYSIS ENGINES'],
+                [stats.mcp, 'MCP SERVERS'],
                 [stats.stages, 'PIPELINE STAGES'],
               ] as const
             ).map(([v, l]) => (

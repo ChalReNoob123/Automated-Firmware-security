@@ -1,0 +1,65 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sentinelforge-workers
+  namespace: sentinelforge
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: sentinelforge-workers
+  template:
+    metadata:
+      labels:
+        app: sentinelforge-workers
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: workers
+          image: ghcr.io/chalrenoob123/sentinelforge-workers:latest
+          env:
+            - name: NODE_ENV
+              value: "production"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "4000m"
+              memory: "4Gi"
+          volumeMounts:
+            - name: sandbox-tmp
+              mountPath: /tmp
+      volumes:
+        - name: sandbox-tmp
+          emptyDir:
+            sizeLimit: 1Gi
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: sentinelforge-workers-hpa
+  namespace: sentinelforge
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: sentinelforge-workers
+  minReplicas: 2
+  maxReplicas: 16
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 65

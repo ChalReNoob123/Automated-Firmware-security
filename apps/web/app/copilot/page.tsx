@@ -1,11 +1,11 @@
-import AmbientScene from '../AmbientScene';
+import { CopilotCanvas } from '../canvases';
 import { PageHeader } from '../motionKit';
 import CopilotPanel from '../CopilotPanel';
 
 export default function CopilotPage() {
   return (
     <>
-      <AmbientScene />
+      <CopilotCanvas />
       <main className="sf-page">
         <PageHeader
           eyebrow="SENTINELFORGE v3 · SECURITY COPILOT"

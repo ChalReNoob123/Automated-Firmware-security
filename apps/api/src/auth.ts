@@ -11,8 +11,8 @@ dotenv.config();
 const ACCESS_SECRET = process.env.JWT_SECRET ?? 'dev-secret-change-me';
 const REFRESH_SECRET = process.env.JWT_REFRESH_SECRET ?? 'dev-refresh-secret-change-me';
 
-if (!process.env.JWT_SECRET && process.env.NODE_ENV === 'production') {
-  throw new Error('JWT_SECRET must be set in production');
+if ((!process.env.JWT_SECRET || !process.env.JWT_REFRESH_SECRET) && process.env.NODE_ENV === 'production') {
+  throw new Error('JWT_SECRET and JWT_REFRESH_SECRET must be set in production');
 }
 
 export type Role = 'Owner' | 'Admin' | 'Analyst' | 'Viewer' | 'Auditor';
@@ -41,7 +41,12 @@ export function signRefresh(user: { id: string }, days = 7) {
 }
 
 export function signTemp(userId: string) {
-  return jwt.sign({ sub: userId, type: 'temp' }, ACCESS_SECRET, { expiresIn: '5m' });
+  return jwt.sign({ sub: userId, type: 'temp' }, ACCESS_SECRET, {
+    expiresIn: '5m',
+    issuer: 'sentinelforge',
+    audience: AUD,
+    algorithm: ALG,
+  });
 }
 
 export async function verifyAccess(token: string): Promise<AccessClaims> {
@@ -59,7 +64,30 @@ export function verifyRefresh(token: string) {
 }
 
 export function verifyTemp(token: string) {
-  const p = jwt.verify(token, ACCESS_SECRET, { algorithms: [ALG] }) as { sub: string; type?: string };
+  const p = jwt.verify(token, ACCESS_SECRET, {
+    issuer: 'sentinelforge',
+    audience: AUD,
+    algorithms: [ALG],
+  }) as { sub: string; type?: string };
   if (p.type !== 'temp') throw new Error('not-temp');
   return p;
+}
+
+export function signInviteToken(userId: string, orgId: string) {
+  return jwt.sign({ sub: userId, org: orgId, type: 'invite', jti: crypto.randomUUID() }, ACCESS_SECRET, {
+    expiresIn: '24h',
+    issuer: 'sentinelforge',
+    audience: AUD,
+    algorithm: ALG,
+  });
+}
+
+export function verifyInviteToken(token: string) {
+  const p = jwt.verify(token, ACCESS_SECRET, {
+    issuer: 'sentinelforge',
+    audience: AUD,
+    algorithms: [ALG],
+  }) as { sub: string; org: string; type?: string; jti?: string };
+  if (p.type !== 'invite' || !p.jti) throw new Error('not-invite');
+  return p as { sub: string; org: string; jti: string };
 }

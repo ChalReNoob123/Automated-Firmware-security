@@ -3,13 +3,13 @@
 // Route-level error boundary: a crashed section degrades to a styled panel,
 // never a blank page. `reset` retries the render. Ambient backdrop + reveal so
 // even the failure state stays on-brand.
-import AmbientScene from './AmbientScene';
+import { FindingCanvas } from './canvases';
 import { Reveal } from './motionKit';
 
 export default function Error({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   return (
     <>
-      <AmbientScene />
+      <FindingCanvas />
       <main className="sf-page" style={{ textAlign: 'center', paddingTop: 90 }}>
         <Reveal>
           <p className="sf-eyebrow">RENDER FAULT CONTAINED</p>

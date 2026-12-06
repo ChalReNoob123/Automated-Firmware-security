@@ -17,6 +17,8 @@ import systemRoutes from './routes/system.js';
 import findingsRoutes from './routes/findings.js';
 import firmwareRoutes from './routes/firmware.js';
 import qualityRoutes from './routes/quality.js';
+import securityOpsRoutes from './routes/securityOps.js';
+import { recordRequestSample } from './services/watchdog.js';
 import { requireAuth } from './middleware/rbac.js';
 import { hasForbiddenKeys, hasExcessiveDepth } from './sanitize.js';
 import { dbHealth } from './store.js';
@@ -24,7 +26,8 @@ import { dbHealth } from './store.js';
 dotenv.config();
 
 export const app = express();
-app.use(helmet());
+app.set('trust proxy', 1);
+app.use(helmet({ crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' } }));
 // Content Security Policy — strict, no inline scripts, only same-origin resources.
 // Set directly via middleware to avoid type conflicts with helmet's CSP types.
 app.use((_req, res, next) => {
@@ -36,7 +39,7 @@ app.use((_req, res, next) => {
   res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
   next();
 });
-const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? 'http://localhost:3005,http://localhost:3006,http://localhost:4173,http://localhost:5173,http://127.0.0.1:3005')
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? 'http://localhost:3005,http://localhost:3006,http://localhost:4173,http://localhost:5173,http://127.0.0.1:3005,http://127.0.0.1:3006')
   .split(',')
   .map((s) => s.trim())
   .filter(Boolean);
@@ -79,7 +82,12 @@ app.use((req, res, next) => {
   res.setHeader('x-request-id', id);
   const start = Date.now();
   res.on('finish', () => {
-    console.log(`[${id}] ${req.method} ${req.path} ${res.statusCode} ${Date.now() - start}ms`);
+    const ms = Date.now() - start;
+    const sample = recordRequestSample(ms, res.statusCode);
+    if (sample.anomaly) {
+      console.warn(`[${id}] ANOMALY ${req.method} ${req.path} ${res.statusCode} ${ms}ms (z=${sample.zScore})`);
+    }
+    console.log(`[${id}] ${req.method} ${req.path} ${res.statusCode} ${ms}ms`);
   });
   next();
 });
@@ -92,10 +100,23 @@ app.use((req, res, next) => {
 // made the workspace-claim form return 429 mid-testing.
 const json429 = (msg: string) => ({ error: msg });
 const rl = (windowMs: number, limit: number, msg: string) =>
-  rateLimit({ windowMs, limit, standardHeaders: 'draft-8', legacyHeaders: false, message: json429(msg) });
+  rateLimit({
+    windowMs,
+    limit,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    validate: { forwardedHeader: false },
+    message: json429(msg),
+  });
 const isProd = process.env.NODE_ENV === 'production';
 const authLimiter = rl(15 * 60 * 1000, Number(process.env.AUTH_RATE_LIMIT ?? (isProd ? 60 : 400)), 'Too many auth requests from this network — pause a moment and try again.');
-app.use('/v1/auth', authLimiter);
+const sessionLimiter = rl(15 * 60 * 1000, Number(process.env.SESSION_RATE_LIMIT ?? (isProd ? 360 : 1200)), 'Too many session checks — pause a moment and try again.');
+app.use('/v1/auth/refresh', sessionLimiter);
+app.use('/v1/auth/me', sessionLimiter);
+app.use('/v1/auth', (req, res, next) => {
+  if (req.path === '/refresh' || req.path === '/me') return next();
+  return authLimiter(req, res, next);
+});
 // Chat runs fuzz campaigns inline — cap it so one client can't pin the event loop.
 const copilotLimiter = rl(60 * 1000, 30, 'Chat is rate limited (30/min) — try again shortly.');
 app.use('/v1/copilot', copilotLimiter);
@@ -104,6 +125,7 @@ const analysisLimiter = rl(60 * 1000, 100, 'Analysis API rate limited (100/min) 
 app.use('/v1/graph', analysisLimiter);
 app.use('/v1/radar', analysisLimiter);
 app.use('/v1/capabilities', analysisLimiter);
+app.use('/v1/ops', analysisLimiter);
 // System probe (native USB enumeration) spawns a child process per cache miss —
 // stricter than reads, looser than the UI's 12s poll needs (30/min ≈ 5 tabs).
 const systemLimiter = rl(60 * 1000, 30, 'System probe rate limited (30/min) — slow down.');
@@ -181,6 +203,7 @@ app.use('/v1/system', systemRoutes);
 app.use('/v1/findings', findingsRoutes);
 app.use('/v1/firmware', firmwareRoutes);
 app.use('/v1/quality', qualityRoutes);
+app.use('/v1/ops', securityOpsRoutes);
 
 // Example gated pipeline entry — every future analysis route uses requireAttestation.
 // NOTE: requireAuth must run first — requireAttestation scopes the lookup to req.user.org.

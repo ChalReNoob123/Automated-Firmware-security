@@ -1,11 +1,11 @@
-import AmbientScene from '../AmbientScene';
+import { ReportsCanvas } from '../canvases';
 import { PageHeader } from '../motionKit';
 import Reports from './Reports';
 
 export default function ReportsPage() {
   return (
     <>
-      <AmbientScene />
+      <ReportsCanvas />
       <main className="sf-page" style={{ maxWidth: 1100 }}>
         <PageHeader
           eyebrow="SENTINELFORGE v3 · EVIDENCE OUT"

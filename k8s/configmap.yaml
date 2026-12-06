@@ -1,0 +1,36 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sentinelforge-config
+  namespace: sentinelforge
+data:
+  NODE_ENV: "production"
+  API_PORT: "4000"
+  PUBLIC_API_URL: "https://api.sentinelforge.example.com"
+  PUBLIC_WEB_URL: "https://sentinelforge.example.com"
+  ALLOWED_ORIGINS: "https://sentinelforge.example.com"
+  NEXT_PUBLIC_API_URL: "https://api.sentinelforge.example.com"
+  EMULATOR_QEMU: "0"
+  WATCHDOG_INTERVAL_MS: "30000"
+---
+# Provision real secrets via external-secrets / sealed-secrets / kubectl create secret:
+#   kubectl -n sentinelforge create secret generic sentinelforge-secrets \
+#     --from-literal=DATABASE_URL=... \
+#     --from-literal=JWT_SECRET=... \
+#     --from-literal=JWT_REFRESH_SECRET=... \
+#     --from-literal=FIRMWARE_ENC_KEY=... \
+#     --from-literal=GOOGLE_CLIENT_ID=... \
+#     --from-literal=GOOGLE_CLIENT_SECRET=... \
+#     --from-literal=GITHUB_CLIENT_ID=... \
+#     --from-literal=GITHUB_CLIENT_SECRET=... \
+#     --from-literal=SIEM_WEBHOOK_URL=... \
+#     --from-literal=DEV_ALERT_WEBHOOK=...
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sentinelforge-secret-contract
+  namespace: sentinelforge
+data:
+  REQUIRED_SECRET_NAME: "sentinelforge-secrets"
+  REQUIRED_KEYS: "DATABASE_URL,JWT_SECRET,JWT_REFRESH_SECRET,FIRMWARE_ENC_KEY"
+  OPTIONAL_OAUTH_KEYS: "GOOGLE_CLIENT_ID,GOOGLE_CLIENT_SECRET,GITHUB_CLIENT_ID,GITHUB_CLIENT_SECRET"

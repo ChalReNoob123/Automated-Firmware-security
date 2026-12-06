@@ -1,0 +1,252 @@
+// Security Operations Center API:
+// - SIEM live event stream, SSE push (/siem/live) & cryptographic audit hash-chain verifier
+// - 24/7 Watchdog status, diagnostics & manual check trigger
+// - Attestation-gated defensive IoT endpoint & network telemetry auditor
+// - Spatial computing collaboration presence & shared anchor state (org-scoped, Postgres-backed)
+import { Router, type Request } from 'express';
+import { z } from 'zod';
+import { analyzeNetworkTelemetry, auditDeviceEndpoint, type NetworkFlowSample } from '@sentinelforge/workers';
+import { audit, getSiemEventsAsync, onSiemEvent, pool, verifyAuditChainAsync } from '../db.js';
+import { requireAuth, requirePerm } from '../middleware/rbac.js';
+import { requireAttestation } from './devices.js';
+import { listDevices } from '../store.js';
+import { getWatchdogIncidentsAsync, runWatchdogCheck } from '../services/watchdog.js';
+
+const router = Router();
+
+type Authed = { user: { sub: string; org: string; role: string } };
+const userOf = (req: Request) => (req as unknown as Authed).user;
+
+export type SpatialPeer = {
+  userId: string;
+  username: string;
+  selectedBlockId: string | null;
+  cursor: [number, number, number];
+  note?: string;
+  updatedAt: number;
+};
+
+const spatialListeners: ((orgId: string, peer: SpatialPeer) => void)[] = [];
+export function onSpatialPresence(fn: (orgId: string, peer: SpatialPeer) => void): () => void {
+  spatialListeners.push(fn);
+  return () => {
+    const idx = spatialListeners.indexOf(fn);
+    if (idx >= 0) spatialListeners.splice(idx, 1);
+  };
+}
+
+// ── SIEM & Tamper-Evident Audit Chain ──
+router.get('/siem/stream', requireAuth, async (req, res) => {
+  const u = userOf(req);
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit ?? 60) || 60));
+  const [events, chain] = await Promise.all([getSiemEventsAsync(u.org, limit), verifyAuditChainAsync()]);
+  const alerts = events.filter((e) => e.severity === 'critical' || e.severity === 'high');
+  res.json({
+    events,
+    alertCount: alerts.length,
+    chain,
+  });
+});
+
+// Real-time Server-Sent Events (SSE) push for SIEM alerts
+router.get('/siem/live', requireAuth, (req, res) => {
+  const u = userOf(req);
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+  res.write(`event: ready\ndata: ${JSON.stringify({ ok: true, orgId: u.org })}\n\n`);
+
+  const unsub = onSiemEvent((rec) => {
+    if (rec.orgId && rec.orgId !== u.org) return;
+    res.write(`event: siem\ndata: ${JSON.stringify(rec)}\n\n`);
+  });
+  const keepAlive = setInterval(() => {
+    res.write(': ping\n\n');
+  }, 20_000);
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    unsub();
+  });
+});
+
+router.get('/audit/verify', requireAuth, requirePerm('read:audit'), async (_req, res) => {
+  res.json(await verifyAuditChainAsync());
+});
+
+// ── 24/7 Workflow Watchdog & Diagnostics ──
+router.get('/watchdog/status', requireAuth, async (_req, res) => {
+  const [status, incidents] = await Promise.all([runWatchdogCheck({ notify: false }), getWatchdogIncidentsAsync(25)]);
+  res.json({
+    ...status,
+    incidents,
+  });
+});
+
+router.post('/watchdog/check', requireAuth, requirePerm('read:audit'), async (_req, res) => {
+  const [status, incidents] = await Promise.all([runWatchdogCheck({ notify: true }), getWatchdogIncidentsAsync(25)]);
+  res.json({
+    ...status,
+    incidents,
+  });
+});
+
+// ── Attestation-Gated IoT Network Telemetry & Endpoint Security Audit ──
+const flowSchema = z.object({
+  srcDeviceId: z.string().min(1).max(64),
+  dstHost: z.string().min(1).max(128),
+  dstPort: z.number().int().min(1).max(65535),
+  protocol: z.enum(['tcp', 'udp', 'mqtt', 'coap', 'ble', 'http', 'https', 'telnet', 'modbus']),
+  bytesOut: z.number().min(0),
+  bytesIn: z.number().min(0),
+  encrypted: z.boolean(),
+  failedAuthCount: z.number().int().min(0).optional(),
+  timestamp: z.string().min(4).max(64),
+});
+
+router.post('/audit/network', requireAuth, requirePerm('scan:run'), requireAttestation, async (req, res) => {
+  const p = z.object({ flows: z.array(flowSchema).min(1).max(500) }).safeParse(req.body);
+  if (!p.success) return res.status(400).json({ error: p.error.issues[0]?.message ?? 'flows[] required' });
+  const u = userOf(req);
+  const report = analyzeNetworkTelemetry(p.data.flows as NetworkFlowSample[]);
+  if (report.anomalies.some((a) => a.severity === 'critical' || a.severity === 'high')) {
+    await audit('iot_network_anomaly_detected', { userId: u.sub, orgId: u.org, ip: req.ip });
+  }
+  res.json(report);
+});
+
+router.post('/pentest/run', requireAuth, requirePerm('scan:run'), requireAttestation, async (req, res) => {
+  const p = z
+    .object({
+      deviceId: z.string().min(1).max(64),
+      openPorts: z.array(z.number().int().min(1).max(65535)).max(128).optional(),
+      tlsVersion: z.string().max(32).optional(),
+      secureBootEnabled: z.boolean().optional(),
+      flows: z.array(flowSchema).max(200).optional(),
+    })
+    .safeParse(req.body);
+  if (!p.success) return res.status(400).json({ error: p.error.issues[0]?.message ?? 'deviceId required' });
+  const u = userOf(req);
+  const devices = await listDevices(u.org);
+  const dev = devices.find((d) => d.id === p.data.deviceId);
+  if (!dev) return res.status(404).json({ error: 'device not found in your org' });
+
+  const report = auditDeviceEndpoint({
+    deviceId: dev.id,
+    transport: dev.transport as 'usb' | 'wifi' | 'ble' | 'zigbee' | 'zwave' | 'uart' | 'jtag',
+    openPorts: p.data.openPorts,
+    tlsVersion: p.data.tlsVersion,
+    secureBootEnabled: p.data.secureBootEnabled,
+    flows: p.data.flows as NetworkFlowSample[] | undefined,
+  });
+  await audit(report.overallPosture === 'critical-exposure' ? 'pentest_exposure_critical' : 'pentest_audit_completed', {
+    userId: u.sub,
+    orgId: u.org,
+    targetId: dev.id,
+    ip: req.ip,
+  });
+  res.json(report);
+});
+
+// ── Spatial Computing Collaboration State (Org-Scoped, Postgres-backed) ──
+const spatialRooms = new Map<string, Map<string, SpatialPeer>>();
+
+router.get('/spatial/presence', requireAuth, async (req, res) => {
+  const u = userOf(req);
+  const cutoffMs = Date.now() - 45_000;
+  if (pool) {
+    try {
+      const r = await pool.query(
+        `SELECT user_id, username, selected_block_id, cursor_json, note, EXTRACT(EPOCH FROM updated_at) * 1000 AS ts
+         FROM spatial_presence
+         WHERE org_id=$1 AND updated_at >= to_timestamp($2 / 1000.0)
+         ORDER BY updated_at DESC`,
+        [u.org, cutoffMs]
+      );
+      const peers: SpatialPeer[] = r.rows.map((row) => ({
+        userId: String(row.user_id),
+        username: String(row.username),
+        selectedBlockId: (row.selected_block_id as string | null) ?? null,
+        cursor: Array.isArray(row.cursor_json) ? (row.cursor_json as [number, number, number]) : [0, 0, 0],
+        ...(row.note ? { note: String(row.note) } : {}),
+        updatedAt: Math.round(Number(row.ts)),
+      }));
+      return res.json({ orgId: u.org, peers });
+    } catch {
+      /* fallback before migrate-013 */
+    }
+  }
+  const room = spatialRooms.get(u.org);
+  const peers: SpatialPeer[] = [];
+  if (room) {
+    for (const [uid, p] of room.entries()) {
+      if (p.updatedAt < cutoffMs) room.delete(uid);
+      else peers.push(p);
+    }
+  }
+  res.json({ orgId: u.org, peers });
+});
+
+router.post('/spatial/presence', requireAuth, async (req, res) => {
+  const p = z
+    .object({
+      username: z.string().min(1).max(64),
+      selectedBlockId: z.string().max(128).nullable().default(null),
+      cursor: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),
+      note: z.string().max(240).optional(),
+    })
+    .safeParse(req.body);
+  if (!p.success) return res.status(400).json({ error: p.error.issues[0]?.message ?? 'invalid spatial presence' });
+  const u = userOf(req);
+  const now = Date.now();
+  const peer: SpatialPeer = {
+    userId: u.sub,
+    username: p.data.username,
+    selectedBlockId: p.data.selectedBlockId,
+    cursor: p.data.cursor,
+    ...(p.data.note ? { note: p.data.note } : {}),
+    updatedAt: now,
+  };
+
+  let activeCount = 1;
+  if (pool) {
+    try {
+      await pool.query(
+        `INSERT INTO spatial_presence (org_id, user_id, username, selected_block_id, cursor_json, note, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,now())
+         ON CONFLICT (org_id, user_id) DO UPDATE SET
+           username = EXCLUDED.username,
+           selected_block_id = EXCLUDED.selected_block_id,
+           cursor_json = EXCLUDED.cursor_json,
+           note = EXCLUDED.note,
+           updated_at = now()`,
+        [u.org, u.sub, peer.username, peer.selectedBlockId, JSON.stringify(peer.cursor), peer.note ?? null]
+      );
+      const cnt = await pool.query(
+        `SELECT COUNT(*)::int AS c FROM spatial_presence WHERE org_id=$1 AND updated_at >= now() - interval '45 seconds'`,
+        [u.org]
+      );
+      activeCount = Number(cnt.rows[0]?.c ?? 1);
+    } catch {
+      /* fallback below */
+    }
+  }
+  let room = spatialRooms.get(u.org);
+  if (!room) {
+    room = new Map();
+    spatialRooms.set(u.org, room);
+  }
+  room.set(u.sub, peer);
+  if (!pool) activeCount = room.size;
+
+  for (const fn of spatialListeners) {
+    try {
+      fn(u.org, peer);
+    } catch {
+      /* listener failure never blocks response */
+    }
+  }
+  res.json({ ok: true, peer, activeCount });
+});
+
+export default router;

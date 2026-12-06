@@ -1,11 +1,11 @@
-import AmbientScene from '../AmbientScene';
+import { DevicesCanvas } from '../canvases';
 import { PageHeader } from '../motionKit';
 import UsbConnector from '../UsbConnector';
 
 export default function DevicesPage() {
   return (
     <>
-      <AmbientScene />
+      <DevicesCanvas />
       <main className="sf-page">
         <PageHeader
           eyebrow="SENTINELFORGE v3 · ONBOARDING"

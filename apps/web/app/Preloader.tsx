@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { sfxBlip } from './audio/sfx';
+import { BrandMark } from './components/BrandLogo';
 
 // Lusion-style preloader: fullscreen calibration overlay with a live counter,
 // cycling boot status and a scan sweep, shown ONCE per browser session (full
@@ -75,6 +76,9 @@ export default function Preloader() {
           aria-hidden
         >
           <div className="sf-pre-scan" />
+          <div style={{ marginBottom: 14 }}>
+            <BrandMark size={48} />
+          </div>
           <div className="sf-pre-word">
             SENTINELFORGE <span>v3</span>
           </div>

@@ -44,15 +44,7 @@ export function subscribeAudio(fn: (on: boolean) => void): () => void {
 }
 
 export function audioPreferred(): boolean {
-  try {
-    if (typeof window === 'undefined') return false;
-    // round 28: sound is ON by default. An explicit '0' (the mute button) is
-    // the only off state; '1' or no preference at all → the first user
-    // gesture arms the engine.
-    return localStorage.getItem('sf_audio') !== '0';
-  } catch {
-    return false;
-  }
+  return typeof window !== 'undefined';
 }
 
 /* ---------------------------- synthesis helpers ---------------------------- */
@@ -197,6 +189,30 @@ export function sfxImpact(): void {
 // in here: no-op when muted or in a background tab, gains 0.03–0.06 so the
 // mix stays a console and never an arcade, zero DOM mutation, and (like
 // boot()'s stagger) a later call is safe even if the engine goes away. */
+
+export function sfxSelect(): void {
+  if (!engine || document.hidden) return;
+  blip(720, 1080, 0.036, 0.024);
+}
+
+export function sfxComplete(): void {
+  if (!engine || document.hidden) return;
+  const { ac, master } = engine;
+  const chord = [523.25, 659.25, 783.99, 1046.5];
+  chord.forEach((freq, idx) => {
+    const t = ac.currentTime + idx * 0.055;
+    const osc = ac.createOscillator();
+    const g = ac.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.032, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+    osc.connect(g).connect(master);
+    osc.start(t);
+    osc.stop(t + 0.26);
+  });
+}
 
 // grant: three quick rising blips — the action landed (invite minted,
 // password rotated, authenticator confirmed, recovery codes regenerated)
