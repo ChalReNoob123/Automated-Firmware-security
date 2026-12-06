@@ -101,10 +101,23 @@ export function probeDebugInterfaces(text: string): DebugFinding[] {
 export type KeyStorage = 'hardware' | 'unprotected' | 'unknown';
 
 const HW_RE = /atecc\d+|ecc508|se050|optiga|\btpm\b|trustzone|\btee\b|psa[_ -]?(its|ps)|secure[ -]?element|rpmb/i;
-const RAW_KEY_RE = /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\.pem["']?\s*[,}\]]?\s*$|\/etc\/.*\.key\b/i;
+const RAW_KEY_PEM_RE = /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/i;
+
+function hasUnprotectedKeyPath(text: string): boolean {
+  if (RAW_KEY_PEM_RE.test(text)) return true;
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trim().toLowerCase();
+    if (!line) continue;
+    if (line.endsWith('.pem') || line.endsWith('.pem"') || line.endsWith(".pem'") || line.endsWith('.pem,')) return true;
+    for (const tok of line.split(/[\s"'`,;{}[\]()]+/)) {
+      if (tok.startsWith('/etc/') && tok.endsWith('.key')) return true;
+    }
+  }
+  return false;
+}
 
 export function classifyKeyStorage(text: string): { storage: KeyStorage; detail: string } {
-  const rawKey = RAW_KEY_RE.test(text);
+  const rawKey = hasUnprotectedKeyPath(text);
   const hw = HW_RE.test(text);
   if (rawKey) return { storage: 'unprotected', detail: 'private key material present in image (flash-readable)' };
   if (hw) return { storage: 'hardware', detail: 'keys reference Secure Element/TPM/TrustZone/PSA storage, no raw material found' };

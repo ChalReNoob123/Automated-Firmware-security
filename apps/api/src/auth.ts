@@ -91,3 +91,96 @@ export function verifyInviteToken(token: string) {
   if (p.type !== 'invite' || !p.jti) throw new Error('not-invite');
   return p as { sub: string; org: string; jti: string };
 }
+
+const COOKIE_ENC_KEY = crypto.createHash('sha256').update(`cookie-seal:${REFRESH_SECRET}`).digest();
+
+/** Encrypt a refresh JWT with AES-256-GCM before persisting in an HTTP cookie. */
+export function sealRefreshCookie(token: string): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', COOKIE_ENC_KEY, iv);
+  const encrypted = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `sf1.${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
+}
+
+/** Decrypt and authenticate a sealed refresh cookie produced by sealRefreshCookie. */
+export function unsealRefreshCookie(raw: string): string | null {
+  if (!raw || !raw.startsWith('sf1.')) return null;
+  const parts = raw.split('.');
+  if (parts.length !== 4) return null;
+  try {
+    const [, ivB64, tagB64, ctB64] = parts;
+    const iv = Buffer.from(ivB64, 'base64url');
+    const tag = Buffer.from(tagB64, 'base64url');
+    const ct = Buffer.from(ctB64, 'base64url');
+    if (iv.length !== 12 || tag.length !== 16) return null;
+    const decipher = crypto.createDecipheriv('aes-256-gcm', COOKIE_ENC_KEY, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+export async function exchangeOAuthAuthorizationCode(
+  provider: 'google' | 'github',
+  cfg: { clientId: string; clientSecret: string; callbackUrl: string },
+  code: string
+): Promise<{ email: string; suggestedName: string }> {
+  if (provider === 'google') {
+    const tokRes = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: cfg.clientId,
+        client_secret: cfg.clientSecret,
+        redirect_uri: cfg.callbackUrl,
+        grant_type: 'authorization_code',
+      }),
+    });
+    const tokJson = (await tokRes.json()) as { access_token?: string };
+    if (!tokRes.ok || !tokJson.access_token) throw new Error('Google token exchange failed');
+    const uRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+      headers: { Authorization: `Bearer ${tokJson.access_token}` },
+    });
+    const uJson = (await uRes.json()) as { email?: string; email_verified?: boolean; name?: string };
+    if (!uJson.email || uJson.email_verified === false) throw new Error('Google verified email unavailable');
+    const email = uJson.email.toLowerCase();
+    const suggestedName = (uJson.name || email.split('@')[0] || 'operator').replace(/[^a-zA-Z0-9_.-]/g, '_');
+    return { email, suggestedName };
+  }
+
+  const tokRes = await fetch('https://github.com/login/oauth/access_token', {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      client_id: cfg.clientId,
+      client_secret: cfg.clientSecret,
+      code,
+      redirect_uri: cfg.callbackUrl,
+    }),
+  });
+  const tokJson = (await tokRes.json()) as { access_token?: string; error?: string; error_description?: string };
+  if (!tokRes.ok || !tokJson.access_token) {
+    throw new Error(tokJson.error_description || tokJson.error || 'GitHub token exchange failed');
+  }
+  const ghHeaders = {
+    Authorization: `Bearer ${tokJson.access_token}`,
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+    'User-Agent': 'SentinelForge-OAuth',
+  };
+  const [uRes, eRes] = await Promise.all([
+    fetch('https://api.github.com/user', { headers: ghHeaders }),
+    fetch('https://api.github.com/user/emails', { headers: ghHeaders }),
+  ]);
+  if (!uRes.ok) throw new Error(`GitHub user profile request failed (${uRes.status})`);
+  const uJson = (await uRes.json()) as { login?: string; email?: string };
+  const eJson = eRes.ok ? ((await eRes.json()) as { email: string; primary: boolean; verified: boolean }[]) : [];
+  const verifiedPrimary = Array.isArray(eJson) ? eJson.find((x) => x.verified && x.primary) ?? eJson.find((x) => x.verified) : null;
+  const email = (verifiedPrimary?.email ?? uJson.email ?? '').toLowerCase();
+  if (!email) throw new Error('GitHub verified email unavailable');
+  const suggestedName = (uJson.login || email.split('@')[0] || 'operator').replace(/[^a-zA-Z0-9_.-]/g, '_');
+  return { email, suggestedName };
+}

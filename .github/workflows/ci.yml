@@ -10,6 +10,8 @@
 #   then resolves its own React instead of the hoisted one. One React version
 #   (19.2.3) runs across the repo, so the root install is the whole story.
 name: sentinelforge-ci
+permissions:
+  contents: read
 on:
   push:
     # Round 29: the root manifests join the filter. The blocking audit gate
@@ -31,6 +33,8 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -83,6 +87,8 @@ jobs:
   # `services:` container, no database secret, and no setup step.
   api-tests:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

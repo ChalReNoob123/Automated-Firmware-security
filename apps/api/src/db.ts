@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { Pool } from 'pg';
 import dotenv from 'dotenv';
 
@@ -85,8 +85,14 @@ function classifyEventSeverity(event: string): SiemAuditRecord['severity'] {
   return 'info';
 }
 
+const SIEM_CHAIN_KEY =
+  process.env.SIEM_CHAIN_SECRET ||
+  process.env.JWT_SECRET ||
+  process.env.SESSION_SECRET ||
+  'sentinelforge-dev-siem-integrity-key';
+
 function hashSiemEntry(entry: Omit<SiemAuditRecord, 'seq' | 'entryHash'>): string {
-  return createHash('sha256')
+  return createHmac('sha256', SIEM_CHAIN_KEY)
     .update(JSON.stringify([entry.event, entry.severity, entry.orgId, entry.userId, entry.targetId, entry.ip, entry.at, entry.prevHash]))
     .digest('hex');
 }

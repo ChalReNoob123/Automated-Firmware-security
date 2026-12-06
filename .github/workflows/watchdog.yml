@@ -1,4 +1,6 @@
 name: sentinelforge-watchdog-24x7
+permissions:
+  contents: read
 on:
   schedule:
     # Runs every 30 minutes 24/7 to verify live endpoint health, latency, and diagnostics
@@ -8,6 +10,8 @@ on:
 jobs:
   health-and-diagnostics:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Probe live API /health and /ready
         if: ${{ vars.SENTINELFORGE_API_URL != '' }}

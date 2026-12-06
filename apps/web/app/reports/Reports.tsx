@@ -33,6 +33,13 @@ function download(name: string, text: string, type: string) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
+function escapeMdCell(value: string | null | undefined): string {
+  return String(value ?? '—')
+    .replace(/\\/g, '\\\\')
+    .replace(/\|/g, '\\|')
+    .replace(/\r?\n/g, ' ');
+}
+
 function toMarkdown(findings: Finding[]): string {
   const lines = [
     '# SentinelForge Findings Report',
@@ -42,8 +49,10 @@ function toMarkdown(findings: Finding[]): string {
     '|---|---|---|---|---|---|',
   ];
   for (const f of [...findings].sort((a, b) => priority(b) - priority(a))) {
-    lines.push(`| ${priority(f)} | ${f.confidence} | ${f.title.replace(/\|/g, '\\|')} | ${(f.corroborating_engines ?? []).join(', ')} | ${f.epss ?? '—'} | ${f.snapshot_ref ?? '—'} |`);
-    if (f.why_flagged) lines.push(`> ${f.why_flagged}`);
+    lines.push(
+      `| ${priority(f)} | ${escapeMdCell(f.confidence)} | ${escapeMdCell(f.title)} | ${escapeMdCell((f.corroborating_engines ?? []).join(', '))} | ${f.epss ?? '—'} | ${escapeMdCell(f.snapshot_ref)} |`
+    );
+    if (f.why_flagged) lines.push(`> ${String(f.why_flagged).replace(/\r?\n/g, '\n> ')}`);
   }
   return lines.join('\n');
 }

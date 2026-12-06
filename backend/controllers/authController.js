@@ -9,6 +9,8 @@ import {
   verifyTempToken,
   revokeRefreshToken,
   revokeAccessToken,
+  sealRefreshCookie,
+  unsealRefreshCookie,
   verifyRefreshToken
 } from '../utils/auth.js';
 import speakeasy from 'speakeasy';
@@ -169,7 +171,7 @@ export const verify2FA = async (req, res) => {
 
     auditLog('2fa_success', { username: user.username }, req);
 
-    res.cookie('sg_refresh_token', refreshToken, {
+    res.cookie('sg_refresh_token', sealRefreshCookie(refreshToken), {
       httpOnly: true,
       path: '/',
       maxAge: days * 24 * 60 * 60 * 1000,
@@ -196,7 +198,7 @@ export const verify2FA = async (req, res) => {
 };
 
 export const refresh = async (req, res) => {
-  const refreshToken = req.cookies.sg_refresh_token;
+  const refreshToken = unsealRefreshCookie(req.cookies.sg_refresh_token);
   if (!refreshToken) return res.status(401).json({ error: 'No refresh token' });
 
   try {
@@ -214,7 +216,7 @@ export const refresh = async (req, res) => {
     const { token: newAccessToken } = signAccessToken(user);
     const { token: newRefreshToken } = signRefreshToken(user);
 
-    res.cookie('sg_refresh_token', newRefreshToken, {
+    res.cookie('sg_refresh_token', sealRefreshCookie(newRefreshToken), {
       httpOnly: true,
       path: '/',
       maxAge: 7 * 24 * 60 * 60 * 1000,
@@ -229,7 +231,7 @@ export const refresh = async (req, res) => {
 };
 
 export const logout = (req, res) => {
-  const refreshToken = req.cookies.sg_refresh_token;
+  const refreshToken = unsealRefreshCookie(req.cookies.sg_refresh_token);
   if (refreshToken) {
     try {
       const p = verifyRefreshToken(refreshToken);

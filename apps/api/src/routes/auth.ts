@@ -1,4 +1,5 @@
 import { Router, type Response } from 'express';
+import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import speakeasy from 'speakeasy';
 import jwt from 'jsonwebtoken';
@@ -6,7 +7,18 @@ import { createHash, createHmac, createPublicKey, randomBytes, randomUUID, timin
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { audit, query } from '../db.js';
-import { signAccess, signInviteToken, signRefresh, signTemp, verifyInviteToken, verifyRefresh, verifyTemp } from '../auth.js';
+import {
+  exchangeOAuthAuthorizationCode,
+  sealRefreshCookie,
+  signAccess,
+  signInviteToken,
+  signRefresh,
+  signTemp,
+  unsealRefreshCookie,
+  verifyInviteToken,
+  verifyRefresh,
+  verifyTemp,
+} from '../auth.js';
 import { requireAuth, requirePerm } from '../middleware/rbac.js';
 import {
   countUnusedRecoveryCodes,
@@ -35,6 +47,16 @@ import {
 // per-account lockout, refresh rotation, persistent revocation.
 // (The old demo stub is gone — every step below hits the user store.)
 const router = Router();
+
+const authRouteLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: Number(process.env.SESSION_RATE_LIMIT ?? (process.env.NODE_ENV === 'production' ? 360 : 1200)),
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  validate: { forwardedHeader: false },
+  message: { error: 'Too many auth requests from this network — pause a moment and try again.' },
+});
+router.use(authRouteLimiter);
 
 const LOCKOUT_ATTEMPTS = 5;
 const LOCKOUT_MS = 15 * 60 * 1000;
@@ -164,10 +186,15 @@ const refreshCookieAttrs = (sameSite: 'strict' | 'lax' = 'strict') => ({
 });
 
 const refreshCookie = (res: Response, token: string, days: number, sameSite: 'strict' | 'lax' = 'strict') =>
-  res.cookie(cookieName(), token, {
+  res.cookie(cookieName(), sealRefreshCookie(token), {
     ...refreshCookieAttrs(sameSite),
     maxAge: days * 24 * 60 * 60 * 1000,
   });
+
+const readRefreshCookieToken = (req: unknown): string | null => {
+  const raw = (req as { cookies?: Record<string, string> }).cookies?.[COOKIE_NAME];
+  return raw ? unsealRefreshCookie(raw) : null;
+};
 
 const clearRefreshCookie = (res: Response) => res.clearCookie(cookieName(), refreshCookieAttrs());
 
@@ -325,7 +352,7 @@ router.post('/verify-2fa', async (req, res) => {
 });
 
 router.post('/refresh', async (req, res) => {
-  const tok = (req as unknown as { cookies?: Record<string, string> }).cookies?.[COOKIE_NAME];
+  const tok = readRefreshCookieToken(req);
   if (!tok) return res.status(401).json({ error: 'No refresh token' });
   try {
     const payload = verifyRefresh(tok);
@@ -367,7 +394,7 @@ router.post('/refresh', async (req, res) => {
 
 router.post('/logout', requireAuth, async (req, res) => {
   const u = (req as unknown as { user: { jti: string; sub: string; exp?: number } }).user;
-  const refreshTok = (req as unknown as { cookies?: Record<string, string> }).cookies?.[COOKIE_NAME];
+  const refreshTok = readRefreshCookieToken(req);
   if (refreshTok) {
     try {
       await revokeRefresh(verifyRefresh(refreshTok).jti, 'revoked');
@@ -400,7 +427,7 @@ router.get('/me', requireAuth, async (req, res) => {
 const authed = (req: unknown) => (req as unknown as { user: { sub: string; org: string; jti: string; exp?: number } }).user;
 
 async function currentCookieJti(req: unknown): Promise<string> {
-  const tok = (req as unknown as { cookies?: Record<string, string> }).cookies?.[COOKIE_NAME];
+  const tok = readRefreshCookieToken(req);
   if (!tok) return '';
   try {
     return verifyRefresh(tok).jti;
@@ -828,13 +855,27 @@ router.get('/oauth/:provider/start', (req, res) => {
   return res.redirect(authUrl);
 });
 
+function parseOAuthCallbackParams(rawUrl: string) {
+  try {
+    const sp = new URL(rawUrl || '/', 'http://localhost').searchParams;
+    return {
+      err: sp.get('error') ?? '',
+      errDesc: sp.get('error_description') ?? '',
+      code: sp.get('code') ?? '',
+      state: sp.get('state') ?? '',
+    };
+  } catch {
+    return { err: '', errDesc: '', code: '', state: '' };
+  }
+}
+
 router.get('/oauth/:provider/callback', async (req, res) => {
   const provider = String(req.params.provider ?? '').toLowerCase() as OAuthProvider;
   if (!OAUTH_PROVIDERS.includes(provider)) return res.status(400).json({ error: 'Unsupported OAuth provider' });
   const cfg = oauthProviderConfig(provider);
-  const oauthErr = typeof req.query.error === 'string' ? req.query.error : '';
-  if (oauthErr) {
-    const desc = typeof req.query.error_description === 'string' ? req.query.error_description : oauthErr;
+  const cb = parseOAuthCallbackParams(req.originalUrl || req.url);
+  if (cb.err) {
+    const desc = cb.errDesc || cb.err;
     return res.redirect(`${cfg.webBase}/login?oauth=error&provider=${provider}&reason=${encodeURIComponent(desc)}`);
   }
   if (!cfg.configured) {
@@ -843,74 +884,15 @@ router.get('/oauth/:provider/callback', async (req, res) => {
     );
   }
 
-  const code = typeof req.query.code === 'string' ? req.query.code : '';
-  const stateRaw = typeof req.query.state === 'string' ? req.query.state : '';
-  const verified = await consumeOAuthState(stateRaw, provider);
-  if (!code || !verified) {
+  const verified = await consumeOAuthState(cb.state, provider);
+  if (!cb.code || !verified) {
     return res.redirect(
       `${cfg.webBase}/login?oauth=error&provider=${provider}&reason=${encodeURIComponent('Invalid, replayed, or expired OAuth state/code')}`
     );
   }
 
   try {
-    let email = '';
-    let suggestedName = '';
-    if (provider === 'google') {
-      const tokRes = await fetch('https://oauth2.googleapis.com/token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          code,
-          client_id: cfg.clientId,
-          client_secret: cfg.clientSecret,
-          redirect_uri: cfg.callbackUrl,
-          grant_type: 'authorization_code',
-        }),
-      });
-      const tokJson = (await tokRes.json()) as { access_token?: string };
-      if (!tokRes.ok || !tokJson.access_token) throw new Error('Google token exchange failed');
-      const uRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
-        headers: { Authorization: `Bearer ${tokJson.access_token}` },
-      });
-      const uJson = (await uRes.json()) as { email?: string; email_verified?: boolean; name?: string };
-      if (!uJson.email || uJson.email_verified === false) throw new Error('Google verified email unavailable');
-      email = uJson.email.toLowerCase();
-      suggestedName = (uJson.name || email.split('@')[0] || 'operator').replace(/[^a-zA-Z0-9_.-]/g, '_');
-    } else {
-      const tokRes = await fetch('https://github.com/login/oauth/access_token', {
-        method: 'POST',
-        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          client_id: cfg.clientId,
-          client_secret: cfg.clientSecret,
-          code,
-          redirect_uri: cfg.callbackUrl,
-        }),
-      });
-      const tokJson = (await tokRes.json()) as { access_token?: string; error?: string; error_description?: string };
-      if (!tokRes.ok || !tokJson.access_token) {
-        throw new Error(tokJson.error_description || tokJson.error || 'GitHub token exchange failed');
-      }
-      const ghHeaders = {
-        Authorization: `Bearer ${tokJson.access_token}`,
-        Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
-        'User-Agent': 'SentinelForge-OAuth',
-      };
-      const [uRes, eRes] = await Promise.all([
-        fetch('https://api.github.com/user', { headers: ghHeaders }),
-        fetch('https://api.github.com/user/emails', { headers: ghHeaders }),
-      ]);
-      if (!uRes.ok) throw new Error(`GitHub user profile request failed (${uRes.status})`);
-      const uJson = (await uRes.json()) as { login?: string; email?: string };
-      const eJson = eRes.ok
-        ? ((await eRes.json()) as { email: string; primary: boolean; verified: boolean }[])
-        : [];
-      const verifiedPrimary = Array.isArray(eJson) ? eJson.find((x) => x.verified && x.primary) ?? eJson.find((x) => x.verified) : null;
-      email = (verifiedPrimary?.email ?? uJson.email ?? '').toLowerCase();
-      if (!email) throw new Error('GitHub verified email unavailable');
-      suggestedName = (uJson.login || email.split('@')[0] || 'operator').replace(/[^a-zA-Z0-9_.-]/g, '_');
-    }
+    const { email, suggestedName } = await exchangeOAuthAuthorizationCode(provider, cfg, cb.code);
 
     const user = await findOrProvisionOAuthUser(email, suggestedName);
 
