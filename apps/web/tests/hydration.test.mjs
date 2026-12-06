@@ -131,7 +131,7 @@ test('hydration & RAF viewport performance guards are active across animated sur
   const kitSrc = readFileSync(join(appRoot, 'motionKit.tsx'), 'utf8');
   assert.doesNotMatch(kitSrc, /initial="hidden"/);
 
-  for (const rel of ['FluidScene.tsx', 'ArtPanel.tsx', 'components/Interactive3DModelStage.tsx']) {
+  for (const rel of ['FluidScene.tsx', 'ArtPanel.tsx', 'components/Interactive3DModelStage.tsx', 'auth/AuthVideoStage.tsx']) {
     const src = readFileSync(join(appRoot, rel), 'utf8');
     assert.match(src, /IntersectionObserver/, `${rel} should pause off-screen RAF loops`);
     assert.match(src, /visibilitychange/, `${rel} should pause RAF loops when tab is hidden`);
