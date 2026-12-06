@@ -43,6 +43,34 @@ type RunDoc = {
       exploitMitigationPosture: string;
       recommendations: string[];
     };
+    symbolic?: {
+      exploitableCount: number;
+      guardedCount: number;
+      overflowRisks: number;
+      formatRisks: number;
+      accuracyBoost: number;
+    };
+    crypto?: {
+      postureScore: number;
+      grade: string;
+      findings: { id: string; severity: string; title: string }[];
+    };
+    kernel?: {
+      hardeningScore: number;
+      insecureDaemons: string[];
+      kernelFlags: string[];
+      findings: { id: string; severity: string; title: string }[];
+    };
+    executiveSummary?: {
+      overallRiskScore: number;
+      grade: string;
+      confirmedFindings: number;
+      exploitableSymbolicPaths: number;
+      suppressedFalsePositives: number;
+      cryptoPostureScore: number;
+      kernelHardeningScore: number;
+      topActions: string[];
+    };
     sha256?: string;
   };
   stageStatus?: Record<string, string>;
@@ -308,6 +336,44 @@ export default function FirmwareIntake() {
                   ))}
                 </ul>
               )}
+            </div>
+          )}
+
+          {(run?.artifacts?.executiveSummary || run?.artifacts?.symbolic || run?.artifacts?.crypto || run?.artifacts?.kernel) && (
+            <div style={{ marginTop: 12, padding: '12px 14px', borderRadius: 12, background: 'rgba(2,6,23,0.7)', border: '1px solid rgba(34,211,238,0.2)', fontSize: 12 }}>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
+                <b style={{ color: '#a5f3fc', letterSpacing: 1 }}>SYMBOLIC · CRYPTO · KERNEL CORRELATION</b>
+                {run.artifacts.executiveSummary && (
+                  <Badge tone={run.artifacts.executiveSummary.overallRiskScore >= 50 ? 'rose' : run.artifacts.executiveSummary.overallRiskScore >= 20 ? 'amber' : 'green'}>
+                    GRADE {run.artifacts.executiveSummary.grade} ({run.artifacts.executiveSummary.overallRiskScore}/100 RISK)
+                  </Badge>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', color: '#cbd5e1' }}>
+                {run.artifacts.symbolic && (
+                  <span>
+                    Symbolic: <b style={{ color: run.artifacts.symbolic.exploitableCount ? '#fca5a5' : '#6ee7b7' }}>{run.artifacts.symbolic.exploitableCount} exploitable</b> · {run.artifacts.symbolic.guardedCount} guarded ({run.artifacts.symbolic.accuracyBoost}% precision)
+                  </span>
+                )}
+                {run.artifacts.crypto && (
+                  <span>
+                    Crypto: <b style={{ color: run.artifacts.crypto.postureScore >= 75 ? '#6ee7b7' : '#fcd34d' }}>{run.artifacts.crypto.grade} ({run.artifacts.crypto.postureScore}/100)</b>
+                  </span>
+                )}
+                {run.artifacts.kernel && (
+                  <span>
+                    Kernel: <b style={{ color: run.artifacts.kernel.hardeningScore >= 75 ? '#6ee7b7' : '#fca5a5' }}>{run.artifacts.kernel.hardeningScore}/100</b>
+                    {run.artifacts.kernel.insecureDaemons.length ? ` (${run.artifacts.kernel.insecureDaemons.join(', ')})` : ''}
+                  </span>
+                )}
+              </div>
+              {run.artifacts.executiveSummary?.topActions?.length ? (
+                <ul style={{ margin: '6px 0 0', paddingLeft: 16, color: '#94a3b8' }}>
+                  {run.artifacts.executiveSummary.topActions.slice(0, 3).map((act) => (
+                    <li key={act}>{act}</li>
+                  ))}
+                </ul>
+              ) : null}
             </div>
           )}
 
