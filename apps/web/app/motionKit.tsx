@@ -77,7 +77,7 @@ export function PageHeader({ eyebrow, title, sub }: { eyebrow: string; title: st
   return (
     <motion.div
       className="sf-page-head"
-      initial="hidden"
+      initial={false}
       animate="show"
       variants={{ hidden: {}, show: { transition: { staggerChildren: 0.085 } } }}
     >
@@ -318,7 +318,7 @@ export function MaskWords({
     <Tag className={className} style={style}>
       <motion.span
         className="sf-mask-sentence"
-        initial="hidden"
+        initial={false}
         whileInView="show"
         viewport={{ once: true, margin: '-40px' }}
         variants={{ hidden: {}, show: { transition: { staggerChildren: stagger } } }}

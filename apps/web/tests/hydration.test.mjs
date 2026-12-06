@@ -123,3 +123,18 @@ test('SSR root cards use initial={false} and 24/7 PostgreSQL host launcher is wi
     assert.ok(existsSync(join(appRoot, '..', 'public', 'devices', plate)), `missing generated 3D plate ${plate}`);
   }
 });
+
+test('hydration & RAF viewport performance guards are active across animated surfaces', () => {
+  const showcaseSrc = readFileSync(join(appRoot, 'Showcase.tsx'), 'utf8');
+  assert.doesNotMatch(showcaseSrc, /initial="hidden"/);
+  const kitSrc = readFileSync(join(appRoot, 'motionKit.tsx'), 'utf8');
+  assert.doesNotMatch(kitSrc, /initial="hidden"/);
+
+  for (const rel of ['FluidScene.tsx', 'ArtPanel.tsx', 'components/Interactive3DModelStage.tsx']) {
+    const src = readFileSync(join(appRoot, rel), 'utf8');
+    assert.match(src, /IntersectionObserver/, `${rel} should pause off-screen RAF loops`);
+    assert.match(src, /visibilitychange/, `${rel} should pause RAF loops when tab is hidden`);
+  }
+  const cursorSrc = readFileSync(join(appRoot, 'Cursor.tsx'), 'utf8');
+  assert.match(cursorSrc, /if \(!settled\)/);
+});

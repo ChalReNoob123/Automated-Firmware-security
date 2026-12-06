@@ -42,11 +42,19 @@ export default function Cursor() {
     let s = 1;
     let h = 1;
     let raf = 0;
+    let alive = true;
+
+    const kick = () => {
+      if (alive && !raf && document.visibilityState === 'visible') {
+        raf = requestAnimationFrame(loop);
+      }
+    };
 
     const move = (e: PointerEvent) => {
       x = e.clientX;
       y = e.clientY;
       if (dot.current) dot.current.style.transform = `translate(${x}px, ${y}px)`;
+      kick();
     };
     const over = (e: PointerEvent) => {
       const t = e.target as Element | null;
@@ -56,8 +64,11 @@ export default function Cursor() {
         labelRef.current = lab;
         setLabel(lab); // rare — only on hover transitions between regions
       }
+      kick();
     };
     const loop = () => {
+      raf = 0;
+      if (!alive || document.visibilityState !== 'visible') return;
       rx += (x - rx) * 0.16;
       ry += (y - ry) * 0.16;
       const isDragging = useStory.getState().dragging;
@@ -72,15 +83,29 @@ export default function Cursor() {
       tx += (x + 20 - tx) * 0.24;
       ty += (y + 22 - ty) * 0.24;
       if (tip.current) tip.current.style.transform = `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px)`;
-      raf = requestAnimationFrame(loop);
+
+      // Stop waking the compositor at 60/120fps once spring deltas settle.
+      const settled =
+        !isDragging &&
+        Math.abs(x - rx) < 0.08 &&
+        Math.abs(y - ry) < 0.08 &&
+        Math.abs(x - hx) < 0.08 &&
+        Math.abs(y - hy) < 0.08 &&
+        Math.abs(target - s) < 0.004;
+      if (!settled) {
+        raf = requestAnimationFrame(loop);
+      }
     };
     window.addEventListener('pointermove', move, { passive: true });
     window.addEventListener('pointerover', over, { passive: true });
-    raf = requestAnimationFrame(loop);
+    document.addEventListener('visibilitychange', kick);
+    kick();
     return () => {
+      alive = false;
       document.documentElement.classList.remove('sf-cursor-on');
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerover', over);
+      document.removeEventListener('visibilitychange', kick);
       cancelAnimationFrame(raf);
     };
   }, []);

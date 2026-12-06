@@ -85,7 +85,7 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
     };
 
     const resize = () => {
-      const dpr = Math.min(2.5, window.devicePixelRatio || 1);
+      const dpr = Math.min(1.5, window.devicePixelRatio || 1);
       const w = Math.max(1, canvas.clientWidth);
       const h = Math.max(1, canvas.clientHeight);
       canvas.width = Math.round(w * dpr);
@@ -231,15 +231,23 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
     let raf = 0;
     let alive = true;
     const tick = (ms: number) => {
-      if (!alive) return;
-      if (document.visibilityState === 'visible') draw(ms);
+      raf = 0;
+      if (!alive || document.visibilityState !== 'visible') return;
+      draw(ms);
       raf = requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
+    const startLoop = () => {
+      if (alive && document.visibilityState === 'visible' && !raf) {
+        raf = requestAnimationFrame(tick);
+      }
+    };
+    document.addEventListener('visibilitychange', startLoop);
+    startLoop();
     window.addEventListener('pointermove', onPointer, { passive: true });
     return () => {
       alive = false;
       cancelAnimationFrame(raf);
+      document.removeEventListener('visibilitychange', startLoop);
       ro.disconnect();
       window.removeEventListener('pointermove', onPointer);
     };

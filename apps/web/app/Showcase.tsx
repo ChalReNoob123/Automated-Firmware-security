@@ -52,7 +52,7 @@ export default function Showcase() {
 
       <main style={{ maxWidth: 1100, margin: '0 auto', padding: '72px 32px 32px' }}>
         {/* capability index — Lusion-style numbered rows */}
-        <motion.div initial="hidden" whileInView="show" viewport={{ once: true, margin: '-80px' }} transition={{ staggerChildren: 0.06 }} style={{ position: 'relative' }}>
+        <motion.div initial={false} whileInView="show" viewport={{ once: true, margin: '-80px' }} transition={{ staggerChildren: 0.06 }} style={{ position: 'relative' }}>
           <GhostNum n="01" />
           <motion.p variants={rise} style={{ color: '#22d3ee', letterSpacing: 5, fontSize: 12 }}>01 · THE PLATFORM</motion.p>
           <MaskWords text="Bold firmware, brought to light." style={{ fontSize: 'clamp(30px, 4.6vw, 54px)', margin: '8px 0 10px', letterSpacing: -1.5 }} />
@@ -113,7 +113,7 @@ export default function Showcase() {
         </Reveal>
 
         {/* pipeline strip */}
-        <motion.div initial="hidden" whileInView="show" viewport={{ once: true, margin: '-80px' }} style={{ marginTop: 72, position: 'relative' }}>
+        <motion.div initial={false} whileInView="show" viewport={{ once: true, margin: '-80px' }} style={{ marginTop: 72, position: 'relative' }}>
           <GhostNum n="04" />
           <motion.p variants={rise} style={{ color: '#a855f7', letterSpacing: 5, fontSize: 12 }}>04 · ALWAYS ON</motion.p>
           <MaskWords text="From image to ranked chains." style={{ fontSize: 'clamp(28px, 4vw, 44px)', margin: '8px 0 26px', letterSpacing: -1 }} />
@@ -130,7 +130,7 @@ export default function Showcase() {
 
         {/* consensus banner */}
         <motion.div
-          initial="hidden"
+          initial={false}
           whileInView="show"
           viewport={{ once: true, margin: '-80px' }}
           variants={rise}
@@ -155,7 +155,7 @@ export default function Showcase() {
         </motion.div>
 
         {/* CTA */}
-        <motion.div initial="hidden" whileInView="show" viewport={{ once: true }} variants={rise} style={{ textAlign: 'center', margin: '72px 0 40px' }}>
+        <motion.div initial={false} whileInView="show" viewport={{ once: true }} variants={rise} style={{ textAlign: 'center', margin: '72px 0 40px' }}>
           <div className="sf-gradient-text" style={{ fontSize: 'clamp(26px, 3.6vw, 40px)', fontWeight: 800, letterSpacing: -1 }}>
             React before attackers do.
           </div>
