@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { API_URL, getMe, logoutEverywhere } from './lib/auth';
 import { triggerHaptic } from './lib/xrControls';
@@ -64,7 +64,9 @@ const GROUPS: NavGroup[] = [
   },
 ];
 
-function NavIcon({ id }: { id: NavIconId }) {
+const TOTAL_MODULES = GROUPS.reduce((sum, g) => sum + g.items.length, 0);
+
+const NavIcon = memo(function NavIcon({ id }: { id: NavIconId }) {
   const common = {
     width: 16,
     height: 16,
@@ -184,22 +186,23 @@ function NavIcon({ id }: { id: NavIconId }) {
         </svg>
       );
   }
-}
+});
 
-function ApiDot({ compact = false }: { compact?: boolean }) {
+const ApiDot = memo(function ApiDot({ compact = false }: { compact?: boolean }) {
   const [up, setUp] = useState<boolean | null>(null);
   useEffect(() => {
     let live = true;
     const ping = async () => {
+      if (document.visibilityState !== 'visible') return;
       try {
-        const r = await fetch(`${API_URL}/health`);
+        const r = await fetch(`${API_URL}/health`, { signal: AbortSignal.timeout(4000) });
         if (live) setUp(r.ok);
       } catch {
         if (live) setUp(false);
       }
     };
     void ping();
-    const t = setInterval(ping, 15000);
+    const t = setInterval(ping, 20000);
     return () => {
       live = false;
       clearInterval(t);
@@ -216,9 +219,9 @@ function ApiDot({ compact = false }: { compact?: boolean }) {
       {!compact && <span>{label}</span>}
     </span>
   );
-}
+});
 
-function Clock({ compact = false }: { compact?: boolean }) {
+const Clock = memo(function Clock({ compact = false }: { compact?: boolean }) {
   const [label, setLabel] = useState('');
   const [title, setTitle] = useState('Local time');
   useEffect(() => {
@@ -247,11 +250,11 @@ function Clock({ compact = false }: { compact?: boolean }) {
       {label || '--:--:-- LOCAL'}
     </span>
   );
-}
+});
 
 // Active operator chip only — authentication lives cleanly on standalone
 // /login and /signup pages rather than inside the navigation bar.
-function OperatorStatus({ compact = false }: { compact?: boolean }) {
+const OperatorStatus = memo(function OperatorStatus({ compact = false }: { compact?: boolean }) {
   const [me, setMe] = useState<{ username: string; role: string } | null | undefined>(undefined);
   const check = async () => {
     const u = await getMe();
@@ -299,7 +302,7 @@ function OperatorStatus({ compact = false }: { compact?: boolean }) {
       </button>
     </div>
   );
-}
+});
 
 export default function Nav() {
   const path = usePathname();
@@ -307,15 +310,29 @@ export default function Nav() {
   const [collapsed, setCollapsed] = useState(false);
   const [menu, setMenu] = useState(false);
   const [navFilter, setNavFilter] = useState('');
+  const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
   const linksRef = useRef<HTMLDivElement>(null);
+  const filterRef = useRef<HTMLInputElement>(null);
 
   const q = navFilter.trim().toLowerCase();
-  const visibleGroups = q
-    ? GROUPS.map((g) => ({
-        ...g,
-        items: g.items.filter((i) => i.label.toLowerCase().includes(q) || g.section.toLowerCase().includes(q)),
-      })).filter((g) => g.items.length > 0)
-    : GROUPS;
+  const visibleGroups = useMemo(
+    () =>
+      q
+        ? GROUPS.map((g) => ({
+            ...g,
+            items: g.items.filter((i) => i.label.toLowerCase().includes(q) || g.section.toLowerCase().includes(q)),
+          })).filter((g) => g.items.length > 0)
+        : GROUPS,
+    [q],
+  );
+
+  const activeItemLabel = useMemo(() => {
+    for (const g of GROUPS) {
+      const hit = g.items.find((i) => i.href === path);
+      if (hit) return hit.label;
+    }
+    return 'Workspace';
+  }, [path]);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8);
@@ -330,19 +347,38 @@ export default function Nav() {
     } catch {
       /* storage unavailable */
     }
-    return () => window.removeEventListener('scroll', onScroll);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      if (filterRef.current) {
+        e.preventDefault();
+        filterRef.current.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('keydown', onKey);
+    };
   }, []);
 
-  const toggleCollapse = () => {
-    const next = !collapsed;
-    setCollapsed(next);
-    document.documentElement.dataset.sfRail = next ? 'collapsed' : 'expanded';
-    try {
-      localStorage.setItem('sf_nav_collapsed', next ? '1' : '0');
-    } catch {
-      /* ignore */
-    }
-  };
+  const toggleCollapse = useCallback(() => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      document.documentElement.dataset.sfRail = next ? 'collapsed' : 'expanded';
+      try {
+        localStorage.setItem('sf_nav_collapsed', next ? '1' : '0');
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleSection = useCallback((section: string) => {
+    setCollapsedSections((prev) => ({ ...prev, [section]: !prev[section] }));
+  }, []);
 
   useEffect(() => {
     const el = linksRef.current;
@@ -362,7 +398,7 @@ export default function Nav() {
     <>
       <aside
         aria-label="Primary Workspace Navigation"
-        className={`sf-nav${scrolled ? ' sf-nav-scrolled' : ''}${collapsed ? ' sf-nav-collapsed' : ''}`}
+        className={`sf-nav sf-nav-upgraded${scrolled ? ' sf-nav-scrolled' : ''}${collapsed ? ' sf-nav-collapsed' : ''}`}
       >
         {/* Rail Header */}
         <div className="sf-nav-top">
@@ -382,63 +418,51 @@ export default function Nav() {
           </button>
         </div>
 
-        {/* Command Palette Trigger + Inline Sidebar Filter */}
-        <button
-          type="button"
-          className="sf-cmd-trigger"
-          onClick={() => window.dispatchEvent(new CustomEvent('sf:palette:open'))}
-          title="Command Palette (Ctrl+K)"
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-            <circle cx="11" cy="11" r="8" />
-            <line x1="21" y1="21" x2="16.65" y2="16.65" />
-          </svg>
-          {!collapsed && (
-            <>
-              <span>Quick jump…</span>
-              <kbd>⌘K</kbd>
-            </>
-          )}
-        </button>
-
+        {/* Inline Module Filter (replaces Command Palette trigger) */}
         {!collapsed && (
-          <div className="sf-nav-filter">
+          <div className="sf-nav-filter sf-nav-filter-pro">
+            <svg className="sf-nav-filter-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
             <input
+              ref={filterRef}
               type="search"
               aria-label="Filter navigation modules"
               placeholder="Filter modules…"
               value={navFilter}
               onChange={(e) => setNavFilter(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Escape') setNavFilter('');
+                if (e.key === 'Escape') {
+                  setNavFilter('');
+                  e.currentTarget.blur();
+                }
               }}
             />
-            {navFilter && (
+            {navFilter ? (
               <button type="button" aria-label="Clear filter" onClick={() => setNavFilter('')}>
                 ×
               </button>
+            ) : (
+              <kbd className="sf-nav-slash" aria-hidden>/</kbd>
             )}
           </div>
         )}
 
-        {/* Mobile Compact Right Cluster */}
+        {/* Mobile Compact Right Cluster (Command Palette removed) */}
         <div className="sf-nav-mobile-cluster">
+          <span className="sf-nav-mobile-route">{activeItemLabel}</span>
+          <ApiDot compact />
           <button
             type="button"
-            className="sf-rail-toggle"
-            aria-label="Open quick jump palette"
+            className="sf-burger"
+            aria-label="Open menu"
+            aria-expanded={menu}
             onClick={() => {
-              triggerHaptic('tap');
-              window.dispatchEvent(new CustomEvent('sf:palette:open'));
+              triggerHaptic('select');
+              setMenu(true);
             }}
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <circle cx="11" cy="11" r="8" />
-              <line x1="21" y1="21" x2="16.65" y2="16.65" />
-            </svg>
-          </button>
-          <ApiDot compact />
-          <button type="button" className="sf-burger" aria-label="Open menu" aria-expanded={menu} onClick={() => { triggerHaptic('select'); setMenu(true); }}>
             <span className="sf-burger-icon" aria-hidden>
               <span />
               <span />
@@ -450,36 +474,60 @@ export default function Nav() {
 
         {/* Categorized Vertical Navigation */}
         <nav ref={linksRef} className="sf-nav-links" aria-label="Sidebar links">
-          {visibleGroups.map((group) => (
-            <div key={group.section} className="sf-nav-group">
-              {!collapsed && <div className="sf-nav-section">{group.section}</div>}
-              {group.items.map((item) => {
-                const active = path === item.href;
-                return (
-                  <a
-                    key={item.href}
-                    href={item.href}
-                    onClick={() => triggerHaptic('tap')}
-                    aria-current={active ? 'page' : undefined}
-                    title={collapsed ? item.label : undefined}
-                    className={active ? 'sf-nav-link sf-nav-active' : 'sf-nav-link'}
-                  >
-                    {active && <span className="sf-nav-spine" aria-hidden />}
-                    <span className="sf-nav-icon">
-                      <NavIcon id={item.icon} />
-                    </span>
-                    {!collapsed && <span className="sf-nav-label">{item.label}</span>}
-                    {!collapsed && item.badge && (
-                      <span className={`sf-nav-pill${item.badge === 'LIVE' ? ' sf-nav-pill-live' : ''}`}>{item.badge}</span>
-                    )}
-                  </a>
-                );
-              })}
+          {visibleGroups.length === 0 ? (
+            <div className="sf-nav-empty">
+              <span>No matching modules</span>
+              <button type="button" onClick={() => setNavFilter('')}>Reset</button>
             </div>
-          ))}
+          ) : (
+            visibleGroups.map((group) => {
+              const isSectionClosed = !q && !collapsed && Boolean(collapsedSections[group.section]);
+              return (
+                <div key={group.section} className="sf-nav-group">
+                  {!collapsed && (
+                    <button
+                      type="button"
+                      className="sf-nav-section sf-nav-section-btn"
+                      onClick={() => toggleSection(group.section)}
+                      aria-expanded={!isSectionClosed}
+                    >
+                      <span>{group.section}</span>
+                      <span className="sf-nav-section-meta">
+                        <span className="sf-nav-count">{group.items.length}</span>
+                        <span aria-hidden>{isSectionClosed ? '+' : '−'}</span>
+                      </span>
+                    </button>
+                  )}
+                  {!isSectionClosed &&
+                    group.items.map((item) => {
+                      const active = path === item.href;
+                      return (
+                        <a
+                          key={item.href}
+                          href={item.href}
+                          onClick={() => triggerHaptic('tap')}
+                          aria-current={active ? 'page' : undefined}
+                          title={collapsed ? item.label : undefined}
+                          className={active ? 'sf-nav-link sf-nav-active' : 'sf-nav-link'}
+                        >
+                          {active && <span className="sf-nav-spine" aria-hidden />}
+                          <span className="sf-nav-icon">
+                            <NavIcon id={item.icon} />
+                          </span>
+                          {!collapsed && <span className="sf-nav-label">{item.label}</span>}
+                          {!collapsed && item.badge && (
+                            <span className={`sf-nav-pill${item.badge === 'LIVE' ? ' sf-nav-pill-live' : ''}`}>{item.badge}</span>
+                          )}
+                        </a>
+                      );
+                    })}
+                </div>
+              );
+            })
+          )}
         </nav>
 
-        {/* Bottom Telemetry Dock (unified status strip + Audio & Haptics + Workspace Index) */}
+        {/* Bottom Telemetry Dock */}
         <div className="sf-nav-dock">
           <div className={collapsed ? 'sf-dock-status-bar compact' : 'sf-dock-status-bar'}>
             <ApiDot compact={collapsed} />
@@ -524,7 +572,7 @@ export default function Nav() {
                 </svg>
                 <span>Workspace Index</span>
               </span>
-              <kbd>14 →</kbd>
+              <kbd>{TOTAL_MODULES} →</kbd>
             </button>
           )}
           <OperatorStatus compact={collapsed} />

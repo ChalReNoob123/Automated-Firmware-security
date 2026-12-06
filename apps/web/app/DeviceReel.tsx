@@ -16,11 +16,21 @@ type Slide =
   | { kind: 'photo'; src: string; eyebrow: string; title: string; sub: string }
   | { kind: 'art'; variant: 'device' | 'holo' | 'circuit' | 'gridwave' | 'fluid'; eyebrow: string; title: string; sub: string };
 
-const PHOTO_CANDIDATES = ['/devices/reel-1', '/devices/reel-2', '/devices/reel-3'];
+const PHOTO_CANDIDATES = [
+  '/devices/reel-1',
+  '/devices/reel-2',
+  '/devices/reel-3',
+  '/devices/reel-4',
+  '/devices/reel-5',
+  '/devices/reel-6',
+];
 const PHOTO_META = [
   ['HARDWARE INTAKE', 'Real fleet hardware, staged for acquisition', 'Photographic plates drop into public/devices and are picked up automatically — no code change.'],
   ['DEVICE FARM', 'DUT bench, isolated per run', 'Every device boots inside a logged, attestation-gated acquisition window.'],
   ['RADIO LAB', 'USB · BLE · Zigbee · Z-Wave harnesses', 'Radio surfaces are probed read-only until an authorization is on file.'],
+  ['ECU FAULT INJECTION', 'Automotive CAN-bus & BGA optical glitch rig', 'Laser fault timing and voltage crowbar traces mapped across protected bootloaders.'],
+  ['EDGE TPM ENCLAVE', 'Autonomous compute SoC & sapphire vault', 'Hardware Root-of-Trust registers and kernel RWX bounds audited in isolated enclaves.'],
+  ['FIDO2 + SPI BENCH', 'Zero-trust key dock & UEFI flash programmer', 'Measured boot hashes and signed attestation envelopes verified prior to deployment.'],
 ] as const;
 
 const ART_SLIDES: Slide[] = [

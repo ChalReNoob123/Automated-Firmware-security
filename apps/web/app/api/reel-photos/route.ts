@@ -14,7 +14,7 @@ export async function GET() {
   try {
     const files = new Set(readdirSync(dir));
     const photos: string[] = [];
-    for (let i = 1; i <= 3; i++) {
+    for (let i = 1; i <= 12; i++) {
       for (const ext of exts) {
         if (files.has(`reel-${i}${ext}`)) {
           photos.push(`/devices/reel-${i}${ext}`);

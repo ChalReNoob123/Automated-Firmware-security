@@ -107,6 +107,7 @@ test('SSR root cards use initial={false} and 24/7 PostgreSQL host launcher is wi
   assert.match(authSrc, /Re-check status/);
   const navSrc = readFileSync(join(appRoot, 'Nav.tsx'), 'utf8');
   assert.match(navSrc, /Filter modules…/);
+  assert.doesNotMatch(navSrc, /sf-cmd-trigger|sf:palette:open/);
   const capSrc = readFileSync(join(appRoot, 'CapabilityIndex.tsx'), 'utf8');
   assert.match(capSrc, /href=\{href\}/);
 
@@ -119,7 +120,7 @@ test('SSR root cards use initial={false} and 24/7 PostgreSQL host launcher is wi
 
   const stageSrc = readFileSync(join(appRoot, 'components', 'Interactive3DModelStage.tsx'), 'utf8');
   assert.match(stageSrc, /useSafeReducedMotion/);
-  for (const plate of ['reel-1.jpg', 'reel-2.jpg', 'reel-3.jpg']) {
+  for (const plate of ['reel-1.jpg', 'reel-2.jpg', 'reel-3.jpg', 'reel-4.jpg', 'reel-5.jpg', 'reel-6.jpg']) {
     assert.ok(existsSync(join(appRoot, '..', 'public', 'devices', plate)), `missing generated 3D plate ${plate}`);
   }
 });
