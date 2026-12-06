@@ -3,6 +3,7 @@ import AppShell from './components/AppShell';
 import Cursor from './Cursor';
 import ClickFx from './ClickFx';
 import PointerGlow from './PointerGlow';
+import { SpeedInsights } from '@vercel/speed-insights/next';
 import type { ReactNode } from 'react';
 
 export const metadata = {
@@ -30,6 +31,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         </div>
         {/* film grain veil: sits over everything (incl. preloader), under the cursor */}
         <div className="sf-grain" aria-hidden />
+        <SpeedInsights />
       </body>
     </html>
   );

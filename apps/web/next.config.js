@@ -16,10 +16,10 @@ const devConnectOrigins =
 
 const csp = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${scriptEval} https://accounts.google.com/gsi/client`,
+  `script-src 'self' 'unsafe-inline'${scriptEval} https://accounts.google.com/gsi/client https://va.vercel-scripts.com`,
   "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style", // the design system styles elements inline
   "img-src 'self' data: blob: https://lh3.googleusercontent.com https://avatars.githubusercontent.com",
-  `connect-src 'self' ${API_ORIGIN} ${WS_ORIGIN} https://accounts.google.com https://oauth2.googleapis.com${devConnectOrigins}`,
+  `connect-src 'self' ${API_ORIGIN} ${WS_ORIGIN} https://accounts.google.com https://oauth2.googleapis.com https://va.vercel-scripts.com${devConnectOrigins}`,
   "frame-src 'self' https://accounts.google.com",
   "font-src 'self' data:",
   "object-src 'none'",
