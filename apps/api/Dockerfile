@@ -7,6 +7,7 @@ COPY apps/api/package.json apps/api/
 COPY apps/workers/package.json apps/workers/
 COPY packages/graph-service/package.json packages/graph-service/
 COPY packages/mcp-servers/package.json packages/mcp-servers/
+COPY packages/db packages/db
 RUN npm install --no-audit --no-fund
 COPY apps/workers apps/workers
 COPY packages/graph-service packages/graph-service
@@ -29,6 +30,7 @@ COPY --from=builder /app/packages/mcp-servers/dist ./packages/mcp-servers/dist
 COPY --from=builder /app/packages/mcp-servers/package.json ./packages/mcp-servers/package.json
 COPY --from=builder /app/apps/api/dist ./apps/api/dist
 COPY --from=builder /app/apps/api/package.json ./apps/api/package.json
+COPY --from=builder /app/packages/db ./packages/db
 USER node
 EXPOSE 4000
 CMD ["node", "apps/api/dist/index.js"]
