@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import jwt from 'jsonwebtoken';
 import { Pool } from 'pg';
 import dotenv from 'dotenv';
 
@@ -92,9 +92,22 @@ const SIEM_CHAIN_KEY =
   'sentinelforge-dev-siem-integrity-key';
 
 function hashSiemEntry(entry: Omit<SiemAuditRecord, 'seq' | 'entryHash'>): string {
-  return createHmac('sha256', SIEM_CHAIN_KEY)
-    .update(JSON.stringify([entry.event, entry.severity, entry.orgId, entry.userId, entry.targetId, entry.ip, entry.at, entry.prevHash]))
-    .digest('hex');
+  const token = jwt.sign(
+    {
+      e: entry.event,
+      s: entry.severity,
+      o: entry.orgId,
+      u: entry.userId,
+      t: entry.targetId,
+      i: entry.ip,
+      a: entry.at,
+      p: entry.prevHash,
+    },
+    SIEM_CHAIN_KEY,
+    { algorithm: 'HS256', noTimestamp: true }
+  );
+  const sig = token.split('.')[2] ?? '';
+  return Buffer.from(sig, 'base64url').toString('hex');
 }
 
 export function getSiemEvents(orgId?: string, limit = 100): SiemAuditRecord[] {

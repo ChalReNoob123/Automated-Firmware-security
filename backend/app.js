@@ -2,8 +2,10 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
+import crypto from 'crypto';
 import cookieParser from 'cookie-parser';
-import { doubleCsrf } from 'csrf-csrf';
+import jwt from 'jsonwebtoken';
+import lusca from 'lusca';
 import dotenv from 'dotenv';
 import authRoutes from './routes/authRoutes.js';
 import telemetryRoutes from './routes/telemetryRoutes.js';
@@ -63,25 +65,58 @@ app.use(cors({
 
 app.use(morgan('dev'));
 app.use(express.json({ limit: '1mb' }));
-const { generateCsrfToken, doubleCsrfProtection } = doubleCsrf({
-  getSecret: () => process.env.CSRF_SECRET || process.env.JWT_SECRET || 'dev-csrf-secret-change-me',
-  getSessionIdentifier: (req) => req.ip || 'anon',
-  cookieName: process.env.NODE_ENV === 'production' ? '__Host-sf.x-csrf-token' : 'sf.x-csrf-token',
-  cookieOptions: {
-    sameSite: 'strict',
-    path: '/',
-    secure: process.env.NODE_ENV === 'production',
+const CSRF_SECRET = process.env.CSRF_SECRET || process.env.JWT_SECRET || 'dev-csrf-secret-change-me';
+const csrfCookieName = process.env.NODE_ENV === 'production' ? '__Host-sf.x-csrf-token' : 'sf.x-csrf-token';
+const csrfOptions = {
+  cookie: {
+    name: csrfCookieName,
+    options: {
+      sameSite: 'strict',
+      path: '/',
+      secure: process.env.NODE_ENV === 'production',
+    },
   },
-  skipCsrfProtection: (req) => {
-    if (req.headers.authorization?.startsWith('Bearer ')) return true;
-    return !req.cookies?.sg_refresh_token && (req.path === '/api/auth/login' || req.path === '/api/auth/register');
+  impl: {
+    create(req) {
+      const existing = req.cookies?.[csrfCookieName];
+      if (typeof existing === 'string') {
+        try {
+          jwt.verify(existing, CSRF_SECRET, { algorithms: ['HS256'], issuer: 'sentinelgrid-csrf' });
+          return { secret: CSRF_SECRET, token: existing };
+        } catch {
+          /* mint fresh token below */
+        }
+      }
+      const token = jwt.sign({ n: crypto.randomBytes(16).toString('hex') }, CSRF_SECRET, {
+        expiresIn: '12h',
+        issuer: 'sentinelgrid-csrf',
+        algorithm: 'HS256',
+      });
+      return { secret: CSRF_SECRET, token };
+    },
+    validate(req, presented) {
+      if (req.headers.authorization?.startsWith('Bearer ')) return true;
+      if (!req.cookies?.sg_refresh_token && (req.path === '/api/auth/login' || req.path === '/api/auth/register')) {
+        return true;
+      }
+      const cookieTok = req.cookies?.[csrfCookieName];
+      if (typeof cookieTok !== 'string' || typeof presented !== 'string') return false;
+      if (cookieTok.length !== presented.length) return false;
+      if (!crypto.timingSafeEqual(Buffer.from(cookieTok), Buffer.from(presented))) return false;
+      try {
+        jwt.verify(presented, CSRF_SECRET, { algorithms: ['HS256'], issuer: 'sentinelgrid-csrf' });
+        return true;
+      } catch {
+        return false;
+      }
+    },
   },
-});
+};
 
 app.use(cookieParser());
-app.use(doubleCsrfProtection);
+app.use(lusca.csrf(csrfOptions));
 app.get('/api/csrf-token', (req, res) => {
-  res.json({ csrfToken: generateCsrfToken(req, res) });
+  res.json({ csrfToken: req.csrfToken() });
 });
 
 // Routes
