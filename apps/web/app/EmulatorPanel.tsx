@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { apiFetch, getAccess } from './lib/auth';
 import { AttestField, SessionChip } from './components/Gate';
+import Interactive3DModelStage from './components/Interactive3DModelStage';
 import { Empty, glassGlow } from './components/ui';
 
 // Emulator console (spec §6): live boot console, snapshot + step-by-step replay,
@@ -349,6 +350,9 @@ export default function EmulatorPanel() {
           </div>
         </>
       )}
+      <div style={{ marginTop: 22 }}>
+        <Interactive3DModelStage compact defaultIndex={1} heading="3D Digital Twin Hardware Viewport" />
+      </div>
     </motion.section>
   );
 }

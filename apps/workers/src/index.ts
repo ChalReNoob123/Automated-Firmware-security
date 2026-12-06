@@ -32,6 +32,14 @@ export {
 } from './stages/emulator.js';
 export { qemuAvailable, qemuOptIn, canLaunch, bootTimeoutMs, launchImage, type LaunchResult } from './stages/qemu.js';
 export { analyzeBinaryIntelligence, type BinaryIntelProfile } from './stages/binaryIntel.js';
+export {
+  verifySymbolicConstraints,
+  type SymbolicStatus,
+  type SymbolicVerdict,
+  type SymbolicAnalysisResult,
+} from './stages/symbolic.js';
+export { auditFirmwareCrypto, type CryptoSeverity, type CryptoFinding, type CryptoAuditReport } from './stages/cryptoAudit.js';
+export { auditKernelAndServices, type KernelFinding, type KernelAuditReport } from './stages/kernelAudit.js';
 export { parseCallGraph, traceTaint, callersOf, inferCallGraphFromStrings, TAINT_SOURCES, TAINT_SINKS, SANITIZERS, type TaintPath, type CallGraph } from './stages/taint.js';
 export { fuzz, demoHarness, noveltyGuidance, DEFAULT_DICT, type Harness, type GuidanceModel, type FuzzResult, type FuzzCrash } from './stages/fuzz.js';
 export { correlate, confidenceOf, priorityOf, familiesOf, ENGINE_FAMILY, type EngineId, type Confidence, type Candidate, type ScoredFinding, type SsvcDecision } from './stages/consensus.js';

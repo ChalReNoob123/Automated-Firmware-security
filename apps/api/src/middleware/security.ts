@@ -1,0 +1,85 @@
+import type { NextFunction, Request, Response } from 'express';
+import { audit } from '../db.js';
+import { firmwareEncryptionConfigured } from '../firmwareCrypto.js';
+
+// URL-level traversal, smuggling, and query injection signatures (scoped to URL/query,
+// never inspecting JSON request bodies where firmware analysis strings legitimately live).
+const TRAVERSAL_RE = /(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%00|\\x00/i;
+const QUERY_PROBE_RE = /(?:<script\b|union\s+select\b|<!entity\b|169\.254\.169\.254)/i;
+const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH']);
+
+let blockedProbes = 0;
+
+export function getSecurityTelemetry() {
+  return {
+    tier: 'Advanced+' as const,
+    blockedProbes,
+    controls: [
+      { id: 'smuggling-guard', label: 'HTTP Smuggling & Path Traversal Guard', active: true },
+      { id: 'mime-enforcer', label: 'Strict Mutation Content-Type Enforcement', active: true },
+      { id: 'origin-guard', label: 'Cross-Site Cookie Origin Validation', active: true },
+      { id: 'cookie-sealing', label: 'AES-256-GCM Sealed Refresh Cookies', active: true },
+      { id: 'siem-chain', label: 'Keyed JWS HS256 Audit Hash Chain', active: true },
+      { id: 'firmware-at-rest', label: 'AES-256-GCM Firmware Blob Encryption', active: firmwareEncryptionConfigured() },
+      { id: 'proto-guard', label: 'Prototype-Pollution & Depth Limiter', active: true },
+      { id: 'csp-hsts', label: 'Strict CSP + HSTS + Permissions-Policy', active: true },
+    ],
+  };
+}
+
+/** Reject HTTP request smuggling, path traversal, and dangerous query probes at the edge. */
+export function pathAndHeaderGuard(req: Request, res: Response, next: NextFunction) {
+  const hasCL = req.headers['content-length'] !== undefined;
+  const hasTE = req.headers['transfer-encoding'] !== undefined;
+  if (hasCL && hasTE) {
+    blockedProbes += 1;
+    void audit('security_smuggling_blocked', { ip: req.ip });
+    return res.status(400).json({ error: 'Conflicting Content-Length and Transfer-Encoding headers rejected' });
+  }
+
+  const rawUrl = req.originalUrl || req.url || '';
+  if (TRAVERSAL_RE.test(rawUrl) || QUERY_PROBE_RE.test(rawUrl)) {
+    blockedProbes += 1;
+    void audit('waf_url_probe_blocked', { ip: req.ip });
+    return res.status(400).json({ error: 'Malformed or unsafe request URI rejected' });
+  }
+
+  next();
+}
+
+/** Require application/json on non-empty state-changing requests (except raw binary firmware intake). */
+export function enforceJsonContentType(req: Request, res: Response, next: NextFunction) {
+  if (!MUTATION_METHODS.has(req.method)) return next();
+  if (req.path.startsWith('/v1/firmware')) return next();
+
+  const len = Number(req.headers['content-length'] ?? 0);
+  if (!Number.isFinite(len) || len <= 0) return next();
+
+  const ct = String(req.headers['content-type'] ?? '').toLowerCase();
+  if (!ct.includes('application/json') && !ct.includes('+json')) {
+    blockedProbes += 1;
+    return res.status(415).json({ error: 'Unsupported Media Type — application/json required' });
+  }
+  next();
+}
+
+/** Block cross-site browser mutations targeting ambient cookie session routes. */
+export function createOriginGuard(allowedOrigins: readonly string[]) {
+  const allowSet = new Set(allowedOrigins);
+  return (req: Request, res: Response, next: NextFunction) => {
+    const secFetchSite = String(req.headers['sec-fetch-site'] ?? '').toLowerCase();
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+
+    if (origin && !allowSet.has(origin)) {
+      blockedProbes += 1;
+      void audit('cross_site_origin_blocked', { ip: req.ip });
+      return res.status(403).json({ error: 'Cross-site origin denied' });
+    }
+    if (secFetchSite === 'cross-site' && (!origin || !allowSet.has(origin))) {
+      blockedProbes += 1;
+      void audit('cross_site_fetch_blocked', { ip: req.ip });
+      return res.status(403).json({ error: 'Cross-site cookie mutation denied' });
+    }
+    next();
+  };
+}

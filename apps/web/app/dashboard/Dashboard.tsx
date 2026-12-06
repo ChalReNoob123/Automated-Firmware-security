@@ -7,6 +7,7 @@ import { CountUp, Tilt } from '../motionKit';
 import { apiFetch, getAccess, API_URL } from '../lib/auth';
 import { priority } from '../lib/scoring';
 import { sfxBlip, sfxPing } from '../audio/sfx';
+import Interactive3DModelStage from '../components/Interactive3DModelStage';
 import Throughput from './Throughput';
 
 // Fleet dashboard: findings queue health, confidence mix, priority trend,
@@ -295,6 +296,12 @@ export default function Dashboard() {
   const [engines, setEngines] = useState<string[]>([]);
   const [persistence, setPersistence] = useState('');
   const [modules, setModules] = useState<string[]>([]);
+  const [posture, setPosture] = useState<{
+    tier: string;
+    blockedProbes: number;
+    siemChainIntact: boolean;
+    controls: { id: string; label: string; active: boolean }[];
+  } | null>(null);
   const [err, setErr] = useState('');
   const pinged = useRef(false); // the "data landed" ping fires once per mount
 
@@ -307,18 +314,20 @@ export default function Dashboard() {
         return;
       }
       setSignedIn(true);
-      const [f, caps, mods] = await Promise.all([
+      const [f, caps, mods, sec] = await Promise.all([
         apiFetch('/v1/findings?limit=100').then(async (r) => {
           if (!r.ok) throw new Error(`findings HTTP ${r.status}`);
           return r.json();
         }),
         apiFetch('/v1/capabilities').then((r) => r.json()).catch(() => null),
         fetch(`${API_URL}/v1/modules`).then((r) => r.json()).catch(() => null),
+        apiFetch('/v1/ops/security-posture').then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ]);
       setFindings(f.findings ?? []);
       setEngines(caps?.engines ?? []);
       setPersistence(caps?.persistence ?? '');
       setModules(mods?.modules ?? []);
+      if (sec) setPosture(sec);
       if (!pinged.current) {
         pinged.current = true;
         sfxPing(0.02); // quiet sonar — the console has data (no-op with audio off)
@@ -390,6 +399,44 @@ export default function Dashboard() {
             ))}
           </motion.div>
           {err && <p style={{ color: '#f87171', fontSize: 13 }}>{err}</p>}
+          {posture && (
+            <motion.div
+              initial={reduced ? false : { opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.25, duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+              className="sf-glass"
+              onPointerMove={glassGlow}
+              style={{ borderRadius: 16, padding: '14px 18px', border: '1px solid rgba(52,211,153,0.28)' }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Badge tone="green">SECURITY: {posture.tier.toUpperCase()}</Badge>
+                  <span style={{ fontSize: 12.5, color: '#cbd5e1', fontWeight: 600 }}>Zero-Trust Defense Posture</span>
+                </div>
+                <span style={{ fontSize: 11.5, fontFamily: 'monospace', color: '#94a3b8' }}>
+                  SIEM Chain: <b style={{ color: posture.siemChainIntact ? '#6ee7b7' : '#f43f5e' }}>{posture.siemChainIntact ? 'INTACT' : 'BROKEN'}</b> · Edge Blocks: <b style={{ color: '#a5f3fc' }}>{posture.blockedProbes}</b>
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {posture.controls.map((c) => (
+                  <span
+                    key={c.id}
+                    style={{
+                      fontSize: 11,
+                      padding: '4px 9px',
+                      borderRadius: 999,
+                      border: `1px solid ${c.active ? 'rgba(52,211,153,0.35)' : 'rgba(251,191,36,0.35)'}`,
+                      background: c.active ? 'rgba(16,185,129,0.1)' : 'rgba(245,158,11,0.1)',
+                      color: c.active ? '#a7f3d0' : '#fde68a',
+                    }}
+                  >
+                    {c.active ? '✓' : '○'} {c.label}
+                  </span>
+                ))}
+              </div>
+            </motion.div>
+          )}
+          <Interactive3DModelStage compact heading="3D Fleet Hardware Twin Stage" />
           <motion.div
             initial={reduced ? false : { opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}

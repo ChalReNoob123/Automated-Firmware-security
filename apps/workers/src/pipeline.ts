@@ -9,6 +9,9 @@ import { planUnpack } from './stages/unpack.js';
 import { scanSecrets, scanSinks } from './stages/static.js';
 import { buildSbom, buildVex, enrichSbomFromStrings, type Stage4Result } from './stages/sbom.js';
 import { analyzeBinaryIntelligence, type BinaryIntelProfile } from './stages/binaryIntel.js';
+import { verifySymbolicConstraints, type SymbolicAnalysisResult } from './stages/symbolic.js';
+import { auditFirmwareCrypto, type CryptoAuditReport } from './stages/cryptoAudit.js';
+import { auditKernelAndServices, type KernelAuditReport } from './stages/kernelAudit.js';
 import { verifyRootOfTrust, type RoTEvidence, type RoTReport } from './stages/rootOfTrust.js';
 import { startSession, type BootSession, type EmulatorConfig } from './stages/emulator.js';
 import { parseCallGraph, traceTaint, type TaintPath } from './stages/taint.js';
@@ -67,6 +70,9 @@ export type RunState = {
     sbom?: Stage4Result['sbom'];
     vex?: Stage4Result['vex'];
     intel?: BinaryIntelProfile;
+    symbolic?: SymbolicAnalysisResult;
+    crypto?: CryptoAuditReport;
+    kernel?: KernelAuditReport;
     binary?: {
       elf?: ElfInfo | { valid: false; reason: string };
       hardening?: ElfHardening | null;
@@ -365,6 +371,9 @@ export async function runPipeline(
         evidence: 'sbom',
       })),
     });
+    state.artifacts.symbolic = verifySymbolicConstraints(intelText, state.taintPaths);
+    state.artifacts.crypto = auditFirmwareCrypto(intelText);
+    state.artifacts.kernel = auditKernelAndServices(intelText);
 
     // hand-off (Module 7+ owns graph/report — pipeline just sequences them per spec §5)
     state.handoff =

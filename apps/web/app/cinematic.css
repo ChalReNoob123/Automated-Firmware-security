@@ -3154,3 +3154,165 @@ html[data-sf-rail='collapsed'] {
     display: none !important;
   }
 }
+
+/* Interactive 3D Hardware Video-Model Viewport */
+.sf-3d-shell {
+  border-radius: 20px;
+  padding: 18px;
+  border: 1px solid rgba(34, 211, 238, 0.22);
+  background: radial-gradient(ellipse 90% 80% at 50% 0%, rgba(34, 211, 238, 0.08), rgba(2, 6, 23, 0.92));
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+.sf-3d-shell:hover {
+  border-color: rgba(34, 211, 238, 0.42);
+  box-shadow: 0 24px 60px rgba(2, 6, 23, 0.65), 0 0 40px rgba(34, 211, 238, 0.08);
+}
+.sf-3d-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.sf-3d-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sf-3d-viewport {
+  position: relative;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: #020617;
+  user-select: none;
+  perspective: 1350px;
+}
+.sf-3d-card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+}
+.sf-3d-plate-layer {
+  position: absolute;
+  inset: -4%;
+  overflow: hidden;
+}
+.sf-3d-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  filter: contrast(1.06) saturate(1.08);
+}
+.sf-3d-kenburns {
+  animation: sf-kb-drift 16s ease-in-out infinite alternate;
+}
+@keyframes sf-kb-drift {
+  0% { transform: scale(1.03) translate3d(0, 0, 0); }
+  100% { transform: scale(1.11) translate3d(-1.5%, -1%, 0); }
+}
+.sf-3d-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 42%, transparent 32%, rgba(2, 6, 23, 0.72) 100%);
+  pointer-events: none;
+}
+.sf-3d-holo-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(34, 211, 238, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(168, 85, 247, 0.08) 1px, transparent 1px);
+  background-size: 38px 38px;
+  mask-image: radial-gradient(ellipse 75% 75% at 50% 50%, #000 35%, transparent 100%);
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sf-3d-scan-beam {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, #22d3ee, #a855f7, transparent);
+  box-shadow: 0 0 18px rgba(34, 211, 238, 0.85);
+  animation: sf-laser-scan 4.8s ease-in-out infinite;
+}
+@keyframes sf-laser-scan {
+  0%, 100% { top: 8%; opacity: 0.35; }
+  50% { top: 90%; opacity: 0.95; }
+}
+.sf-3d-hotspots {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sf-3d-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(34, 211, 238, 0.45);
+  background: rgba(2, 6, 23, 0.82);
+  backdrop-filter: blur(8px);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+}
+.sf-3d-pin:hover,
+.sf-3d-pin.active {
+  transform: translate(-50%, -50%) scale(1.06);
+  border-color: #22d3ee;
+  background: rgba(8, 145, 178, 0.35);
+  color: #ffffff;
+}
+.sf-3d-pin-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22d3ee;
+  box-shadow: 0 0 10px #22d3ee;
+}
+.sf-3d-hud-card {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  max-width: 340px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(2, 6, 23, 0.84);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(103, 232, 249, 0.28);
+  pointer-events: none;
+}
+.sf-3d-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.sf-3d-specs {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sf-3d-kenburns,
+  .sf-3d-scan-beam {
+    animation: none;
+  }
+}

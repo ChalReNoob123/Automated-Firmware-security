@@ -23,7 +23,23 @@ router.get('/', (_req, res) => {
   res.json({
     native: native(),
     persistence: usingPostgres() ? 'postgres' : 'memory (dev fallback)',
-    engines: ['acquisition', 'unpack+elf+gzip', 'static+secrets', 'sbom+vex', 'root-of-trust', 'emulator', 'taint', 'fuzz', 'consensus', 'nday', 'patch-verify'],
+    engines: [
+      'acquisition',
+      'unpack+elf+gzip',
+      'static+secrets',
+      'sbom+vex',
+      'root-of-trust',
+      'emulator',
+      'taint',
+      'symbolic-constraints',
+      'fuzz',
+      'crypto-audit',
+      'kernel-hardening',
+      'consensus',
+      'threat-correlation',
+      'nday',
+      'patch-verify',
+    ],
   });
 });
 

@@ -5,6 +5,7 @@ import { glassGlow } from './components/ui';
 import ArtPanel from './ArtPanel';
 import CapabilityIndex from './CapabilityIndex';
 import DeviceReel from './DeviceReel';
+import Interactive3DModelStage from './components/Interactive3DModelStage';
 import MarqueeBand from './MarqueeBand';
 
 // Below-the-fold showcase: aggregate threat ticker, capability index (Lusion-
@@ -20,7 +21,7 @@ const TRENDS = [
   ['DEFAULT_PASSWORDS', '+3%', '#f59e0b'],
 ] as const;
 
-const STAGES = ['Acquisition', 'Unpack', 'Static', 'SBOM', 'RoT check', 'Discovery', 'Graph', 'Report'];
+const STAGES = ['Acquisition', 'Unpack', 'Static+Crypto', 'SBOM+Kernel', 'RoT check', 'Symbolic+Fuzz', 'Consensus', 'Report'];
 
 const rise = {
   hidden: { opacity: 0, y: 28 },
@@ -92,18 +93,20 @@ export default function Showcase() {
           </div>
         </Reveal>
 
-        {/* field reel — device imagery as a looping, tilting video wall */}
+        {/* field reel — interactive 3D video-model hardware stage + looping reel */}
         <Reveal>
           <div style={{ marginTop: 72, position: 'relative' }}>
             <GhostNum n="03" />
-            <p style={{ color: '#22d3ee', letterSpacing: 5, fontSize: 12 }}>03 · FIELD REEL</p>
+            <p style={{ color: '#22d3ee', letterSpacing: 5, fontSize: 12 }}>03 · 3D HARDWARE STAGE &amp; FIELD REEL</p>
             <MaskWords text="Hardware on the wall, in motion." style={{ fontSize: 'clamp(28px, 4vw, 44px)', margin: '8px 0 10px', letterSpacing: -1 }} />
-            <p style={{ color: '#94a3b8', maxWidth: 680, lineHeight: 1.6 }}>
-              A looping device reel with true 3D depth — the stage tilts to your pointer, the HUD floats above the
-              glass, and every slide drifts like a camera feed. Photographic plates are auto-detected from
-              public/devices; until the render queue refills, the reel runs fully procedural.
+            <p style={{ color: '#94a3b8', maxWidth: 700, lineHeight: 1.6 }}>
+              Drag-to-orbit 3D hardware twins with exploded optical scan layers, interactive probe hotspots, and the
+              4K monitoring device reel backed by live hardware plates.
             </p>
-            <div style={{ marginTop: 26 }}>
+            <div style={{ marginTop: 22 }}>
+              <Interactive3DModelStage />
+            </div>
+            <div style={{ marginTop: 20 }}>
               <DeviceReel />
             </div>
           </div>

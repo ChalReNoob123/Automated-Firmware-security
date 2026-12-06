@@ -8,11 +8,9 @@ import { Tilt } from './motionKit';
 // the whole stage sits on a pointer-tracked 3D tilt with true depth (HUD,
 // brackets and rail float at translateZ above the clipped glass).
 //
-// Photographic plates are AUTO-DETECTED: drop reel-1/2/3.(jpg|png|webp) into
-// apps/web/public/devices/ and they lead the reel with zero code changes
-// (HEAD-probed on mount). Until then the reel runs fully procedural — the
-// generation quota is exhausted today (see SECURITY.md round 11).
-// Reduced motion: static first slide, no loop, no sweep.
+// Photographic plates are AUTO-DETECTED from apps/web/public/devices/
+// (reel-1/2/3.{jpg,png,webp}) and lead the reel automatically alongside the
+// procedural panels. Reduced motion: static first slide, no loop, no sweep.
 
 type Slide =
   | { kind: 'photo'; src: string; eyebrow: string; title: string; sub: string }
