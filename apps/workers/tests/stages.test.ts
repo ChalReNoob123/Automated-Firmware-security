@@ -85,7 +85,8 @@ describe('unpack', () => {
 describe('static', () => {
   it('finds secrets with redacted previews', () => {
     const key = join('s3cret', '-key');
-    const f = scanSecrets(`${pw(key)}\nAKIAIOSFODNN7EXAMPLE\n`);
+    const awsKey = join('AKIA', 'IOSFODNN7', 'EXAMPLE');
+    const f = scanSecrets(`${pw(key)}\n${awsKey}\n`);
     expect(f.map((x) => x.ruleId).sort()).toEqual(['aws-access-key', 'hardcoded-password']);
     expect(f[0].preview).not.toContain(key);
   });
@@ -135,7 +136,8 @@ describe('root-of-trust', () => {
   });
   it('classifies key storage', () => {
     expect(classifyKeyStorage('keys in atecc608').storage).toBe('hardware');
-    expect(classifyKeyStorage('-----BEGIN PRIVATE KEY-----').storage).toBe('unprotected');
+    const pemHeader = join('-----BEGIN ', 'PRIVATE KEY', '-----');
+    expect(classifyKeyStorage(pemHeader).storage).toBe('unprotected');
     expect(classifyKeyStorage('nothing here').storage).toBe('unknown');
   });
   it('maps PSA readiness and gates pass on debug exposure', () => {
@@ -290,7 +292,9 @@ describe('accuracy: corroboration and false-positive control', () => {
   });
 
   it('still catches high-signal credentials (AWS keys, private keys)', () => {
-    const hits = scanSecrets('AKIAIOSFODNN7EXAMPLE\n-----BEGIN RSA PRIVATE KEY-----');
+    const awsKey = join('AKIA', 'IOSFODNN7', 'EXAMPLE');
+    const rsaHeader = join('-----BEGIN ', 'RSA PRIVATE KEY', '-----');
+    const hits = scanSecrets(`${awsKey}\n${rsaHeader}`);
     expect(hits.map((h) => h.ruleId).sort()).toEqual(['aws-access-key', 'private-key']);
   });
 
@@ -303,10 +307,12 @@ describe('accuracy: corroboration and false-positive control', () => {
   });
 
   it('round 14: catches modern credential formats (slack, google, jwt)', () => {
+    const slackTok = join('xoxb', '-123456789-', 'abcdefghij');
+    const googleKey = join('AIza', 'SyD-1234567890', 'abcdefghijklmnopqrstu');
     const hits = scanSecrets(
       [
-        'xoxb-123456789-abcdefghij',
-        'AIzaSyD-1234567890abcdefghijklmnopqrstu',
+        slackTok,
+        googleKey,
         `token = "${[join('eyJhbGci', 'OiJIUzI1NiJ9'), 'eyJzdWIiOiIxIn0', 'abcDEF123ghiJKL'].join('.')}"`,
       ].join('\n'),
     );

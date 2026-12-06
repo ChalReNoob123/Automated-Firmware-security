@@ -1,4 +1,6 @@
 node_modules
+apps/*/package-lock.json
+packages/*/package-lock.json
 .env
 .env.local
 .seed-dev.json
