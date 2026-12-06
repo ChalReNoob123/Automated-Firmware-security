@@ -55,10 +55,17 @@ export function parseCallGraph(text: string): CallGraph {
   for (const raw of text.split('\n')) {
     const line = raw.split('#')[0].trim();
     if (!line) continue;
-    const m = line.match(/^(\S+)\s*->\s*(\S+)\s*$/);
-    if (!m) throw new Error(`bad edge (want 'caller -> callee'): ${line}`);
-    (g[m[1]] ??= []).push(m[2]);
-    g[m[2]] ??= [];
+    const arrow = line.indexOf('->');
+    if (arrow === -1 || line.indexOf('->', arrow + 2) !== -1) {
+      throw new Error(`bad edge (want 'caller -> callee'): ${line}`);
+    }
+    const caller = line.slice(0, arrow).trim();
+    const callee = line.slice(arrow + 2).trim();
+    if (!caller || !callee || /\s/.test(caller) || /\s/.test(callee)) {
+      throw new Error(`bad edge (want 'caller -> callee'): ${line}`);
+    }
+    (g[caller] ??= []).push(callee);
+    g[callee] ??= [];
   }
   return g;
 }

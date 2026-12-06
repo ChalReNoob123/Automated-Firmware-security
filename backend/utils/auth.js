@@ -71,3 +71,31 @@ export const revokeRefreshToken = (jti) => {
 export const revokeAccessToken = (jti, exp) => {
   db.prepare('INSERT OR IGNORE INTO revoked_access_tokens (jti, expires_at) VALUES (?, ?)').run(jti, exp * 1000);
 };
+
+const COOKIE_ENC_KEY = crypto.createHash('sha256').update(`cookie-seal:${JWT_REFRESH_SECRET}`).digest();
+
+export const sealRefreshCookie = (token) => {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', COOKIE_ENC_KEY, iv);
+  const encrypted = Buffer.concat([cipher.update(String(token), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `sf1.${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
+};
+
+export const unsealRefreshCookie = (raw) => {
+  if (!raw || typeof raw !== 'string' || !raw.startsWith('sf1.')) return null;
+  const parts = raw.split('.');
+  if (parts.length !== 4) return null;
+  try {
+    const [, ivB64, tagB64, ctB64] = parts;
+    const iv = Buffer.from(ivB64, 'base64url');
+    const tag = Buffer.from(tagB64, 'base64url');
+    const ct = Buffer.from(ctB64, 'base64url');
+    if (iv.length !== 12 || tag.length !== 16) return null;
+    const decipher = crypto.createDecipheriv('aes-256-gcm', COOKIE_ENC_KEY, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
+};

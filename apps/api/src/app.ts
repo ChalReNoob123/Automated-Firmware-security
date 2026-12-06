@@ -109,14 +109,21 @@ const rl = (windowMs: number, limit: number, msg: string) =>
     message: json429(msg),
   });
 const isProd = process.env.NODE_ENV === 'production';
-const authLimiter = rl(15 * 60 * 1000, Number(process.env.AUTH_RATE_LIMIT ?? (isProd ? 60 : 400)), 'Too many auth requests from this network — pause a moment and try again.');
+const globalLimiter = rl(60 * 1000, isProd ? 600 : 3000, 'Too many requests — slow down.');
+app.use(globalLimiter);
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: Number(process.env.AUTH_RATE_LIMIT ?? (isProd ? 60 : 400)),
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  validate: { forwardedHeader: false },
+  skip: (req) => req.path === '/refresh' || req.path === '/me',
+  message: json429('Too many auth requests from this network — pause a moment and try again.'),
+});
 const sessionLimiter = rl(15 * 60 * 1000, Number(process.env.SESSION_RATE_LIMIT ?? (isProd ? 360 : 1200)), 'Too many session checks — pause a moment and try again.');
 app.use('/v1/auth/refresh', sessionLimiter);
 app.use('/v1/auth/me', sessionLimiter);
-app.use('/v1/auth', (req, res, next) => {
-  if (req.path === '/refresh' || req.path === '/me') return next();
-  return authLimiter(req, res, next);
-});
+app.use('/v1/auth', authLimiter);
 // Chat runs fuzz campaigns inline — cap it so one client can't pin the event loop.
 const copilotLimiter = rl(60 * 1000, 30, 'Chat is rate limited (30/min) — try again shortly.');
 app.use('/v1/copilot', copilotLimiter);
@@ -126,6 +133,7 @@ app.use('/v1/graph', analysisLimiter);
 app.use('/v1/radar', analysisLimiter);
 app.use('/v1/capabilities', analysisLimiter);
 app.use('/v1/ops', analysisLimiter);
+app.use('/v1/quality', analysisLimiter);
 // System probe (native USB enumeration) spawns a child process per cache miss —
 // stricter than reads, looser than the UI's 12s poll needs (30/min ≈ 5 tabs).
 const systemLimiter = rl(60 * 1000, 30, 'System probe rate limited (30/min) — slow down.');
