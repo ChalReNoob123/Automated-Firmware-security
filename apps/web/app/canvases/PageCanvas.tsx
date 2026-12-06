@@ -85,7 +85,7 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
     };
 
     const resize = () => {
-      const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+      const dpr = Math.min(1.25, window.devicePixelRatio || 1);
       const w = Math.max(1, canvas.clientWidth);
       const h = Math.max(1, canvas.clientHeight);
       canvas.width = Math.round(w * dpr);
@@ -96,38 +96,51 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
     ro.observe(canvas);
     resize();
 
+    // Pre-bake offscreen radial aurora stamps so per-frame painting uses GPU
+    // bitmap blits rather than reallocating gradient objects at 60Hz.
+    const makeGlowStamp = (cA: string, cB?: string) => {
+      const stamp = document.createElement('canvas');
+      stamp.width = 256;
+      stamp.height = 256;
+      const sg = stamp.getContext('2d');
+      if (sg) {
+        const grad = sg.createRadialGradient(128, 128, 0, 128, 128, 128);
+        grad.addColorStop(0, `${cA}2b`);
+        if (cB) grad.addColorStop(0.5, `${cB}14`);
+        grad.addColorStop(1, 'rgba(2,6,23,0)');
+        sg.fillStyle = grad;
+        sg.fillRect(0, 0, 256, 256);
+      }
+      return stamp;
+    };
+    const stamp1 = makeGlowStamp(cfg.c1, cfg.c2);
+    const stamp2 = makeGlowStamp(cfg.c2);
+
     const draw = (ms: number) => {
       const t = ms * 0.001;
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
       if (!w || !h) return;
 
-      px += (tx - px) * 0.04;
-      py += (ty - py) * 0.04;
+      px += (tx - px) * 0.06;
+      py += (ty - py) * 0.06;
 
       ctx.clearRect(0, 0, w, h);
 
-      // Dual radial aurora wash
-      const g1 = ctx.createRadialGradient(w * (0.28 + (px - 0.5) * 0.14), h * (0.28 + (py - 0.5) * 0.14), 0, w * 0.35, h * 0.35, Math.max(w, h) * 0.72);
-      g1.addColorStop(0, `${cfg.c1}2b`);
-      g1.addColorStop(0.5, `${cfg.c2}14`);
-      g1.addColorStop(1, 'rgba(2,6,23,0)');
-      ctx.fillStyle = g1;
-      ctx.fillRect(0, 0, w, h);
+      const r1 = Math.max(w, h) * 0.72;
+      ctx.drawImage(stamp1, w * (0.28 + (px - 0.5) * 0.14) - r1, h * (0.28 + (py - 0.5) * 0.14) - r1, r1 * 2, r1 * 2);
 
-      const g2 = ctx.createRadialGradient(w * (0.76 - (px - 0.5) * 0.1), h * (0.74 - (py - 0.5) * 0.1), 0, w * 0.76, h * 0.74, Math.max(w, h) * 0.52);
-      g2.addColorStop(0, `${cfg.c2}1c`);
-      g2.addColorStop(1, 'rgba(2,6,23,0)');
-      ctx.fillStyle = g2;
-      ctx.fillRect(0, 0, w, h);
+      const r2 = Math.max(w, h) * 0.52;
+      ctx.drawImage(stamp2, w * (0.76 - (px - 0.5) * 0.1) - r2, h * (0.74 - (py - 0.5) * 0.1) - r2, r2 * 2, r2 * 2);
 
-      // Connected telemetry constellation layer
+      // Connected telemetry constellation layer (squared distance avoids sqrt on misses)
       for (const n of nodes) {
         if (!reduced) {
           n.x = (n.x + n.vx + 1) % 1;
           n.y = (n.y + n.vy + 1) % 1;
         }
       }
+      const maxDistSq = 190 * 190;
       ctx.lineWidth = 0.75;
       for (let i = 0; i < nodes.length; i++) {
         const a = nodes[i];
@@ -137,8 +150,11 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
           const b = nodes[j];
           const bx = (b.x + (px - 0.5) * 0.02) * w;
           const by = (b.y + (py - 0.5) * 0.02) * h;
-          const d = Math.hypot(ax - bx, ay - by);
-          if (d < 190) {
+          const dx = ax - bx;
+          const dy = ay - by;
+          const dSq = dx * dx + dy * dy;
+          if (dSq < maxDistSq) {
+            const d = Math.sqrt(dSq);
             const alpha = Math.round((1 - d / 190) * 34)
               .toString(16)
               .padStart(2, '0');
@@ -230,10 +246,15 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
 
     let raf = 0;
     let alive = true;
+    let lastDraw = 0;
     const tick = (ms: number) => {
       raf = 0;
       if (!alive || document.visibilityState !== 'visible') return;
-      draw(ms);
+      // 30fps cap for background atmospheric canvas reduces CPU/GPU draw overhead by ~50%
+      if (ms - lastDraw >= 32) {
+        lastDraw = ms;
+        draw(ms);
+      }
       raf = requestAnimationFrame(tick);
     };
     const startLoop = () => {

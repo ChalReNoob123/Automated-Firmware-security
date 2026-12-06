@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useMotionValue, useSpring, useTransform } from 'framer-motion';
 import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { glassGlow } from './ui';
@@ -30,9 +30,9 @@ const HARDWARE_MODELS: HardwareModel[] = [
     id: 'gateway-pcb',
     tab: '01 · Gateway PCB',
     src: '/devices/reel-1.jpg',
-    eyebrow: '3D TWIN · EMBEDDED GATEWAY',
+    eyebrow: '3D VIDEO TWIN · EMBEDDED GATEWAY',
     title: 'Industrial Hub Cutaway & JTAG Bus',
-    subtitle: 'Drag to orbit or play the 3D optical scan loop across PCB traces, UART probes, and SoC gates.',
+    subtitle: 'Drag to orbit or scrub the 3D optical scan video loop across PCB traces, UART probes, and SoC gates.',
     specs: [
       ['ARCHITECTURE', 'ARMv8-A Cortex + SPI NOR'],
       ['DEBUG PROBES', 'SWD / JTAG / UART0'],
@@ -48,7 +48,7 @@ const HARDWARE_MODELS: HardwareModel[] = [
     id: 'silicon-die',
     tab: '02 · Silicon Die',
     src: '/devices/reel-2.jpg',
-    eyebrow: '3D TWIN · SILICON & FLASH DIE',
+    eyebrow: '3D VIDEO TWIN · SILICON & FLASH DIE',
     title: 'Decapsulated Cortex SoC & Faraday Array',
     subtitle: 'Exploded Z-layers inspect SPI flash partitions, kernel RWX flags, and AES-GCM sealed envelopes.',
     specs: [
@@ -66,7 +66,7 @@ const HARDWARE_MODELS: HardwareModel[] = [
     id: 'sdr-rf',
     tab: '03 · SDR RF Array',
     src: '/devices/reel-3.jpg',
-    eyebrow: '3D TWIN · SDR WIRELESS RIG',
+    eyebrow: '3D VIDEO TWIN · SDR WIRELESS RIG',
     title: 'BLE / Zigbee / Z-Wave Protocol Harness',
     subtitle: 'Kinematic camera pass over dual SMA antennas, differential protocol state fuzzing, and RF endpoints.',
     specs: [
@@ -80,6 +80,60 @@ const HARDWARE_MODELS: HardwareModel[] = [
       { id: 'rf-gate', x: 76, y: 40, label: 'Endpoint Audit', metric: 'STRICT TLS', detail: 'Flags SSL_VERIFY_NONE, telnetd exposure, and open legacy ports.' },
     ],
   },
+  {
+    id: 'ecu-glitch',
+    tab: '04 · ECU Glitch Rig',
+    src: '/devices/reel-4.jpg',
+    eyebrow: '3D VIDEO TWIN · AUTOMOTIVE CAN-BUS ECU',
+    title: 'Voltage Fault-Injection & BGA Probe Rig',
+    subtitle: 'Precision laser optical timing and crowbar glitch probe sweep across protected bootloader stages.',
+    specs: [
+      ['BUS', 'CAN-FD · FlexRay · LIN'],
+      ['GLITCH WINDOW', '4.2ns Crowbar Sweep'],
+      ['PROTECTION', 'Lockstep BootGuard'],
+    ],
+    hotspots: [
+      { id: 'bga-pin', x: 48, y: 46, label: 'BGA Optical Array', metric: 'LASER LOCKED', detail: 'Sub-millimeter cyan alignment beam probes secure-boot signature branch timing.' },
+      { id: 'can-rail', x: 26, y: 60, label: 'CAN-FD Transceiver', metric: 'FRAME FUZZ', detail: 'Monitors malformed UDS diagnostic frames and bootloader unlock seeds.' },
+      { id: 'vcore', x: 71, y: 52, label: 'VCORE Shunt Probe', metric: '1.12V PULSE', detail: 'Detects brownout reset bypass attempts and clock-glitch anomalies.' },
+    ],
+  },
+  {
+    id: 'tpm-enclave',
+    tab: '05 · Edge TPM Enclave',
+    src: '/devices/reel-5.jpg',
+    eyebrow: '3D VIDEO TWIN · EDGE COMPUTE ENCLAVE',
+    title: 'Autonomous SoC & Sapphire TPM 2.0 Vault',
+    subtitle: 'Volumetric scan of hardware Root-of-Trust registers, sealed NV indices, and encrypted trace veins.',
+    specs: [
+      ['ENCLAVE', 'TPM 2.0 · OP-TEE'],
+      ['KEY STORAGE', 'Hardware Sealed EK'],
+      ['MEMORY', 'PXN + MTE Guarded'],
+    ],
+    hotspots: [
+      { id: 'tpm-die', x: 52, y: 48, label: 'TPM 2.0 Core', metric: 'PCR-SIGNED', detail: 'Audits PCR[0..7] quote integrity and weak RSA-1024 endorsement keys.' },
+      { id: 'sapphire', x: 35, y: 38, label: 'Mesh Anti-Tamper', metric: 'ACTIVE GRID', detail: 'Detects microprobing discontinuity and cold-boot SRAM retention decay.' },
+      { id: 'bus-enc', x: 72, y: 58, label: 'Memory Encryption', metric: 'XTS-AES-256', detail: 'Validates DRAM inline crypto engine keys against side-channel leakage.' },
+    ],
+  },
+  {
+    id: 'fido-uefi',
+    tab: '06 · FIDO2 + UEFI Bench',
+    src: '/devices/reel-6.jpg',
+    eyebrow: '3D VIDEO TWIN · ZERO-TRUST AUTH BENCH',
+    title: 'FIDO2 Hardware Token & SPI UEFI Cradle',
+    subtitle: 'Combined hardware credential attestation and SPI flash verification prior to workspace enrollment.',
+    specs: [
+      ['AUTH', 'FIDO2 · TOTP · OAuth2'],
+      ['FIRMWARE', 'UEFI + Capsule Sign'],
+      ['LEDGER', 'SHA-256 Chain'],
+    ],
+    hotspots: [
+      { id: 'fido-key', x: 39, y: 54, label: 'FIDO2 Cryptokey', metric: 'P-256 ECDSA', detail: 'Hardware-backed asymmetric attestation prevents credential replay across origins.' },
+      { id: 'spi-dock', x: 64, y: 44, label: 'UEFI SPI Cradle', metric: 'VERIFIED ROM', detail: 'Cross-checks DXE driver hashes and flags unsigned OptionROM patches.' },
+      { id: 'fiber-link', x: 78, y: 64, label: 'Optic Telemetry', metric: 'ZERO-TRUST', detail: 'Streams cryptographic boot measurements directly into SentinelForge SIEM.' },
+    ],
+  },
 ];
 
 const CAMERA_PRESETS = [
@@ -89,31 +143,43 @@ const CAMERA_PRESETS = [
   { id: 'reset', label: 'Center', rx: 0, ry: 0, scale: 1.02 },
 ] as const;
 
-export default function Interactive3DModelStage({
+const CYCLE_DURATION_SEC = 16;
+
+function formatClock(sec: number) {
+  const s = Math.max(0, Math.floor(sec));
+  return `00:${String(s).padStart(2, '0')}`;
+}
+
+function Interactive3DModelStageInner({
   compact = false,
   defaultIndex = 0,
-  heading = 'Interactive 3D Hardware Twin Model',
+  heading = 'Interactive 3D Hardware Twin Video Model',
 }: {
   compact?: boolean;
   defaultIndex?: number;
   heading?: string;
 }) {
   const reduced = useSafeReducedMotion();
-  const [modelIdx, setModelIdx] = useState(Math.max(0, Math.min(HARDWARE_MODELS.length - 1, defaultIndex)));
+  const safeDefault = Math.max(0, Math.min(HARDWARE_MODELS.length - 1, defaultIndex));
+  const [modelIdx, setModelIdx] = useState(safeDefault);
   const [playing, setPlaying] = useState(true);
+  const [autoCycle, setAutoCycle] = useState(false);
+  const [speed, setSpeed] = useState<0.5 | 1 | 2>(1);
   const [exploded, setExploded] = useState(true);
-  const [activeSpot, setActiveSpot] = useState<string | null>(HARDWARE_MODELS[0].hotspots[0].id);
+  const [activeSpot, setActiveSpot] = useState<string | null>(HARDWARE_MODELS[safeDefault].hotspots[0].id);
   const [zoom, setZoom] = useState(1.03);
+  const [progress, setProgress] = useState(0); // 0..1 visual video phase
   const stageRef = useRef<HTMLElement>(null);
   const dragging = useRef<{ x: number; y: number; rx: number; ry: number } | null>(null);
+  const phaseRef = useRef(0);
 
   // Initialize at 0 on SSR so first client paint matches identically before orbit ticks.
   const rawRx = useMotionValue(0);
   const rawRy = useMotionValue(0);
   const rx = useSpring(rawRx, { stiffness: 120, damping: 18, mass: 0.6 });
   const ry = useSpring(rawRy, { stiffness: 120, damping: 18, mass: 0.6 });
-  const parallaxX = useTransform(ry, [-18, 18], [-16, 16]);
-  const parallaxY = useTransform(rx, [-18, 18], [14, -14]);
+  const parallaxX = useTransform(ry, [-20, 20], [-18, 18]);
+  const parallaxY = useTransform(rx, [-20, 20], [16, -16]);
 
   const model = HARDWARE_MODELS[modelIdx];
   const selectedSpot = model.hotspots.find((h) => h.id === activeSpot) ?? model.hotspots[0];
@@ -125,19 +191,30 @@ export default function Interactive3DModelStage({
     let inView = true;
     let raf = 0;
     let alive = true;
-    const t0 = performance.now();
+    let lastNow = performance.now();
+    let uiTickAccum = 0;
 
     const tick = (now: number) => {
       raf = 0;
       if (!alive || !inView || document.visibilityState !== 'visible') return;
+      const dt = Math.min(0.1, Math.max(0, (now - lastNow) / 1000));
+      lastNow = now;
       if (!dragging.current) {
-        const t = (now - t0) / 1000;
-        rawRy.set(Math.sin(t * 0.55) * 9.5);
-        rawRx.set(Math.cos(t * 0.42) * 5.5 + 3);
+        phaseRef.current = (phaseRef.current + (dt * speed) / CYCLE_DURATION_SEC) % 1;
+        const rad = phaseRef.current * Math.PI * 2;
+        rawRy.set(Math.sin(rad) * 10.5);
+        rawRx.set(Math.cos(rad * 0.8) * 6 + 3);
+        uiTickAccum += dt;
+        // Throttle scrubber React state updates to ~10Hz so DOM never janks
+        if (uiTickAccum >= 0.1) {
+          uiTickAccum = 0;
+          setProgress(phaseRef.current);
+        }
       }
       raf = requestAnimationFrame(tick);
     };
     const startLoop = () => {
+      lastNow = performance.now();
       if (alive && inView && document.visibilityState === 'visible' && !raf) {
         raf = requestAnimationFrame(tick);
       }
@@ -166,21 +243,54 @@ export default function Interactive3DModelStage({
       io?.disconnect();
       document.removeEventListener('visibilitychange', startLoop);
     };
-  }, [playing, reduced, rawRx, rawRy]);
+  }, [playing, reduced, speed, rawRx, rawRy]);
 
-  const selectModel = (i: number) => {
+  // Optional continuous hardware tour video cycle across all 6 hardware twins
+  useEffect(() => {
+    if (!autoCycle || !playing || reduced) return;
+    const iv = window.setInterval(() => {
+      setModelIdx((curr) => {
+        const next = (curr + 1) % HARDWARE_MODELS.length;
+        setActiveSpot(HARDWARE_MODELS[next].hotspots[0].id);
+        return next;
+      });
+    }, 6500);
+    return () => window.clearInterval(iv);
+  }, [autoCycle, playing, reduced]);
+
+  const selectModel = useCallback((i: number) => {
     setModelIdx(i);
     setActiveSpot(HARDWARE_MODELS[i].hotspots[0].id);
     sfxSelect();
-  };
+  }, []);
 
-  const applyPreset = (p: (typeof CAMERA_PRESETS)[number]) => {
-    setPlaying(false);
-    rawRx.set(p.rx);
-    rawRy.set(p.ry);
-    setZoom(p.scale);
+  const applyPreset = useCallback(
+    (p: (typeof CAMERA_PRESETS)[number]) => {
+      setPlaying(false);
+      rawRx.set(p.rx);
+      rawRy.set(p.ry);
+      setZoom(p.scale);
+      sfxSelect();
+    },
+    [rawRx, rawRy],
+  );
+
+  const scrubTo = useCallback(
+    (nextPhase: number) => {
+      const clamped = Math.max(0, Math.min(1, nextPhase));
+      phaseRef.current = clamped;
+      setProgress(clamped);
+      const rad = clamped * Math.PI * 2;
+      rawRy.set(Math.sin(rad) * 10.5);
+      rawRx.set(Math.cos(rad * 0.8) * 6 + 3);
+    },
+    [rawRx, rawRy],
+  );
+
+  const cycleSpeed = useCallback(() => {
     sfxSelect();
-  };
+    setSpeed((prev) => (prev === 1 ? 2 : prev === 2 ? 0.5 : 1));
+  }, []);
 
   return (
     <section
@@ -210,12 +320,18 @@ export default function Interactive3DModelStage({
     >
       <div className="sf-3d-toolbar">
         <div>
-          <div style={{ fontSize: 10.5, letterSpacing: 2.2, color: '#22d3ee', fontFamily: 'monospace' }}>
-            {model.eyebrow}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span className="sf-3d-live-rec">
+              <i className={playing && !reduced ? 'on' : ''} />
+              {playing && !reduced ? '3D STREAM' : 'PAUSED'}
+            </span>
+            <span style={{ fontSize: 10.5, letterSpacing: 2, color: '#22d3ee', fontFamily: 'monospace' }}>
+              {model.eyebrow}
+            </span>
           </div>
-          <h3 style={{ margin: '2px 0 0', fontSize: compact ? 16 : 19, color: '#f8fafc' }}>{heading}</h3>
+          <h3 style={{ margin: '4px 0 0', fontSize: compact ? 16 : 19, color: '#f8fafc' }}>{heading}</h3>
         </div>
-        <div className="sf-3d-tabs" role="tablist" aria-label="Hardware 3D models">
+        <div className="sf-3d-tabs" role="tablist" aria-label="Hardware 3D video models">
           {HARDWARE_MODELS.map((m, i) => (
             <button
               key={m.id}
@@ -223,7 +339,7 @@ export default function Interactive3DModelStage({
               role="tab"
               aria-selected={i === modelIdx}
               className={`sf-btn${i === modelIdx ? ' sf-btn-accent' : ''}`}
-              style={{ padding: '6px 11px', fontSize: 11.5 }}
+              style={{ padding: '5px 10px', fontSize: 11 }}
               onClick={() => selectModel(i)}
             >
               {m.tab}
@@ -234,7 +350,7 @@ export default function Interactive3DModelStage({
 
       <div
         className="sf-3d-viewport"
-        style={{ height: compact ? 310 : 420, cursor: 'grab' }}
+        style={{ height: compact ? 290 : 420, cursor: 'grab' }}
         onPointerDown={(e) => {
           setPlaying(false);
           dragging.current = { x: e.clientX, y: e.clientY, rx: rawRx.get(), ry: rawRy.get() };
@@ -257,10 +373,10 @@ export default function Interactive3DModelStage({
           <AnimatePresence mode="wait">
             <motion.div
               key={model.id}
-              initial={reduced ? false : { opacity: 0, scale: 1.06 }}
+              initial={reduced ? false : { opacity: 0, scale: 1.05 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={reduced ? undefined : { opacity: 0, scale: 0.97 }}
-              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+              transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
               className="sf-3d-plate-layer"
             >
               <motion.img
@@ -268,7 +384,7 @@ export default function Interactive3DModelStage({
                 alt={model.title}
                 draggable={false}
                 decoding="async"
-                loading={modelIdx === 0 ? 'eager' : 'lazy'}
+                loading={modelIdx === safeDefault ? 'eager' : 'lazy'}
                 className={`sf-3d-img${playing && !reduced ? ' sf-3d-kenburns' : ''}`}
                 style={reduced ? undefined : { x: parallaxX, y: parallaxY }}
               />
@@ -333,19 +449,65 @@ export default function Interactive3DModelStage({
         </div>
       </div>
 
-      {/* Camera Orbit Presets + Playback + Specs Strip */}
+      {/* Interactive Video Timeline Scrubber */}
+      <div className="sf-3d-timeline">
+        <button
+          type="button"
+          className="sf-3d-play-pill"
+          onClick={() => {
+            setPlaying((p) => !p);
+            sfxSelect();
+          }}
+          aria-label={playing ? 'Pause 3D video orbit' : 'Play 3D video orbit'}
+        >
+          {playing ? '❚❚' : '▶'}
+        </button>
+        <span className="sf-3d-timecode">
+          {formatClock(progress * CYCLE_DURATION_SEC)} / {formatClock(CYCLE_DURATION_SEC)}
+        </span>
+        <input
+          type="range"
+          min={0}
+          max={1000}
+          value={Math.round(progress * 1000)}
+          aria-label="Scrub 3D video orbit timeline"
+          className="sf-3d-scrub"
+          onChange={(e) => {
+            setPlaying(false);
+            scrubTo(Number(e.target.value) / 1000);
+          }}
+        />
+        <button type="button" className="sf-3d-speed" onClick={cycleSpeed} title="Playback speed">
+          {speed}×
+        </button>
+        <label className="sf-3d-zoom-wrap" title="Optical zoom">
+          <span>{Math.round(zoom * 100)}%</span>
+          <input
+            type="range"
+            min={96}
+            max={122}
+            value={Math.round(zoom * 100)}
+            aria-label="Camera zoom"
+            className="sf-3d-zoom-range"
+            onChange={(e) => setZoom(Number(e.target.value) / 100)}
+          />
+        </label>
+      </div>
+
+      {/* Camera Orbit Presets + Auto-Cycle + Specs Strip */}
       <div className="sf-3d-footer">
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           <button
             type="button"
-            className={`sf-btn${playing ? ' sf-btn-accent' : ''}`}
+            className={`sf-btn${autoCycle ? ' sf-btn-accent' : ''}`}
             style={{ padding: '5px 10px', fontSize: 11.5 }}
             onClick={() => {
-              setPlaying((p) => !p);
+              setAutoCycle((v) => !v);
+              if (!playing) setPlaying(true);
               sfxSelect();
             }}
           >
-            {playing ? '❚❚ Video Orbit' : '▶ Video Orbit'}
+            {autoCycle ? '⟳ Auto-Tour: On' : '⟳ Auto-Tour'}
           </button>
           <button
             type="button"
@@ -382,3 +544,6 @@ export default function Interactive3DModelStage({
     </section>
   );
 }
+
+const Interactive3DModelStage = memo(Interactive3DModelStageInner);
+export default Interactive3DModelStage;

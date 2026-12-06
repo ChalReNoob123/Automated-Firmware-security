@@ -1,10 +1,19 @@
 'use client';
-import { useState, type PointerEvent } from 'react';
+import dynamic from 'next/dynamic';
+import { memo, useState, type PointerEvent } from 'react';
 import { motion } from 'framer-motion';
 import ArtPanel from '../ArtPanel';
 import { glassGlow } from '../components/ui';
 import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { sfxSelect } from '../audio/sfx';
+
+const Interactive3DModelStage = dynamic(() => import('../components/Interactive3DModelStage'), {
+  loading: () => (
+    <div className="sf-glass sf-3d-shell" style={{ height: 390, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#67e8f9', fontFamily: 'monospace', fontSize: 12 }}>
+      Loading 3D Hardware Video Twin…
+    </div>
+  ),
+});
 
 export type AuthGuardItem = {
   id: string;
@@ -25,6 +34,30 @@ type PlateOption = {
 
 const PLATES: readonly PlateOption[] = [
   {
+    id: 'fido',
+    label: 'FIDO2 + UEFI',
+    src: '/devices/reel-6.jpg',
+    tag: 'HARDWARE TOKEN + SPI',
+    caption: 'Zero-Trust Key & UEFI Dock',
+    sub: 'P-256 hardware key attestation paired with SPI NOR verification before workspace entry.',
+  },
+  {
+    id: 'ecu',
+    label: 'ECU Glitch Rig',
+    src: '/devices/reel-4.jpg',
+    tag: 'CAN-FD OPTICAL GLITCH',
+    caption: 'Automotive ECU Fault-Injection',
+    sub: '4.2ns crowbar glitch sweeps and cyan laser timing probes over exposed BGA pins.',
+  },
+  {
+    id: 'enclave',
+    label: 'Edge TPM 2.0',
+    src: '/devices/reel-5.jpg',
+    tag: 'AES-XTS SAPPHIRE VAULT',
+    caption: 'Autonomous SoC Cryptographic Vault',
+    sub: 'Measured PCR quotes and hardware-sealed keyring isolation for multi-tenant workspaces.',
+  },
+  {
     id: 'bench',
     label: 'Gateway PCB',
     src: '/devices/reel-1.jpg',
@@ -34,7 +67,7 @@ const PLATES: readonly PlateOption[] = [
   },
   {
     id: 'silicon',
-    label: 'Silicon Vault',
+    label: 'Silicon Die',
     src: '/devices/reel-2.jpg',
     tag: 'AES-256-GCM ENVELOPE',
     caption: 'Partitioned Keyring & Attestation',
@@ -42,7 +75,7 @@ const PLATES: readonly PlateOption[] = [
   },
   {
     id: 'rf',
-    label: 'RF Telemetry',
+    label: 'SDR RF Lab',
     src: '/devices/reel-3.jpg',
     tag: 'ZERO-TRUST TELEMETRY',
     caption: 'Edge WAF & Origin Hardening',
@@ -90,7 +123,7 @@ function GuardIcon({ kind, accent }: { kind: AuthGuardItem['icon']; accent: stri
   }
 }
 
-export default function AuthShowcase({
+function AuthShowcaseInner({
   mode,
   guards,
 }: {
@@ -98,7 +131,7 @@ export default function AuthShowcase({
   guards: readonly AuthGuardItem[];
 }) {
   const reduced = useSafeReducedMotion();
-  const [view, setView] = useState<'canvas' | 'hardware'>('canvas');
+  const [view, setView] = useState<'video3d' | 'canvas' | 'hardware'>('video3d');
   const [plateIdx, setPlateIdx] = useState(mode === 'login' ? 0 : 1);
   const [activeGuard, setActiveGuard] = useState(0);
 
@@ -141,14 +174,14 @@ export default function AuthShowcase({
           <button
             type="button"
             role="tab"
-            aria-selected={view === 'canvas'}
-            className={view === 'canvas' ? 'active' : ''}
+            aria-selected={view === 'video3d'}
+            className={view === 'video3d' ? 'active' : ''}
             onClick={() => {
               sfxSelect();
-              setView('canvas');
+              setView('video3d');
             }}
           >
-            Aurora Shield
+            3D Video Twin
           </button>
           <button
             type="button"
@@ -160,13 +193,31 @@ export default function AuthShowcase({
               setView('hardware');
             }}
           >
-            Hardware Twin
+            6× Hardware Plates
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'canvas'}
+            className={view === 'canvas' ? 'active' : ''}
+            onClick={() => {
+              sfxSelect();
+              setView('canvas');
+            }}
+          >
+            Aurora Shield
           </button>
         </div>
       </div>
 
       {/* Primary Visual Stage */}
-      {view === 'canvas' ? (
+      {view === 'video3d' ? (
+        <Interactive3DModelStage
+          compact
+          defaultIndex={mode === 'login' ? 5 : 4}
+          heading={mode === 'login' ? 'Zero-Trust Hardware 3D Video Twin' : 'Enclave & Fault-Injection 3D Video Twin'}
+        />
+      ) : view === 'canvas' ? (
         <div className="sf-auth-stage-frame" onPointerMove={handleTiltMove} onPointerLeave={resetTilt}>
           <div className="sf-auth-reticle" aria-hidden="true">
             <i className="tl" />
@@ -201,6 +252,7 @@ export default function AuthShowcase({
             src={plate.src}
             alt={plate.caption}
             className="sf-auth-plate-img"
+            decoding="async"
             loading="eager"
           />
           <div className="sf-auth-plate-scrim" />
@@ -279,3 +331,6 @@ export default function AuthShowcase({
     </motion.div>
   );
 }
+
+const AuthShowcase = memo(AuthShowcaseInner);
+export default AuthShowcase;

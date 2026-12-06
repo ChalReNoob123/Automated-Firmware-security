@@ -1,12 +1,14 @@
 'use client';
+import dynamic from 'next/dynamic';
 import { motion } from 'framer-motion';
 import { GhostNum, MaskWords, Reveal } from './motionKit';
 import { glassGlow } from './components/ui';
 import ArtPanel from './ArtPanel';
 import CapabilityIndex from './CapabilityIndex';
-import DeviceReel from './DeviceReel';
-import Interactive3DModelStage from './components/Interactive3DModelStage';
 import MarqueeBand from './MarqueeBand';
+
+const DeviceReel = dynamic(() => import('./DeviceReel'));
+const Interactive3DModelStage = dynamic(() => import('./components/Interactive3DModelStage'));
 
 // Below-the-fold showcase: aggregate threat ticker, capability index (Lusion-
 // style rows), pipeline strip, consensus banner, CTA. All staged reveals;
