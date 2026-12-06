@@ -30,9 +30,14 @@ on:
     # The workflow file itself is included so a change to CI is exercised by CI.
     paths: ['apps/**', 'packages/**', 'k8s/**', 'package.json', 'package-lock.json', '.github/workflows/ci.yml']
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -73,8 +78,14 @@ jobs:
       # high/critical advisories. Dev-only tooling is reported separately
       # (see SECURITY.md: Vite 7 advisory belongs to the legacy SentinelGrid
       # dev server, which is not shipped).
+      - name: backend ESM syntax check
+        run: |
+          node --check backend/app.js
+          node --check backend/controllers/authController.js
+          node --check backend/services/threatIntelService.js
+          node --check backend/utils/auth.js
       - name: audit (production deps, blocking)
-        run: npm audit --workspaces --omit=dev --audit-level=high
+        run: npm audit --workspaces --omit=dev --audit-level=high && npm audit --omit=dev --audit-level=high
       - name: secret scan (no committed credentials)
         run: |
           ! git grep -nIE "(ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)" \
