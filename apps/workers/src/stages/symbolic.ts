@@ -23,10 +23,56 @@ export type SymbolicAnalysisResult = {
   accuracyBoost: number; // percentage point precision lift from filtering guarded paths
 };
 
-const BOUNDS_GUARD_RE = /\b(sizeof\s*\(|strnlen\s*\(|strlcpy\s*\(|strlcat\s*\(|snprintf_s\b|memcpy_s\b|<\s*sizeof\b|<=\s*sizeof\b|min\s*\()/i;
-const INT_OVERFLOW_ALLOC_RE = /\b(?:malloc|calloc|realloc|alloca)\s*\([^)]*\*[^)]*\)/i;
-const UNSAFE_PRINTF_RE = /\b(?:printf|fprintf|sprintf|syslog)\s*\(\s*(?:[a-zA-Z_][a-zA-Z0-9_]*)\s*(?:,|\))/;
+const BOUNDS_GUARD_RE = /\b(?:sizeof|strnlen|strlcpy|strlcat|snprintf_s|memcpy_s|min)\b/i;
+const ALLOC_FNS = ['malloc', 'calloc', 'realloc', 'alloca'] as const;
+const PRINTF_FNS = ['fprintf', 'sprintf', 'printf', 'syslog'] as const;
+const IDENT_ONLY_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 const SINK_NAMES = ['strcpy', 'strcat', 'sprintf', 'gets', 'memcpy', 'memmove', 'system', 'popen', 'execve', 'printf'] as const;
+
+function isWordBoundaryChar(ch: string | undefined): boolean {
+  return !ch || !/[a-zA-Z0-9_]/.test(ch);
+}
+
+function hasAllocMultiplyOverflow(line: string): boolean {
+  const lower = line.toLowerCase();
+  for (const fn of ALLOC_FNS) {
+    let from = 0;
+    while (from < lower.length) {
+      const idx = lower.indexOf(fn, from);
+      if (idx === -1) break;
+      from = idx + fn.length;
+      if (!isWordBoundaryChar(lower[idx - 1])) continue;
+      let cursor = from;
+      while (cursor < lower.length && (lower[cursor] === ' ' || lower[cursor] === '\t')) cursor++;
+      if (lower[cursor] !== '(') continue;
+      const close = lower.indexOf(')', cursor + 1);
+      if (close !== -1 && lower.slice(cursor + 1, close).includes('*')) return true;
+    }
+  }
+  return false;
+}
+
+function hasUnsafePrintf(line: string): boolean {
+  if (line.includes('"%')) return false;
+  for (const fn of PRINTF_FNS) {
+    let from = 0;
+    while (from < line.length) {
+      const idx = line.indexOf(fn, from);
+      if (idx === -1) break;
+      from = idx + fn.length;
+      if (!isWordBoundaryChar(line[idx - 1])) continue;
+      let cursor = from;
+      while (cursor < line.length && (line[cursor] === ' ' || line[cursor] === '\t')) cursor++;
+      if (line[cursor] !== '(') continue;
+      const endArg = line.slice(cursor + 1).search(/[,)]/);
+      if (endArg > 0) {
+        const arg = line.slice(cursor + 1, cursor + 1 + endArg).trim();
+        if (IDENT_ONLY_RE.test(arg)) return true;
+      }
+    }
+  }
+  return false;
+}
 
 function hasNearbyBoundsGuard(lines: string[], idx: number): boolean {
   const from = Math.max(0, idx - 3);
@@ -59,8 +105,8 @@ export function verifySymbolicConstraints(
     if (!matchedSink) continue;
 
     const guarded = hasNearbyBoundsGuard(lines, idx);
-    const integerOverflowRisk = INT_OVERFLOW_ALLOC_RE.test(line) || (idx > 0 && INT_OVERFLOW_ALLOC_RE.test(lines[idx - 1]));
-    const formatStringRisk = matchedSink === 'printf' && UNSAFE_PRINTF_RE.test(line) && !line.includes('"%');
+    const integerOverflowRisk = hasAllocMultiplyOverflow(line) || (idx > 0 && hasAllocMultiplyOverflow(lines[idx - 1]));
+    const formatStringRisk = matchedSink === 'printf' && hasUnsafePrintf(line);
 
     let status: SymbolicStatus = 'needs-review';
     let constraintSummary = 'Path reaches sensitive sink without explicit length invariant';
