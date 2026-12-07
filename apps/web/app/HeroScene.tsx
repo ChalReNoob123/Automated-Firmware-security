@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import PostFX from './post/PostFX';
 import { useQuality } from './quality';
 import RenderBoundary from './components/RenderBoundary';
-import { createHdrCircuitMap, RoomEnvRig } from './lib/threeEnv';
+import { RoomEnvRig } from './lib/threeEnv';
 
 // Cinematic hero scene: device core + exploded shards + threat-radar rings + sweep + starfield.
 // Deterministic (seeded) layout, capped pixel ratio, pointer parallax. No postprocessing
@@ -88,17 +88,7 @@ function Core() {
       </mesh>
       <mesh ref={heart}>
         <octahedronGeometry args={[1]} />
-        <meshPhysicalMaterial
-          color="#0ea5e9"
-          emissive="#22d3ee"
-          emissiveIntensity={2.6}
-          roughness={0.12}
-          metalness={0.35}
-          clearcoat={1.0}
-          clearcoatRoughness={0.08}
-          iridescence={0.65}
-          envMapIntensity={2.0}
-        />
+        <meshStandardMaterial color="#0ea5e9" emissive="#22d3ee" emissiveIntensity={2.2} roughness={0.2} />
       </mesh>
     </group>
   );
@@ -106,8 +96,6 @@ function Core() {
 
 function Shards({ count = 14 }: { count?: number }) {
   const group = useRef<THREE.Group>(null);
-  const circuitTex = useMemo(() => createHdrCircuitMap(256), []);
-  useEffect(() => () => circuitTex.dispose(), [circuitTex]);
   const items = useMemo(() => {
     const rng = mulberry(0x5eed);
     return Array.from({ length: count }, (_, i) => ({
@@ -132,18 +120,7 @@ function Shards({ count = 14 }: { count?: number }) {
       {items.map((s, i) => (
         <mesh key={i} position={[Math.cos(s.angle) * s.radius, s.y, Math.sin(s.angle) * s.radius]} rotation={s.tilt}>
           <boxGeometry args={s.size} />
-          <meshPhysicalMaterial
-            color={s.cyan ? '#0e7490' : '#6d28d9'}
-            emissive={s.cyan ? '#22d3ee' : '#a855f7'}
-            emissiveIntensity={0.62}
-            roughness={0.28}
-            metalness={0.72}
-            clearcoat={0.85}
-            clearcoatRoughness={0.14}
-            bumpMap={circuitTex}
-            bumpScale={0.015}
-            roughnessMap={circuitTex}
-          />
+          <meshStandardMaterial color={s.cyan ? '#0e7490' : '#6d28d9'} emissive={s.cyan ? '#22d3ee' : '#a855f7'} emissiveIntensity={0.55} roughness={0.35} metalness={0.6} />
         </mesh>
       ))}
     </group>
@@ -223,7 +200,7 @@ export default function HeroScene() {
       >
         <color attach="background" args={['#020617']} />
         <fog attach="fog" args={['#020617', 12, 34]} />
-        <RoomEnvRig intensity={0.66} exposure={1.08} />
+        <RoomEnvRig intensity={0.55} />
         <ambientLight intensity={0.55} />
         <pointLight position={[8, 6, 8]} intensity={60} color="#22d3ee" />
         <pointLight position={[-8, -4, 6]} intensity={50} color="#a855f7" />

@@ -140,42 +140,40 @@ test('hydration & RAF viewport performance guards are active across animated sur
   assert.match(cursorSrc, /if \(!settled\)/);
 });
 
-test('ray-tracing, HDR textures, fluid zero-alloc baking, and crash boundaries are wired across all pages', () => {
+test('crash boundaries, zero-alloc fluid baking, and clean 2D backdrops are active without ray-tracing or HDR overhead', () => {
   assert.ok(existsSync(join(appRoot, 'global-error.tsx')));
   assert.ok(existsSync(join(appRoot, 'components', 'RenderBoundary.tsx')));
 
   const threeEnvSrc = readFileSync(join(appRoot, 'lib', 'threeEnv.ts'), 'utf8');
-  assert.match(threeEnvSrc, /bestHdrTargetType/);
+  assert.match(threeEnvSrc, /safeRenderTargetType/);
   assert.match(threeEnvSrc, /attachContextLossRecovery/);
-  assert.match(threeEnvSrc, /createHdrCircuitMap/);
-  assert.match(threeEnvSrc, /ACESFilmicToneMapping/);
+  assert.doesNotMatch(threeEnvSrc, /getHdrStudioFloatData|getHdrStudioHalfData|createHdrCircuitMap|floatToHalf/);
 
   const postFxSrc = readFileSync(join(appRoot, 'post', 'PostFX.tsx'), 'utf8');
-  assert.match(postFxSrc, /bestHdrTargetType\(gl\)/);
+  assert.match(postFxSrc, /safeRenderTargetType\(gl\)/);
   assert.match(postFxSrc, /isContextLost/);
 
   for (const scene of ['HeroScene.tsx', 'StoryScene.tsx', 'xr/XrBlocksStudio.tsx']) {
     const src = readFileSync(join(appRoot, scene), 'utf8');
     assert.match(src, /RenderBoundary/, `${scene} should isolate GPU/3D faults with RenderBoundary`);
-    assert.match(src, /RoomEnvRig|Env/, `${scene} should bind HDR PMREM studio reflections`);
+    assert.doesNotMatch(src, /createHdrCircuitMap/);
   }
 
   const pageCanvasSrc = readFileSync(join(appRoot, 'canvases', 'PageCanvas.tsx'), 'utf8');
-  assert.match(pageCanvasSrc, /mapScene/);
-  assert.match(pageCanvasSrc, /sampleHdrEnv/);
-  assert.match(pageCanvasSrc, /reflect\(rd, n\)/);
-  assert.match(pageCanvasSrc, /refract\(rd, n/);
-  assert.match(pageCanvasSrc, /webglcontextlost/);
+  assert.match(pageCanvasSrc, /getCachedGlowStamp/);
   assert.match(pageCanvasSrc, /IntersectionObserver/);
+  assert.doesNotMatch(pageCanvasSrc, /RT_FRAG|HDR_COMPOSITE_FRAG|EXT_color_buffer_float|RGBA16F/);
 
   const fluidSrc = readFileSync(join(appRoot, 'FluidScene.tsx'), 'utf8');
   assert.match(fluidSrc, /bakeAuraSprite/);
   assert.doesNotMatch(fluidSrc.slice(fluidSrc.indexOf('const paint')), /createRadialGradient/);
 
-  const loginSrc = readFileSync(join(appRoot, 'login', 'page.tsx'), 'utf8');
-  const signupSrc = readFileSync(join(appRoot, 'signup', 'page.tsx'), 'utf8');
-  assert.match(loginSrc, /LoginCanvas/);
-  assert.match(signupSrc, /SignupCanvas/);
+  const footerSrc = readFileSync(join(appRoot, 'Footer.tsx'), 'utf8');
+  assert.match(footerSrc, /sf-footer-grid/);
+  assert.match(footerSrc, /FOOTER_GROUPS/);
+  assert.match(footerSrc, /Command & Telemetry/);
+  assert.match(footerSrc, /Hardware & Twin/);
+  assert.match(footerSrc, /Security & Intelligence/);
 
   const labSrc = readFileSync(join(appRoot, 'lab', 'AndroidLab.tsx'), 'utf8');
   assert.match(labSrc, /Snapshot state could not be parsed safely/);

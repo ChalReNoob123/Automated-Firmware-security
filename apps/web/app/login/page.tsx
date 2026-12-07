@@ -2,7 +2,6 @@ import { PageHeader } from '../motionKit';
 import AuthForm from '../auth/AuthForm';
 import AuthVideoStage from '../auth/AuthVideoStage';
 import BrandLogo from '../components/BrandLogo';
-import { LoginCanvas } from '../canvases';
 
 const TRUST_HIGHLIGHTS = [
   {
@@ -52,7 +51,6 @@ export default function LoginPage() {
   return (
     <div className="sf-auth-shell sf-auth-fullscreen">
       <AuthVideoStage mode="login" />
-      <LoginCanvas />
       <div className="sf-auth-overlay-content">
         <header className="sf-auth-topbar-minimal">
           <a href="/?preview=1" style={{ textDecoration: 'none' }} aria-label="SentinelForge overview">

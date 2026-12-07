@@ -172,15 +172,7 @@ export const apiCache = new MemoryLRU<CachedHttpPayload>({
   defaultTtlMs: 25_000,
 });
 
-// Tier-2 Procedural Linear-HDR Float32 / WebGL Texture & PMREM Environment cache
-export const textureCache = new MemoryLRU<unknown>({
-  name: 'hdr-textures',
-  maxEntries: 40,
-  maxBytes: 24 * 1024 * 1024,
-  defaultTtlMs: 10 * 60_000,
-});
-
-// Tier-3 Offscreen 2D Canvas & Aura Sprite cache (reused across navigations)
+// Tier-2 Offscreen 2D Canvas & Aura Sprite cache (reused across navigations)
 export const canvasBakeCache = new MemoryLRU<unknown>({
   name: 'canvas-bakes',
   maxEntries: 36,
@@ -207,5 +199,5 @@ export function dedupeInflight<T>(key: string, factory: () => Promise<T>): Promi
 }
 
 export function getAllCacheStats(): CacheStats[] {
-  return [apiCache.getStats(), textureCache.getStats(), canvasBakeCache.getStats()];
+  return [apiCache.getStats(), canvasBakeCache.getStats()];
 }
