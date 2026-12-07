@@ -93,7 +93,7 @@ export function BrandMark({ size = 36 }: { size?: number }) {
 
 export default function BrandLogo({
   collapsed = false,
-  size = 36,
+  size = 34,
 }: {
   collapsed?: boolean;
   size?: number;
@@ -105,14 +105,14 @@ export default function BrandLogo({
         <span className="sf-brand-copy">
           <span className="sf-brand-title">
             <span className="sf-brand-text">
-              <strong style={{ color: '#f8fafc', fontWeight: 800 }}>SENTINEL</strong>
-              <strong className="sf-gradient-text" style={{ fontWeight: 800 }}>FORGE</strong>
+              <strong style={{ color: '#f8fafc', fontWeight: 700 }}>Sentinel</strong>
+              <strong className="sf-gradient-text" style={{ fontWeight: 700 }}>Forge</strong>
             </span>
-            <span className="sf-brand-ver" aria-hidden>
-              V3
+            <span className="sf-brand-ver" aria-hidden="true">
+              v3
             </span>
           </span>
-          <span className="sf-brand-sub">IOT FIRMWARE SECURITY OS</span>
+          <span className="sf-brand-sub">Firmware Security</span>
         </span>
       )}
     </span>

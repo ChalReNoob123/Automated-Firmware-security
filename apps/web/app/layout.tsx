@@ -15,7 +15,7 @@ export const viewport = { themeColor: '#020617' };
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className="sf-body" style={{ background: '#020617', color: '#e2e8f0', margin: 0, fontFamily: 'system-ui' }} suppressHydrationWarning>
+      <body className="sf-body" style={{ background: '#020617', color: '#e2e8f0', margin: 0 }} suppressHydrationWarning>
         <Cursor />
         <ClickFx />
         <PointerGlow />

@@ -59,9 +59,9 @@ export default function LoginPage() {
           <div className="sf-auth-topbar-right">
             <div className="sf-auth-telemetry-bar" aria-label="Security posture status">
               <span>
-                <i /> POSTGRESQL 16
+                <i /> PostgreSQL 16
               </span>
-              <span>OAUTH2 HMAC</span>
+              <span>OAuth 2.0</span>
               <span>TOTP 2FA</span>
             </div>
             <a href="/?preview=1" className="sf-btn sf-auth-back-pill">
