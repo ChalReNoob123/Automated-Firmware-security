@@ -96,6 +96,10 @@ export default function LoginPage() {
             <AuthForm mode="login" />
           </section>
         </div>
+
+        <footer className="sf-auth-footer-bar">
+          <span>SentinelForge Security OS · v3.0 · Zero-Trust Workbench</span>
+        </footer>
       </div>
     </div>
   );

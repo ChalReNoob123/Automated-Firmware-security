@@ -175,6 +175,11 @@ test('crash boundaries, zero-alloc fluid baking, and clean 2D backdrops are acti
   assert.match(footerSrc, /Hardware & Twin/);
   assert.match(footerSrc, /Security & Intelligence/);
 
+  const loginSrc = readFileSync(join(appRoot, 'login', 'page.tsx'), 'utf8');
+  const signupSrc = readFileSync(join(appRoot, 'signup', 'page.tsx'), 'utf8');
+  assert.match(loginSrc, /sf-auth-footer-bar/);
+  assert.match(signupSrc, /sf-auth-footer-bar/);
+
   const labSrc = readFileSync(join(appRoot, 'lab', 'AndroidLab.tsx'), 'utf8');
   assert.match(labSrc, /Snapshot state could not be parsed safely/);
 });
