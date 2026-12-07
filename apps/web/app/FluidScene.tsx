@@ -30,8 +30,8 @@ function bakeAuraSprite(hue: number, sat: number, light: number, alpha: number):
   return c;
 }
 
-// Pre-bake HDR-inspired multi-stop chromatic aura sprites into shared LRU
-// canvas cache so 60Hz animation & navigations do zero redundant gradient bakes.
+// Pre-bake smooth multi-stop chromatic aura sprites into shared LRU canvas cache
+// so 60Hz animation & route transitions do zero redundant gradient bakes.
 function getAuraSprite(idx: number, hue: number, sat: number, light: number, alpha: number): HTMLCanvasElement {
   const key = `fluid-aura:${idx}:${hue}:${alpha.toFixed(2)}`;
   const cached = canvasBakeCache.get(key) as HTMLCanvasElement | undefined;
@@ -41,7 +41,7 @@ function getAuraSprite(idx: number, hue: number, sat: number, light: number, alp
   return c;
 }
 
-// Fluid aurora: additive HDR multi-stop aura sprites drifting on a 2D canvas.
+// Fluid aurora: additive multi-stop aura sprites drifting on a 2D canvas.
 // Zero per-frame heap allocations, shared LRU sprite cache, quality-scaled DPR,
 // IntersectionObserver & visibilitychange gated so off-screen/hidden fluids cost 0% CPU/GPU.
 export default function FluidScene({ opacity = 0.5 }: { opacity?: number }) {

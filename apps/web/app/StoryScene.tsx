@@ -97,7 +97,7 @@ function Aurora() {
 // three package. environmentIntensity keeps it subordinate to the emissive /
 // bloom identity so the dark-space mood survives.
 function Env() {
-  return <RoomEnvRig intensity={0.62} exposure={1.08} />;
+  return <RoomEnvRig intensity={0.62} />;
 }
 
 /* ------------- lights: key colors drain toward alert tones during the hunt ------------- */

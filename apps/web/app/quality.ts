@@ -27,10 +27,6 @@ export type QualityProfile = {
   dpr: [number, number];
   /** full post chain (bloom + streaks + grade) allowed */
   post: boolean;
-  /** linear HDR targets + ACES tone-mapped ray-tracing shaders allowed */
-  hdr: boolean;
-  /** ray-marching / reflection step budget per pixel for backdrop shaders */
-  rayTraceSteps: number;
   /** anamorphic streak weight, 0 disables the pass visually */
   streak: number;
   /** bloom composite weight */
@@ -52,8 +48,6 @@ export const SAFE_PROFILE: QualityProfile = {
   label: 'HD',
   dpr: [1.5, 2],
   post: false,
-  hdr: true,
-  rayTraceSteps: 36,
   streak: 0,
   bloom: 0.55,
   grain: 0.05,
@@ -68,8 +62,6 @@ const PROFILES: Record<QualityTier, QualityProfile> = {
     label: '4K ULTRA',
     dpr: [2, 2.5],
     post: true,
-    hdr: true,
-    rayTraceSteps: 56,
     streak: 0.55,
     bloom: 0.74,
     grain: 0.034,
@@ -82,8 +74,6 @@ const PROFILES: Record<QualityTier, QualityProfile> = {
     label: 'QHD+',
     dpr: [1.75, 2.25],
     post: true,
-    hdr: true,
-    rayTraceSteps: 48,
     streak: 0.42,
     bloom: 0.64,
     grain: 0.042,
@@ -96,8 +86,6 @@ const PROFILES: Record<QualityTier, QualityProfile> = {
     label: 'HD',
     dpr: [1.5, 2],
     post: true,
-    hdr: true,
-    rayTraceSteps: 38,
     streak: 0.26,
     bloom: 0.56,
     grain: 0.05,
@@ -110,8 +98,6 @@ const PROFILES: Record<QualityTier, QualityProfile> = {
     label: 'ECO',
     dpr: [1, 1.5],
     post: false,
-    hdr: false,
-    rayTraceSteps: 0,
     streak: 0,
     bloom: 0.5,
     grain: 0.05,
@@ -180,7 +166,7 @@ export function detectQuality(): QualityProfile {
   // A phone-sized viewport never needs 4K bloom — cap the ceiling so a
   // high-dpr handset doesn't silently rasterize 3x of 900px.
   const profile = small
-    ? { ...base, dpr: [Math.min(base.dpr[0], 1.75), Math.min(base.dpr[1], 2)] as [number, number], rayTraceSteps: Math.min(base.rayTraceSteps, 32) }
+    ? { ...base, dpr: [Math.min(base.dpr[0], 1.75), Math.min(base.dpr[1], 2)] as [number, number] }
     : base;
   cachedProfile = { key: cacheKey, profile };
   return profile;

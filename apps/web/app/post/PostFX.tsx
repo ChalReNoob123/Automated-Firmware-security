@@ -4,7 +4,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useStory } from '../storyStore';
 import { useQuality } from '../quality';
-import { bestHdrTargetType } from '../lib/threeEnv';
+import { safeRenderTargetType } from '../lib/threeEnv';
 
 // Round 21 — cinematic post layer, ZERO new dependencies: chromatic
 // aberration, film grain, vignette, tone mapping + sRGB handled IN the pass
@@ -388,7 +388,7 @@ export default function PostFX({
     streak?: THREE.WebGLRenderTarget;
   }>({});
   useEffect(() => {
-    const rtType = bestHdrTargetType(gl);
+    const rtType = safeRenderTargetType(gl);
     const w = Math.max(2, Math.round(size.width * dpr * resScale));
     const h = Math.max(2, Math.round(size.height * dpr * resScale));
     const nextScene = new THREE.WebGLRenderTarget(w, h, {
