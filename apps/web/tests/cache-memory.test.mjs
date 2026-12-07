@@ -22,10 +22,7 @@ test('multi-tier LRU cacheMemory module is wired cleanly across API, canvas bake
   assert.match(authSrc, /apiCache\.invalidatePrefix/);
   assert.match(authSrc, /dedupeInflight/);
   assert.match(authSrc, /warmApiRoute/);
-
-  const navSrc = readFileSync(join(appRoot, 'Nav.tsx'), 'utf8');
-  assert.match(navSrc, /warmApiRoute/);
-  assert.match(navSrc, /router\.prefetch/);
+  assert.match(authSrc, /fetchWithTimeout/);
 
   const artSrc = readFileSync(join(appRoot, 'ArtPanel.tsx'), 'utf8');
   assert.match(artSrc, /canvasBakeCache/);

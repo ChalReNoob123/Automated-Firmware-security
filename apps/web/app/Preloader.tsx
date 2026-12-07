@@ -36,40 +36,31 @@ export default function Preloader() {
 
   useEffect(() => {
     if (!show) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    let raf = 0;
     let hideTimer = 0;
     let alive = true;
-    const iv = window.setInterval(() => setS((v) => Math.min(v + 1, STATUS.length - 1)), 380);
     const t0 = performance.now();
-    const tick = (t: number) => {
+    // Non-blocking calibration sequence updated every ~60ms instead of flooding
+    // React with 120Hz state commits while WebGL shaders compile.
+    const iv = window.setInterval(() => {
       if (!alive) return;
-      const el = (t - t0) / 1400;
-      if (el < 1) {
-        setN(Math.round(el * 99));
-        raf = requestAnimationFrame(tick);
-      } else if (document.readyState === 'complete' || t - t0 > 3500) {
+      const elapsed = performance.now() - t0;
+      const pct = Math.min(99, Math.round((elapsed / 780) * 99));
+      setN(pct);
+      setS(Math.min(STATUS.length - 1, Math.floor((pct / 100) * STATUS.length)));
+      if (elapsed >= 780 && (document.readyState === 'complete' || elapsed > 1400)) {
+        window.clearInterval(iv);
         setN(100);
         setS(STATUS.length - 1);
-        // round 21: the reveal lands with a soft rising sweep (SF://AUDIO only —
-        // the sfx layer self-guards on the engine existing)
         sfxBlip(340, 980, 0.2, 0.024);
         hideTimer = window.setTimeout(() => {
           if (alive) setShow(false);
-        }, 320);
-      } else {
-        setN(99);
-        raf = requestAnimationFrame(tick);
+        }, 200);
       }
-    };
-    raf = requestAnimationFrame(tick);
+    }, 60);
     return () => {
       alive = false;
-      cancelAnimationFrame(raf);
       window.clearTimeout(hideTimer);
       window.clearInterval(iv);
-      document.body.style.overflow = prev;
     };
   }, [show]);
 
@@ -79,7 +70,8 @@ export default function Preloader() {
         <motion.div
           className="sf-preloader"
           exit={{ y: '-100%' }}
-          transition={{ duration: 0.85, ease: [0.76, 0, 0.24, 1] }}
+          transition={{ duration: 0.65, ease: [0.76, 0, 0.24, 1] }}
+          style={{ pointerEvents: 'none' }}
           aria-hidden
         >
           <div className="sf-pre-scan" />

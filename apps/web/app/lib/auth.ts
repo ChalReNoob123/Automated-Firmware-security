@@ -40,6 +40,19 @@ let sessionId: string | null = null;
 let refreshInflight: Promise<string | null> | null = null;
 let refreshFailedUntil = 0; // dedupes the browser's unavoidable 401 net-logs
 
+async function fetchWithTimeout(input: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  if (init.signal || typeof AbortController === 'undefined') {
+    return fetch(input, init);
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function setAccess(token: string | null) {
   access = token;
   if (!token) apiCache.clear();
@@ -58,7 +71,7 @@ async function silentRefresh(): Promise<string | null> {
     if (Date.now() < refreshFailedUntil) return null; // just failed — don't re-ping
     refreshInflight = (async () => {
       try {
-        const r = await fetch(`${API}/v1/auth/refresh`, { method: 'POST', credentials: 'include' });
+        const r = await fetchWithTimeout(`${API}/v1/auth/refresh`, { method: 'POST', credentials: 'include' }, 7_000);
         if (!r.ok) {
           refreshFailedUntil = Date.now() + 10_000;
           return null;
@@ -114,14 +127,14 @@ export async function apiFetch(path: string, init: RequestInit = {}): Promise<Re
     if (!headers.has('Content-Type') && init.body !== undefined) headers.set('Content-Type', 'application/json');
     let tok = await getAccess();
     if (tok) headers.set('Authorization', `Bearer ${tok}`);
-    let r = await fetch(`${API}${path}`, { ...init, headers, credentials: 'include' });
+    let r = await fetchWithTimeout(`${API}${path}`, { ...init, headers, credentials: 'include' }, 12_000);
     if (r.status === 401) {
       access = null;
       apiCache.clear();
       tok = await silentRefresh();
       if (tok) {
         headers.set('Authorization', `Bearer ${tok}`);
-        r = await fetch(`${API}${path}`, { ...init, headers, credentials: 'include' });
+        r = await fetchWithTimeout(`${API}${path}`, { ...init, headers, credentials: 'include' }, 12_000);
       }
     }
     return r;

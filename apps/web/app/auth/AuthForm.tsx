@@ -132,14 +132,18 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
   const safeNextPath = (raw: string | null) => (raw && /^\/(?!\/)/.test(raw) ? raw : '/');
 
   const loadOAuthStatus = async () => {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? window.setTimeout(() => ctrl.abort(), 4500) : 0;
     try {
-      const r = await fetch(`${API_URL}/v1/auth/oauth/status`, { signal: AbortSignal.timeout(4000) });
+      const r = await fetch(`${API_URL}/v1/auth/oauth/status`, ctrl ? { signal: ctrl.signal } : undefined);
       if (r.ok) {
         const j = await r.json();
         setOauthStatus(j);
       }
     } catch {
       /* offline or starting up */
+    } finally {
+      if (timer) window.clearTimeout(timer);
     }
   };
 

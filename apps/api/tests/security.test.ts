@@ -214,8 +214,12 @@ describe('threat: transport and headers', () => {
     expect(r.headers['x-request-id']).toBe('abc-123');
   });
 
-  it('rejects CORS from an unknown origin', async () => {
+  it('rejects CORS from an unknown origin and admits SentinelForge Vercel preview URLs', async () => {
     const r = await api.get('/health').set('Origin', 'https://evil.example');
     expect(r.headers['access-control-allow-origin']).toBeUndefined();
+
+    const previewOrigin = 'https://sentinelforge-git-main-pranavborse61-7403s-projects.vercel.app';
+    const previewRes = await api.get('/health').set('Origin', previewOrigin).expect(200);
+    expect(previewRes.headers['access-control-allow-origin']).toBe(previewOrigin);
   });
 });

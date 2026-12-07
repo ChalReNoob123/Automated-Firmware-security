@@ -63,6 +63,15 @@ export function enforceJsonContentType(req: Request, res: Response, next: NextFu
   next();
 }
 
+const VERCEL_PROJECT_ORIGIN_RE = /^https:\/\/sentinelforge(?:-[a-z0-9-]+)?-pranavborse61-7403s-projects\.vercel\.app$/i;
+
+export function isTrustedOrigin(origin: string, allowSet: Set<string>): boolean {
+  if (!origin) return false;
+  if (allowSet.has(origin)) return true;
+  if (origin === 'https://sentinelforge-bice.vercel.app') return true;
+  return VERCEL_PROJECT_ORIGIN_RE.test(origin);
+}
+
 /** Block cross-site browser mutations targeting ambient cookie session routes. */
 export function createOriginGuard(allowedOrigins: readonly string[]) {
   const allowSet = new Set(allowedOrigins);
@@ -70,12 +79,12 @@ export function createOriginGuard(allowedOrigins: readonly string[]) {
     const secFetchSite = String(req.headers['sec-fetch-site'] ?? '').toLowerCase();
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
 
-    if (origin && !allowSet.has(origin)) {
+    if (origin && !isTrustedOrigin(origin, allowSet)) {
       blockedProbes += 1;
       void audit('cross_site_origin_blocked', { ip: req.ip });
       return res.status(403).json({ error: 'Cross-site origin denied' });
     }
-    if (secFetchSite === 'cross-site' && (!origin || !allowSet.has(origin))) {
+    if (secFetchSite === 'cross-site' && (!origin || !isTrustedOrigin(origin, allowSet))) {
       blockedProbes += 1;
       void audit('cross_site_fetch_blocked', { ip: req.ip });
       return res.status(403).json({ error: 'Cross-site cookie mutation denied' });

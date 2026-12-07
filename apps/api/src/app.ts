@@ -20,7 +20,7 @@ import qualityRoutes from './routes/quality.js';
 import securityOpsRoutes from './routes/securityOps.js';
 import { recordRequestSample } from './services/watchdog.js';
 import { requireAuth } from './middleware/rbac.js';
-import { createOriginGuard, enforceJsonContentType, pathAndHeaderGuard } from './middleware/security.js';
+import { createOriginGuard, enforceJsonContentType, isTrustedOrigin, pathAndHeaderGuard } from './middleware/security.js';
 import { hasForbiddenKeys, hasExcessiveDepth } from './sanitize.js';
 import { dbHealth } from './store.js';
 
@@ -49,10 +49,11 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? 'http://localhost:3005,h
   .split(',')
   .map((s) => s.trim())
   .filter(Boolean);
+const ALLOWED_ORIGIN_SET = new Set(ALLOWED_ORIGINS);
 app.use(
   cors({
     origin: (origin, cb) => {
-      if (!origin || ALLOWED_ORIGINS.includes(origin)) return cb(null, true);
+      if (!origin || isTrustedOrigin(origin, ALLOWED_ORIGIN_SET)) return cb(null, true);
       return cb(new Error('CORS: origin not allowed'));
     },
     // Round 29: PATCH + DELETE join the list — the preflight is what the
