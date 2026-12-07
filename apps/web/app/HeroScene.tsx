@@ -88,7 +88,17 @@ function Core() {
       </mesh>
       <mesh ref={heart}>
         <octahedronGeometry args={[1]} />
-        <meshStandardMaterial color="#0ea5e9" emissive="#22d3ee" emissiveIntensity={2.2} roughness={0.2} />
+        <meshPhysicalMaterial
+          color="#0ea5e9"
+          emissive="#22d3ee"
+          emissiveIntensity={2.6}
+          roughness={0.12}
+          metalness={0.35}
+          clearcoat={1.0}
+          clearcoatRoughness={0.08}
+          iridescence={0.65}
+          envMapIntensity={2.0}
+        />
       </mesh>
     </group>
   );

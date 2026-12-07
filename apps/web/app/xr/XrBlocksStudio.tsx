@@ -9,7 +9,7 @@ import { API_URL, apiFetch, getAccess, getMe } from '../lib/auth';
 import { Badge, Card, Empty, glassGlow } from '../components/ui';
 import { AttestField, SessionChip } from '../components/Gate';
 import RenderBoundary from '../components/RenderBoundary';
-import { RoomEnvRig } from '../lib/threeEnv';
+import { createHdrCircuitMap, RoomEnvRig } from '../lib/threeEnv';
 import { bindXrHapticSession, triggerHaptic } from '../lib/xrControls';
 import { useQuality } from '../quality';
 
@@ -103,12 +103,16 @@ function SpatialBlockMesh({
         ) : (
           <dodecahedronGeometry args={[0.68, 0]} />
         )}
-        <meshStandardMaterial
+        <meshPhysicalMaterial
           color={color}
           emissive={color}
-          emissiveIntensity={selected ? 1.4 : 0.55}
-          metalness={0.55}
-          roughness={0.25}
+          emissiveIntensity={selected ? 1.85 : 0.72}
+          metalness={0.68}
+          roughness={0.18}
+          clearcoat={0.9}
+          clearcoatRoughness={0.1}
+          iridescence={0.45}
+          envMapIntensity={1.65}
           wireframe={block.kind === 'watchdog'}
         />
       </mesh>
@@ -137,6 +141,7 @@ function AttackEdgeLines({ edges }: { edges: GraphEdge3D[] }) {
     g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
     return g;
   }, [edges]);
+  useEffect(() => () => geom.dispose(), [geom]);
   if (!edges.length) return null;
   return (
     <lineSegments geometry={geom}>
@@ -150,6 +155,8 @@ function HoloCore({ alertLevel, reduced }: { alertLevel: number; reduced: boolea
   const ringA = useRef<THREE.Mesh>(null);
   const ringB = useRef<THREE.Mesh>(null);
   const color = alertLevel > 0 ? '#f43f5e' : '#22d3ee';
+  const circuitMap = useMemo(() => createHdrCircuitMap(256), []);
+  useEffect(() => () => circuitMap.dispose(), [circuitMap]);
 
   useFrame((state, delta) => {
     if (reduced) return;
@@ -168,7 +175,18 @@ function HoloCore({ alertLevel, reduced }: { alertLevel: number; reduced: boolea
     <group position={[0, 1.35, 0]}>
       <mesh ref={core}>
         <icosahedronGeometry args={[0.78, 1]} />
-        <meshStandardMaterial color={color} emissive={color} emissiveIntensity={1.6} wireframe transparent opacity={0.75} />
+        <meshPhysicalMaterial
+          color={color}
+          emissive={color}
+          emissiveIntensity={1.9}
+          roughness={0.16}
+          metalness={0.78}
+          clearcoat={1}
+          clearcoatRoughness={0.08}
+          bumpMap={circuitMap}
+          bumpScale={0.018}
+          envMapIntensity={1.9}
+        />
       </mesh>
       <mesh ref={ringA} rotation={[Math.PI / 2, 0, 0]}>
         <torusGeometry args={[1.45, 0.018, 12, 64]} />
@@ -190,6 +208,7 @@ function AttackPulseParticles({ edges, reduced }: { edges: GraphEdge3D[]; reduce
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     return g;
   }, [edges.length]);
+  useEffect(() => () => geom.dispose(), [geom]);
 
   useFrame((state) => {
     if (reduced || !edges.length || !ref.current) return;

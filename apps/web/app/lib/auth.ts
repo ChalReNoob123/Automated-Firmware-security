@@ -6,8 +6,32 @@
 // they authorize test scope, not identity, and must survive reloads for UX.
 // One API base URL for the whole app — import { API_URL } everywhere instead of
 // re-reading process.env in each component.
+import { apiCache, dedupeInflight } from './cacheMemory';
+
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 const API = API_URL;
+
+const NON_CACHEABLE_PREFIXES = [
+  '/v1/auth/refresh',
+  '/v1/auth/login',
+  '/v1/auth/signup',
+  '/v1/auth/logout',
+  '/v1/auth/oauth',
+  '/v1/auth/verify-2fa',
+  '/v1/ops/ws',
+];
+
+function isCacheableGet(path: string, method: string, init: RequestInit): boolean {
+  if (method !== 'GET' || init.cache === 'no-store' || init.signal) return false;
+  if (path.includes('download') || path.includes('export') || path.includes('stream')) return false;
+  return !NON_CACHEABLE_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
+
+function resourceGroupPrefix(path: string): string {
+  const parts = path.split('?')[0].split('/').filter(Boolean);
+  if (parts.length >= 2) return `GET:/${parts[0]}/${parts[1]}`;
+  return `GET:/${parts[0] ?? ''}`;
+}
 
 let access: string | null = null;
 // Which refresh session this browser holds (from verify-2fa / refresh
@@ -18,6 +42,7 @@ let refreshFailedUntil = 0; // dedupes the browser's unavoidable 401 net-logs
 
 export function setAccess(token: string | null) {
   access = token;
+  if (!token) apiCache.clear();
 }
 
 export function setSessionId(id: string | null) {
@@ -59,23 +84,73 @@ export async function getAccess(): Promise<string | null> {
   return silentRefresh();
 }
 
-// Authenticated fetch: attaches memory token, retries ONCE after silent refresh
-// on 401. Returns the final Response — callers handle status as before.
+// Authenticated fetch with Tier-1 LRU cache memory + in-flight deduplication:
+// - Reuses cached JSON responses for idempotent GET requests across page hops.
+// - Coalesces simultaneous identical GET requests into a single network call.
+// - Invalidates matching resource groups on any write mutation or auth reset.
 export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  const headers = new Headers(init.headers);
-  if (!headers.has('Content-Type') && init.body !== undefined) headers.set('Content-Type', 'application/json');
-  let tok = await getAccess();
-  if (tok) headers.set('Authorization', `Bearer ${tok}`);
-  let r = await fetch(`${API}${path}`, { ...init, headers, credentials: 'include' });
-  if (r.status === 401) {
-    access = null;
-    tok = await silentRefresh();
-    if (tok) {
-      headers.set('Authorization', `Bearer ${tok}`);
-      r = await fetch(`${API}${path}`, { ...init, headers, credentials: 'include' });
+  const method = (init.method ?? 'GET').toUpperCase();
+  const cacheable = isCacheableGet(path, method, init);
+  const cacheKey = `GET:${path}`;
+
+  if (cacheable) {
+    const cached = apiCache.get(cacheKey);
+    if (cached) {
+      return new Response(cached.body, {
+        status: cached.status,
+        statusText: cached.statusText,
+        headers: cached.contentType ? { 'Content-Type': cached.contentType } : undefined,
+      });
+    }
+  } else if (method !== 'GET') {
+    apiCache.invalidatePrefix(resourceGroupPrefix(path));
+    if (path.includes('/teammates') || path.includes('/auth') || path.includes('/account')) {
+      apiCache.invalidatePrefix('GET:/v1/auth/me');
     }
   }
-  return r;
+
+  const execute = async (): Promise<Response> => {
+    const headers = new Headers(init.headers);
+    if (!headers.has('Content-Type') && init.body !== undefined) headers.set('Content-Type', 'application/json');
+    let tok = await getAccess();
+    if (tok) headers.set('Authorization', `Bearer ${tok}`);
+    let r = await fetch(`${API}${path}`, { ...init, headers, credentials: 'include' });
+    if (r.status === 401) {
+      access = null;
+      apiCache.clear();
+      tok = await silentRefresh();
+      if (tok) {
+        headers.set('Authorization', `Bearer ${tok}`);
+        r = await fetch(`${API}${path}`, { ...init, headers, credentials: 'include' });
+      }
+    }
+    return r;
+  };
+
+  if (!cacheable) {
+    return execute();
+  }
+
+  const payload = await dedupeInflight(cacheKey, async () => {
+    const r = await execute();
+    const contentType = r.headers.get('content-type') ?? '';
+    const isTextLike = contentType.includes('json') || contentType.startsWith('text/');
+    if (r.ok && isTextLike) {
+      const body = await r.text();
+      const ttl = path === '/v1/auth/me' ? 15_000 : path.includes('/telemetry') || path.includes('/watchdog') ? 6_000 : 22_000;
+      const entry = { status: r.status, statusText: r.statusText, contentType, body };
+      apiCache.set(cacheKey, entry, Math.max(256, body.length * 2), ttl);
+      return entry;
+    }
+    const body = await r.text();
+    return { status: r.status, statusText: r.statusText, contentType, body };
+  });
+
+  return new Response(payload.body, {
+    status: payload.status,
+    statusText: payload.statusText,
+    headers: payload.contentType ? { 'Content-Type': payload.contentType } : undefined,
+  });
 }
 
 export async function logoutEverywhere(): Promise<void> {
@@ -85,7 +160,14 @@ export async function logoutEverywhere(): Promise<void> {
     /* already gone */
   } finally {
     access = null;
+    apiCache.clear();
   }
+}
+
+export function warmApiRoute(path: string): void {
+  if (!access || typeof window === 'undefined') return;
+  if (apiCache.peekEntry(`GET:${path}`)) return;
+  void apiFetch(path).catch(() => {});
 }
 
 // Who is signed in? Resolves null when there is no live session (or the
