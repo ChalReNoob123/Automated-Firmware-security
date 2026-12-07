@@ -39,9 +39,12 @@ export default function Preloader() {
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     let raf = 0;
+    let hideTimer = 0;
+    let alive = true;
     const iv = window.setInterval(() => setS((v) => Math.min(v + 1, STATUS.length - 1)), 380);
     const t0 = performance.now();
     const tick = (t: number) => {
+      if (!alive) return;
       const el = (t - t0) / 1400;
       if (el < 1) {
         setN(Math.round(el * 99));
@@ -52,7 +55,9 @@ export default function Preloader() {
         // round 21: the reveal lands with a soft rising sweep (SF://AUDIO only —
         // the sfx layer self-guards on the engine existing)
         sfxBlip(340, 980, 0.2, 0.024);
-        setTimeout(() => setShow(false), 320);
+        hideTimer = window.setTimeout(() => {
+          if (alive) setShow(false);
+        }, 320);
       } else {
         setN(99);
         raf = requestAnimationFrame(tick);
@@ -60,7 +65,9 @@ export default function Preloader() {
     };
     raf = requestAnimationFrame(tick);
     return () => {
+      alive = false;
       cancelAnimationFrame(raf);
+      window.clearTimeout(hideTimer);
       window.clearInterval(iv);
       document.body.style.overflow = prev;
     };

@@ -2,11 +2,12 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { useStory, seg } from './storyStore';
 import { sfxBlip } from './audio/sfx';
 import PostFX from './post/PostFX';
 import { useQuality } from './quality';
+import RenderBoundary from './components/RenderBoundary';
+import { RoomEnvRig } from './lib/threeEnv';
 
 // Lusion-style scroll story scene: one full-viewport WebGL canvas pinned
 // behind the copy, whose ensemble MORPHS as the page scrolls through four
@@ -96,23 +97,7 @@ function Aurora() {
 // three package. environmentIntensity keeps it subordinate to the emissive /
 // bloom identity so the dark-space mood survives.
 function Env() {
-  const scene = useThree((s) => s.scene);
-  const gl = useThree((s) => s.gl);
-  useEffect(() => {
-    const pmrem = new THREE.PMREMGenerator(gl);
-    const room = new RoomEnvironment();
-    const target = pmrem.fromScene(room, 0.04);
-    scene.environment = target.texture;
-    scene.environmentIntensity = 0.62; // round 28: 0.45 → 0.62 — the machined metal reads richer
-    return () => {
-      scene.environment = null;
-      target.texture.dispose();
-      target.dispose();
-      room.dispose?.();
-      pmrem.dispose();
-    };
-  }, [scene, gl]);
-  return null;
+  return <RoomEnvRig intensity={0.62} exposure={1.08} />;
 }
 
 /* ------------- lights: key colors drain toward alert tones during the hunt ------------- */
@@ -1072,36 +1057,38 @@ export default function StoryScene() {
   const q = useQuality();
   return (
     <div style={{ position: 'absolute', inset: 0 }} data-cursor="drag">
-      <Canvas
-        // round 25: dpr floor 1.5 supersamples the scene raster (the post
-        // chain's antialias baseline — see PostFX header for why the MSAA
-        // renderbuffer path was replaced). Round 28: when the post-quality
-        // gate passes, the ceiling rises to 2.25 — the scene rasterizes at
-        // up to 4320px wide on a 1080p display (4K-class sharpness). The
-        // same gate keeps weak devices at the round-25 profile.
-        // round 32: profile-driven raster range (ultra reaches 2.5x, eco 1.5x);
-        // PostFX additionally adapts the target down if frame time slips.
-        dpr={q.dpr}
-        camera={{ position: [0, 1.4, 12.5], fov: 55 }}
-        gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}
-        style={{ position: 'absolute', inset: 0 }}
-      >
-        <color attach="background" args={['#020617']} />
-        <fog attach="fog" args={['#020617', 12, 34]} />
-        <Env />
-        <ambientLight intensity={0.55} />
-        <Lights />
-        <RimLights />
-        <Aurora />
-        <Starfield />
-        <Ensemble />
-        <Drones />
-        <Rig />
-        <DragOrbit />
-        {/* round 21: grain + bloom + velocity chromatic aberration (gated)
-            round 32: anamorphic streaks + unsharp pass, weighted by profile */}
-        {q.post && <PostFX bloom={q.bloom} grain={q.grain} streak={q.streak} sharpen={q.sharpen} />}
-      </Canvas>
+      <RenderBoundary label="StoryScene">
+        <Canvas
+          // round 25: dpr floor 1.5 supersamples the scene raster (the post
+          // chain's antialias baseline — see PostFX header for why the MSAA
+          // renderbuffer path was replaced). Round 28: when the post-quality
+          // gate passes, the ceiling rises to 2.25 — the scene rasterizes at
+          // up to 4320px wide on a 1080p display (4K-class sharpness). The
+          // same gate keeps weak devices at the round-25 profile.
+          // round 32: profile-driven raster range (ultra reaches 2.5x, eco 1.5x);
+          // PostFX additionally adapts the target down if frame time slips.
+          dpr={q.dpr}
+          camera={{ position: [0, 1.4, 12.5], fov: 55 }}
+          gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}
+          style={{ position: 'absolute', inset: 0 }}
+        >
+          <color attach="background" args={['#020617']} />
+          <fog attach="fog" args={['#020617', 12, 34]} />
+          <Env />
+          <ambientLight intensity={0.55} />
+          <Lights />
+          <RimLights />
+          <Aurora />
+          <Starfield />
+          <Ensemble />
+          <Drones />
+          <Rig />
+          <DragOrbit />
+          {/* round 21: grain + bloom + velocity chromatic aberration (gated)
+              round 32: anamorphic streaks + unsharp pass, weighted by profile */}
+          {q.post && <PostFX bloom={q.bloom} grain={q.grain} streak={q.streak} sharpen={q.sharpen} />}
+        </Canvas>
+      </RenderBoundary>
     </div>
   );
 }

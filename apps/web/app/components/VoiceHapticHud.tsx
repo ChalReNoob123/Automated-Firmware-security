@@ -76,9 +76,14 @@ export default function VoiceHapticHud() {
     rec.onerror = () => setListening(false);
     rec.onend = () => setListening(false);
     recRef.current = rec;
-    rec.start();
-    setListening(true);
-    setStatus('Listening… ("open xr blocks", "go to dashboard")');
+    try {
+      rec.start();
+      setListening(true);
+      setStatus('Listening… ("open xr blocks", "go to dashboard")');
+    } catch {
+      setListening(false);
+      setStatus('Voice unavailable or permission denied');
+    }
   };
 
   const toggleHaptics = () => {

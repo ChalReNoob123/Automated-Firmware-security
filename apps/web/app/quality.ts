@@ -27,6 +27,10 @@ export type QualityProfile = {
   dpr: [number, number];
   /** full post chain (bloom + streaks + grade) allowed */
   post: boolean;
+  /** linear HDR targets + ACES tone-mapped ray-tracing shaders allowed */
+  hdr: boolean;
+  /** ray-marching / reflection step budget per pixel for backdrop shaders */
+  rayTraceSteps: number;
   /** anamorphic streak weight, 0 disables the pass visually */
   streak: number;
   /** bloom composite weight */
@@ -48,6 +52,8 @@ export const SAFE_PROFILE: QualityProfile = {
   label: 'HD',
   dpr: [1.5, 2],
   post: false,
+  hdr: true,
+  rayTraceSteps: 36,
   streak: 0,
   bloom: 0.55,
   grain: 0.05,
@@ -62,6 +68,8 @@ const PROFILES: Record<QualityTier, QualityProfile> = {
     label: '4K ULTRA',
     dpr: [2, 2.5],
     post: true,
+    hdr: true,
+    rayTraceSteps: 56,
     streak: 0.55,
     bloom: 0.74,
     grain: 0.034,
@@ -74,6 +82,8 @@ const PROFILES: Record<QualityTier, QualityProfile> = {
     label: 'QHD+',
     dpr: [1.75, 2.25],
     post: true,
+    hdr: true,
+    rayTraceSteps: 48,
     streak: 0.42,
     bloom: 0.64,
     grain: 0.042,
@@ -86,6 +96,8 @@ const PROFILES: Record<QualityTier, QualityProfile> = {
     label: 'HD',
     dpr: [1.5, 2],
     post: true,
+    hdr: true,
+    rayTraceSteps: 38,
     streak: 0.26,
     bloom: 0.56,
     grain: 0.05,
@@ -98,6 +110,8 @@ const PROFILES: Record<QualityTier, QualityProfile> = {
     label: 'ECO',
     dpr: [1, 1.5],
     post: false,
+    hdr: false,
+    rayTraceSteps: 0,
     streak: 0,
     bloom: 0.5,
     grain: 0.05,
@@ -107,19 +121,28 @@ const PROFILES: Record<QualityTier, QualityProfile> = {
   },
 };
 
-// Best-effort GPU name. Never throws: a missing WebGL context, a blocked
-// extension or a hardened browser all just return ''.
+let cachedGpu: string | null = null;
+let cachedProfile: { key: string; profile: QualityProfile } | null = null;
+
+// Best-effort GPU name cached once per tab. Never throws: a missing WebGL
+// context, blocked extension, or hardened browser all return ''.
 function gpuName(): string {
+  if (cachedGpu !== null) return cachedGpu;
   try {
     const c = document.createElement('canvas');
     const gl = (c.getContext('webgl2') ?? c.getContext('webgl')) as WebGLRenderingContext | null;
-    if (!gl) return '';
+    if (!gl) {
+      cachedGpu = '';
+      return '';
+    }
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const name = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? '') : '';
     // release the probe context immediately — browsers cap live contexts
     gl.getExtension('WEBGL_lose_context')?.loseContext();
+    cachedGpu = name;
     return name;
   } catch {
+    cachedGpu = '';
     return '';
   }
 }
@@ -128,15 +151,19 @@ export function detectQuality(): QualityProfile {
   if (typeof window === 'undefined') return SAFE_PROFILE;
   // Accessibility wins over every other signal: no post, no streaks, the
   // cheap dpr range. The CSS layer is separately gated by media queries.
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return PROFILES.low;
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduced) return PROFILES.low;
+
+  const small = window.innerWidth < 900;
+  const dpr = window.devicePixelRatio || 1;
+  const cacheKey = `${small ? 's' : 'd'}:${dpr.toFixed(2)}:${Math.round(window.innerWidth / 256)}`;
+  if (cachedProfile && cachedProfile.key === cacheKey) return cachedProfile.profile;
 
   const nav = navigator as Navigator & { deviceMemory?: number };
   const cores = nav.hardwareConcurrency ?? 4;
   const mem = nav.deviceMemory ?? 4;
-  const dpr = window.devicePixelRatio || 1;
   const cssPx = Math.max(1, window.innerWidth) * Math.max(1, window.innerHeight);
   const physical = cssPx * dpr * dpr; // raster target in device pixels
-  const small = window.innerWidth < 900;
   const software = /swiftshader|llvmpipe|software|basic render/i.test(gpuName());
 
   let score = 0;
@@ -149,10 +176,13 @@ export function detectQuality(): QualityProfile {
   if (small) score -= 1;
 
   const tier: QualityTier = score >= 6 ? 'ultra' : score >= 4 ? 'high' : score >= 2 ? 'standard' : 'low';
-  const profile = PROFILES[tier];
+  const base = PROFILES[tier];
   // A phone-sized viewport never needs 4K bloom — cap the ceiling so a
   // high-dpr handset doesn't silently rasterize 3x of 900px.
-  if (small) return { ...profile, dpr: [Math.min(profile.dpr[0], 1.75), Math.min(profile.dpr[1], 2)] };
+  const profile = small
+    ? { ...base, dpr: [Math.min(base.dpr[0], 1.75), Math.min(base.dpr[1], 2)] as [number, number], rayTraceSteps: Math.min(base.rayTraceSteps, 32) }
+    : base;
+  cachedProfile = { key: cacheKey, profile };
   return profile;
 }
 

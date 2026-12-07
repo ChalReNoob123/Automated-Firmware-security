@@ -4314,3 +4314,52 @@ html[data-sf-rail='collapsed'] {
     animation: none !important;
   }
 }
+
+
+/* ---- HDR Fluid Caustic Sheen & Ray-Traced Dielectric Surface Textures ---- */
+@keyframes sfHdrCausticDrift {
+  0%, 100% {
+    transform: translate3d(-2%, -1%, 0) scale(1.02) rotate(0deg);
+    opacity: 0.42;
+  }
+  50% {
+    transform: translate3d(2%, 1.5%, 0) scale(1.06) rotate(1.5deg);
+    opacity: 0.62;
+  }
+}
+
+.sf-auth-video-caustics {
+  position: absolute;
+  inset: -8%;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  background:
+    radial-gradient(ellipse 42% 32% at 24% 28%, rgba(34, 211, 238, 0.22), transparent 68%),
+    radial-gradient(ellipse 38% 34% at 76% 64%, rgba(168, 85, 247, 0.2), transparent 68%),
+    conic-gradient(from 120deg at 52% 48%, rgba(34, 211, 238, 0.08), transparent 28%, rgba(168, 85, 247, 0.09) 56%, transparent 82%, rgba(56, 189, 248, 0.08));
+  animation: sfHdrCausticDrift 16s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.sf-card,
+.sf-auth-card,
+.sf-nav,
+.sf-footer {
+  background-image: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.045) 0%,
+    rgba(34, 211, 238, 0.025) 35%,
+    rgba(168, 85, 247, 0.02) 72%,
+    transparent 100%
+  );
+}
+
+.sf-page {
+  contain: layout style;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sf-auth-video-caustics {
+    animation: none !important;
+  }
+}

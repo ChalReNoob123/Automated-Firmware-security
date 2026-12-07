@@ -195,8 +195,9 @@ function AuthVideoStageInner({ mode }: { mode: 'login' | 'signup' }) {
           </motion.div>
         </AnimatePresence>
 
-        {/* Subtle holographic depth mesh & slow scanline */}
+        {/* Subtle holographic depth mesh, fluid HDR caustics & slow scanline */}
         <div className="sf-auth-video-grid" />
+        {!reduced && <div className="sf-auth-video-caustics" />}
         {!reduced && <div className="sf-auth-video-scan" />}
       </motion.div>
 

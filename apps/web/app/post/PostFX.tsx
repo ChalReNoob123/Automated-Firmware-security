@@ -4,6 +4,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useStory } from '../storyStore';
 import { useQuality } from '../quality';
+import { bestHdrTargetType } from '../lib/threeEnv';
 
 // Round 21 — cinematic post layer, ZERO new dependencies: chromatic
 // aberration, film grain, vignette, tone mapping + sRGB handled IN the pass
@@ -387,10 +388,11 @@ export default function PostFX({
     streak?: THREE.WebGLRenderTarget;
   }>({});
   useEffect(() => {
+    const rtType = bestHdrTargetType(gl);
     const w = Math.max(2, Math.round(size.width * dpr * resScale));
     const h = Math.max(2, Math.round(size.height * dpr * resScale));
     const nextScene = new THREE.WebGLRenderTarget(w, h, {
-      type: THREE.HalfFloatType,
+      type: rtType,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       generateMipmaps: false,
@@ -399,7 +401,7 @@ export default function PostFX({
     const bh = Math.max(2, Math.round(h / 4));
     const mk = (width: number, height: number) =>
       new THREE.WebGLRenderTarget(width, height, {
-        type: THREE.HalfFloatType,
+        type: rtType,
         depthBuffer: false,
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
@@ -425,6 +427,7 @@ export default function PostFX({
   }, []);
 
   useFrame((state, delta) => {
+    if (gl.getContext().isContextLost?.()) return;
     const { scene: sceneRT, a: bloomA, b: bloomB, streak: streakRT } = rts.current;
     if (!sceneRT || !bloomA || !bloomB || !streakRT) return;
 
