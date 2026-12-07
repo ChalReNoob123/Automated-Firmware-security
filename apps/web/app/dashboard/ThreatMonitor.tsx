@@ -61,7 +61,7 @@ export default function ThreatMonitor() {
     let ws: WebSocket | null = null;
     let alive = true;
     void getAccess().then((tok) => {
-      if (!alive || !tok || typeof WebSocket === 'undefined') return;
+      if (!alive || !tok || typeof WebSocket === 'undefined' || /vercel\.app/i.test(API_URL)) return;
       try {
         const wsBase = API_URL.replace(/^http/i, 'ws');
         ws = new WebSocket(`${wsBase}/v1/ops/ws?token=${encodeURIComponent(tok)}`);

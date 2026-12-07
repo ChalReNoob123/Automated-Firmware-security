@@ -69,10 +69,12 @@ function useStats() {
   useEffect(() => {
     let live = true;
     (async () => {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? window.setTimeout(() => ctrl.abort(), 6000) : 0;
       try {
         const [caps, mods] = await Promise.all([
-          fetch(`${API_URL}/v1/capabilities`, { signal: AbortSignal.timeout(10000) }).then((r) => (r.ok ? r.json() : null)),
-          fetch(`${API_URL}/v1/modules`, { signal: AbortSignal.timeout(10000) }).then((r) => (r.ok ? r.json() : null)),
+          fetch(`${API_URL}/v1/capabilities`, ctrl ? { signal: ctrl.signal } : undefined).then((r) => (r.ok ? r.json() : null)),
+          fetch(`${API_URL}/v1/modules`, ctrl ? { signal: ctrl.signal } : undefined).then((r) => (r.ok ? r.json() : null)),
         ]);
         if (live)
           setStats({
@@ -83,6 +85,8 @@ function useStats() {
           });
       } catch {
         /* offline / signed-out — static aggregates stand in */
+      } finally {
+        if (timer) window.clearTimeout(timer);
       }
     })();
     return () => {

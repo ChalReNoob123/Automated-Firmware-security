@@ -1,7 +1,7 @@
 'use client';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { usePathname, useRouter } from 'next/navigation';
-import { API_URL, getMe, logoutEverywhere, warmApiRoute } from './lib/auth';
+import { usePathname } from 'next/navigation';
+import { API_URL, getMe, logoutEverywhere } from './lib/auth';
 import { triggerHaptic } from './lib/xrControls';
 import BrandLogo from './components/BrandLogo';
 import MenuOverlay from './MenuOverlay';
@@ -309,18 +309,8 @@ const OperatorStatus = memo(function OperatorStatus({ compact = false }: { compa
   );
 });
 
-const ROUTE_PREFETCH_API: Partial<Record<string, string>> = {
-  '/dashboard': '/v1/findings',
-  '/devices': '/v1/devices',
-  '/radar': '/v1/findings',
-  '/audit': '/v1/devices',
-  '/telemetry': '/v1/ops/watchdog',
-  '/xr': '/v1/devices',
-};
-
 export default function Nav() {
   const path = usePathname();
-  const router = useRouter();
   const [scrolled, setScrolled] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -520,12 +510,6 @@ export default function Nav() {
                         <a
                           key={item.href}
                           href={item.href}
-                          onMouseEnter={() => {
-                            router.prefetch(item.href);
-                            const warmPath = ROUTE_PREFETCH_API[item.href];
-                            if (warmPath) warmApiRoute(warmPath);
-                          }}
-                          onFocus={() => router.prefetch(item.href)}
                           onClick={() => triggerHaptic('tap')}
                           aria-current={active ? 'page' : undefined}
                           title={collapsed ? item.label : undefined}

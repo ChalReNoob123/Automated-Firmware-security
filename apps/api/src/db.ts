@@ -28,8 +28,21 @@ const DATABASE_URL = normalizeConnectionString(process.env.DATABASE_URL ?? '');
 const needsTLS = DATABASE_URL !== '' && !/localhost|127\.0\.0\.1/.test(DATABASE_URL);
 
 export const pool = DATABASE_URL
-  ? new Pool({ connectionString: DATABASE_URL, ...(needsTLS ? { ssl: { rejectUnauthorized: false } } : {}) })
+  ? new Pool({
+      connectionString: DATABASE_URL,
+      max: 5,
+      idleTimeoutMillis: 15_000,
+      connectionTimeoutMillis: 8_000,
+      ...(needsTLS ? { ssl: { rejectUnauthorized: false } } : {}),
+    })
   : null;
+
+if (pool) {
+  // Prevent Neon serverless connection drops/idle resets from crashing Node with unhandled 'error'.
+  pool.on('error', (err) => {
+    console.error('[pg-pool] idle client error:', err.message);
+  });
+}
 
 type Row = Record<string, unknown>;
 const mem: Record<string, Row[]> = { users: [], orgs: [], auth_audit: [], attestations: [], devices: [] };
