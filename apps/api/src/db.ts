@@ -7,7 +7,21 @@ dotenv.config(); // module-load order: pool options must see .env before index.t
 // Production: Postgres (packages/db/schema.sql). Dev without DATABASE_URL: in-memory stub
 // so `turbo dev` works before infra is up. All queries go through this module so the
 // swap is transparent.
-const DATABASE_URL = process.env.DATABASE_URL ?? '';
+function normalizeConnectionString(raw: string): string {
+  if (!raw) return raw;
+  try {
+    const u = new URL(raw);
+    const mode = (u.searchParams.get('sslmode') ?? '').toLowerCase();
+    if ((mode === 'prefer' || mode === 'require' || mode === 'verify-ca') && !u.searchParams.has('uselibpqcompat')) {
+      u.searchParams.set('uselibpqcompat', 'true');
+    }
+    return u.toString();
+  } catch {
+    return raw;
+  }
+}
+
+const DATABASE_URL = normalizeConnectionString(process.env.DATABASE_URL ?? '');
 
 // Managed Postgres (Supabase/Neon/Render) mandates TLS; localhost dev does not.
 // rejectUnauthorized:false matches Supabase pooler certs (shared CA chain).
