@@ -597,12 +597,12 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
         </div>
       )}
       <div className="sf-oauth-divider">
-        <span>OR CONTINUE WITH CREDENTIALS</span>
+        <span>Or continue with credentials</span>
       </div>
     </div>
   );
 
-  const pwInputRow = (autoComplete: string, placeholder: string, labelText = 'PASSWORD') => (
+  const pwInputRow = (autoComplete: string, placeholder: string, labelText = 'Password') => (
     <div className="sf-field">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <label className="sf-field-label" htmlFor={`sf-pw-${mode}`}>
@@ -671,7 +671,7 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
           <h2 style={{ margin: 0, fontSize: 23, fontWeight: 800, letterSpacing: -0.4 }}>
             {mode === 'login' ? 'Operator Sign In' : 'Claim Tenant Workspace'}
           </h2>
-          <Badge tone={mode === 'login' ? 'cyan' : 'violet'}>MFA + OAUTH</Badge>
+          <Badge tone={mode === 'login' ? 'cyan' : 'violet'}>MFA + OAuth</Badge>
         </div>
         {mode === 'login' && (
           <div className="sf-auth-steps" aria-label="Authentication steps">
@@ -699,7 +699,7 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
           >
             <div className="sf-field">
               <label className="sf-field-label" htmlFor="sf-signup-org">
-                ORGANIZATION WORKSPACE
+                Organization Workspace
               </label>
               <div className="sf-field-wrap">
                 <FieldIcon kind="org" />
@@ -717,7 +717,7 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
             <div className="sf-field-row-2">
               <div className="sf-field">
                 <label className="sf-field-label" htmlFor="sf-signup-user">
-                  OPERATOR HANDLE
+                  Operator Handle
                 </label>
                 <div className="sf-field-wrap">
                   <FieldIcon kind="user" />
@@ -735,7 +735,7 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
               </div>
               <div className="sf-field">
                 <label className="sf-field-label" htmlFor="sf-signup-email">
-                  WORK EMAIL
+                  Work Email
                 </label>
                 <div className="sf-field-wrap">
                   <FieldIcon kind="mail" />
@@ -752,7 +752,7 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
                 </div>
               </div>
             </div>
-            {pwInputRow('new-password', '10+ chars, mixed case + symbol', 'MASTER PASSWORD')}
+            {pwInputRow('new-password', '10+ chars, mixed case + symbol', 'Master Password')}
             <CapsLockHint on={caps} />
 
             {/* Live strength bar + rule chips */}
@@ -826,7 +826,7 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
           >
             <div className="sf-field">
               <label className="sf-field-label" htmlFor="sf-login-id">
-                OPERATOR EMAIL OR USERNAME
+                Email or Username
               </label>
               <div className="sf-field-wrap">
                 <FieldIcon kind="user" />
@@ -842,7 +842,7 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
                 />
               </div>
             </div>
-            {pwInputRow('current-password', 'Enter operator password', 'PASSWORD')}
+            {pwInputRow('current-password', 'Enter operator password', 'Password')}
             <CapsLockHint on={caps} />
             <label className="sf-remember-row">
               <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} style={{ accentColor: '#22d3ee' }} />

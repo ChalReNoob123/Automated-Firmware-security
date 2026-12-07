@@ -29,17 +29,17 @@ type NavGroup = {
 
 const GROUPS: NavGroup[] = [
   {
-    section: 'COMMAND CENTER',
+    section: 'Command Center',
     items: [
       { label: 'Forge', href: '/', icon: 'forge' },
       { label: 'Dashboard', href: '/dashboard', icon: 'dashboard' },
       { label: 'Firmware Intake', href: '/intake', icon: 'intake' },
-      { label: 'SIEM & Watchdog', href: '/telemetry', icon: 'telemetry', badge: 'LIVE' },
+      { label: 'SIEM & Watchdog', href: '/telemetry', icon: 'telemetry', badge: 'Live' },
       { label: 'XR Blocks', href: '/xr', icon: 'xr', badge: '3D' },
     ],
   },
   {
-    section: 'HARDWARE & TWIN',
+    section: 'Hardware & Twin',
     items: [
       { label: 'Devices', href: '/devices', icon: 'devices' },
       { label: 'Device Lab', href: '/lab', icon: 'lab' },
@@ -47,7 +47,7 @@ const GROUPS: NavGroup[] = [
     ],
   },
   {
-    section: 'OFFENSE & COMPLIANCE',
+    section: 'Offense & Compliance',
     items: [
       { label: 'Attack Sim', href: '/attacks', icon: 'attacks' },
       { label: 'Endpoint Audit', href: '/audit', icon: 'audit' },
@@ -56,7 +56,7 @@ const GROUPS: NavGroup[] = [
     ],
   },
   {
-    section: 'INTELLIGENCE',
+    section: 'Intelligence',
     items: [
       { label: 'Copilot', href: '/copilot', icon: 'copilot', badge: 'AI' },
       { label: 'Account', href: '/account', icon: 'account' },
@@ -209,14 +209,14 @@ const ApiDot = memo(function ApiDot({ compact = false }: { compact?: boolean }) 
     };
   }, []);
   const color = up === null ? '#64748b' : up ? '#34d399' : '#f43f5e';
-  const label = up === null ? 'API …' : up ? 'API LIVE' : 'API DOWN';
+  const label = up === null ? 'API Checking' : up ? 'API Online' : 'API Offline';
   return (
-    <span className="sf-api-chip" title={label} style={{ color, borderColor: `${color}44`, background: `${color}12` }}>
+    <span className="sf-api-pill" title={label}>
       <span
         className={`sf-api-dot${up ? ' live' : ''}`}
-        style={{ width: 7, height: 7, borderRadius: '50%', background: color, boxShadow: `0 0 9px ${color}`, flexShrink: 0 }}
+        style={{ width: 7, height: 7, borderRadius: '50%', background: color, boxShadow: `0 0 8px ${color}`, flexShrink: 0 }}
       />
-      {!compact && <span>{label}</span>}
+      {!compact && <span style={{ color: up === false ? '#fda4af' : '#cbd5e1' }}>{label}</span>}
     </span>
   );
 });
@@ -516,7 +516,7 @@ export default function Nav() {
                           </span>
                           {!collapsed && <span className="sf-nav-label">{item.label}</span>}
                           {!collapsed && item.badge && (
-                            <span className={`sf-nav-pill${item.badge === 'LIVE' ? ' sf-nav-pill-live' : ''}`}>{item.badge}</span>
+                            <span className={`sf-nav-pill${item.badge === 'Live' ? ' sf-nav-pill-live' : ''}`}>{item.badge}</span>
                           )}
                         </a>
                       );
@@ -527,30 +527,34 @@ export default function Nav() {
           )}
         </nav>
 
-        {/* Bottom Telemetry Dock */}
+        {/* Bottom Telemetry Dock (cleanly separated status, haptics, and workspace index) */}
         <div className="sf-nav-dock">
-          <div className={collapsed ? 'sf-dock-status-bar compact' : 'sf-dock-status-bar'}>
+          <div className={collapsed ? 'sf-dock-telemetry-split compact' : 'sf-dock-telemetry-split'}>
             <ApiDot compact={collapsed} />
-            {!collapsed && <span className="sf-dock-sep" aria-hidden />}
             <Clock compact={collapsed} />
           </div>
           {!collapsed && (
             <button
               type="button"
-              className="sf-audio-live"
-              aria-label="Audio and haptic telemetry active"
-              title="Tap to pulse tactile haptic confirmation"
+              className="sf-dock-audio-bar"
+              aria-label="AUDIO + HAPTIC ACTIVE"
+              title="Audio and tactile haptic feedback enabled — tap to test impulse"
               onClick={() => triggerHaptic('select')}
             >
-              <span className="sf-eq" aria-hidden>
-                <i />
-                <i />
-                <i />
-                <i />
+              <span className="sf-dock-audio-left">
+                <span className="sf-eq" aria-hidden>
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                </span>
+                <span>Audio &amp; Haptics</span>
               </span>
-              <span className="sf-audio-label">AUDIO + HAPTIC ACTIVE</span>
-              <span className="sf-audio-dot" aria-hidden />
+              <span className="sf-dock-audio-state">Active</span>
             </button>
+          )}
+          {!collapsed && (
+            <div className="sf-dock-divider" aria-hidden="true" />
           )}
           {!collapsed && (
             <button
@@ -572,7 +576,7 @@ export default function Nav() {
                 </svg>
                 <span>Workspace Index</span>
               </span>
-              <kbd>{TOTAL_MODULES} →</kbd>
+              <span className="sf-dock-index-badge">{TOTAL_MODULES} →</span>
             </button>
           )}
           <OperatorStatus compact={collapsed} />

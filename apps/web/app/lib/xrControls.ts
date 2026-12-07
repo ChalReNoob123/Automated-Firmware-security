@@ -4,13 +4,14 @@ import { sfxBlip } from '../audio/sfx';
 export type HapticKind = 'tap' | 'select' | 'alert' | 'success';
 
 const PATTERNS: Record<HapticKind, number[]> = {
-  tap: [12],
-  select: [18, 24, 18],
-  alert: [45, 35, 65],
-  success: [15, 20, 35],
+  tap: [10],
+  select: [12, 18, 12],
+  alert: [35, 30, 50],
+  success: [12, 20, 16, 20, 28],
 };
 
 let hapticsEnabled = true;
+let lastHapticAt = 0;
 const activeXrSession: { session: XRSession | null } = { session: null };
 
 export function setHapticsEnabled(on: boolean) {
@@ -30,14 +31,17 @@ export function bindXrHapticSession(session: XRSession | null) {
 // subtle tactile audio blip when sound is enabled.
 export function triggerHaptic(kind: HapticKind = 'tap') {
   if (!hapticsEnabled || typeof window === 'undefined') return;
+  const now = performance.now();
+  if (now - lastHapticAt < 45) return;
+  lastHapticAt = now;
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       navigator.vibrate(PATTERNS[kind]);
     }
     const xr = activeXrSession.session;
     if (xr?.inputSources) {
-      const intensity = kind === 'alert' ? 0.95 : kind === 'select' ? 0.65 : 0.35;
-      const durationMs = kind === 'alert' ? 95 : 40;
+      const intensity = kind === 'alert' ? 0.9 : kind === 'select' ? 0.55 : 0.32;
+      const durationMs = kind === 'alert' ? 85 : 32;
       for (const src of xr.inputSources) {
         const gp = src.gamepad as (Gamepad & { hapticActuators?: { pulse?: (v: number, d: number) => Promise<boolean> }[] }) | undefined;
         const act = gp?.hapticActuators?.[0];
@@ -46,9 +50,9 @@ export function triggerHaptic(kind: HapticKind = 'tap') {
         }
       }
     }
-    if (kind === 'alert') sfxBlip(220, 440, 0.08, 0.03);
-    else if (kind === 'select') sfxBlip(580, 820, 0.04, 0.02);
-    else if (kind === 'success') sfxBlip(640, 960, 0.06, 0.025);
+    if (kind === 'alert') sfxBlip(210, 360, 0.06, 0.022);
+    else if (kind === 'select') sfxBlip(640, 880, 0.028, 0.015);
+    else if (kind === 'success') sfxBlip(784, 1175, 0.045, 0.02);
   } catch {
     /* haptics are progressive enhancement */
   }

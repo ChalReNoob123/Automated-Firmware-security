@@ -59,10 +59,10 @@ export default function SignupPage() {
           <div className="sf-auth-topbar-right">
             <div className="sf-auth-telemetry-bar" aria-label="Tenant isolation status">
               <span>
-                <i /> ORG ISOLATION
+                <i /> Org Isolation
               </span>
-              <span>SCRYPT + MFA</span>
-              <span>SIEM CHAIN</span>
+              <span>Scrypt + MFA</span>
+              <span>SIEM Ledger</span>
             </div>
             <a href="/?preview=1" className="sf-btn sf-auth-back-pill">
               ← Overview
