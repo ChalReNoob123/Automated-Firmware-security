@@ -381,27 +381,31 @@ export default function AndroidLab() {
   };
 
   const restoreSnapshot = (s: LabSnap) => {
-    const st = JSON.parse(s.state) as {
-      profile: string;
-      app: string | null;
-      packages: string[];
-      deviceId?: string | null;
-      firmwareId?: string | null;
-      secureBoot?: boolean;
-      tlsVersion?: string;
-      portsRaw?: string;
-    };
-    const p = PROFILES.find((x) => x.id === st.profile);
-    if (p) setProfile(p);
-    setApp(st.app);
-    setPackages(st.packages);
-    if (st.deviceId) setDeviceId(st.deviceId);
-    if (st.firmwareId) setFirmwareId(st.firmwareId);
-    if (typeof st.secureBoot === 'boolean') setSecureBoot(st.secureBoot);
-    if (st.tlsVersion) setTlsVersion(st.tlsVersion);
-    if (st.portsRaw) setPortsRaw(st.portsRaw);
-    if (power === 'off') powerOn();
-    triggerHaptic('tap');
+    try {
+      const st = JSON.parse(s.state) as {
+        profile: string;
+        app: string | null;
+        packages: string[];
+        deviceId?: string | null;
+        firmwareId?: string | null;
+        secureBoot?: boolean;
+        tlsVersion?: string;
+        portsRaw?: string;
+      };
+      const p = PROFILES.find((x) => x.id === st.profile);
+      if (p) setProfile(p);
+      setApp(st.app ?? null);
+      setPackages(Array.isArray(st.packages) ? st.packages : []);
+      if (st.deviceId) setDeviceId(st.deviceId);
+      if (st.firmwareId) setFirmwareId(st.firmwareId);
+      if (typeof st.secureBoot === 'boolean') setSecureBoot(st.secureBoot);
+      if (st.tlsVersion) setTlsVersion(st.tlsVersion);
+      if (st.portsRaw) setPortsRaw(st.portsRaw);
+      if (power === 'off') powerOn();
+      triggerHaptic('tap');
+    } catch {
+      setErr('Snapshot state could not be parsed safely.');
+    }
   };
 
   const verifyTwinReplay = async (twinSnapshotId: string) => {

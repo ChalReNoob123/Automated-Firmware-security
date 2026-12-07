@@ -194,11 +194,15 @@ const ApiDot = memo(function ApiDot({ compact = false }: { compact?: boolean }) 
     let live = true;
     const ping = async () => {
       if (document.visibilityState !== 'visible') return;
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? window.setTimeout(() => ctrl.abort(), 4000) : 0;
       try {
-        const r = await fetch(`${API_URL}/health`, { signal: AbortSignal.timeout(4000) });
+        const r = await fetch(`${API_URL}/health`, ctrl ? { signal: ctrl.signal } : undefined);
         if (live) setUp(r.ok);
       } catch {
         if (live) setUp(false);
+      } finally {
+        if (timer) window.clearTimeout(timer);
       }
     };
     void ping();
@@ -226,6 +230,7 @@ const Clock = memo(function Clock({ compact = false }: { compact?: boolean }) {
   const [title, setTitle] = useState('Local time');
   useEffect(() => {
     const fmt = () => {
+      if (document.visibilityState !== 'visible') return;
       const now = new Date();
       const timeStr = new Intl.DateTimeFormat(undefined, {
         hour: '2-digit',

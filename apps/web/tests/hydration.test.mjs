@@ -139,3 +139,44 @@ test('hydration & RAF viewport performance guards are active across animated sur
   const cursorSrc = readFileSync(join(appRoot, 'Cursor.tsx'), 'utf8');
   assert.match(cursorSrc, /if \(!settled\)/);
 });
+
+test('ray-tracing, HDR textures, fluid zero-alloc baking, and crash boundaries are wired across all pages', () => {
+  assert.ok(existsSync(join(appRoot, 'global-error.tsx')));
+  assert.ok(existsSync(join(appRoot, 'components', 'RenderBoundary.tsx')));
+
+  const threeEnvSrc = readFileSync(join(appRoot, 'lib', 'threeEnv.ts'), 'utf8');
+  assert.match(threeEnvSrc, /bestHdrTargetType/);
+  assert.match(threeEnvSrc, /attachContextLossRecovery/);
+  assert.match(threeEnvSrc, /createHdrCircuitMap/);
+  assert.match(threeEnvSrc, /ACESFilmicToneMapping/);
+
+  const postFxSrc = readFileSync(join(appRoot, 'post', 'PostFX.tsx'), 'utf8');
+  assert.match(postFxSrc, /bestHdrTargetType\(gl\)/);
+  assert.match(postFxSrc, /isContextLost/);
+
+  for (const scene of ['HeroScene.tsx', 'StoryScene.tsx', 'xr/XrBlocksStudio.tsx']) {
+    const src = readFileSync(join(appRoot, scene), 'utf8');
+    assert.match(src, /RenderBoundary/, `${scene} should isolate GPU/3D faults with RenderBoundary`);
+    assert.match(src, /RoomEnvRig|Env/, `${scene} should bind HDR PMREM studio reflections`);
+  }
+
+  const pageCanvasSrc = readFileSync(join(appRoot, 'canvases', 'PageCanvas.tsx'), 'utf8');
+  assert.match(pageCanvasSrc, /mapScene/);
+  assert.match(pageCanvasSrc, /sampleHdrEnv/);
+  assert.match(pageCanvasSrc, /reflect\(rd, n\)/);
+  assert.match(pageCanvasSrc, /refract\(rd, n/);
+  assert.match(pageCanvasSrc, /webglcontextlost/);
+  assert.match(pageCanvasSrc, /IntersectionObserver/);
+
+  const fluidSrc = readFileSync(join(appRoot, 'FluidScene.tsx'), 'utf8');
+  assert.match(fluidSrc, /bakeAuraSprite/);
+  assert.doesNotMatch(fluidSrc.slice(fluidSrc.indexOf('const paint')), /createRadialGradient/);
+
+  const loginSrc = readFileSync(join(appRoot, 'login', 'page.tsx'), 'utf8');
+  const signupSrc = readFileSync(join(appRoot, 'signup', 'page.tsx'), 'utf8');
+  assert.match(loginSrc, /LoginCanvas/);
+  assert.match(signupSrc, /SignupCanvas/);
+
+  const labSrc = readFileSync(join(appRoot, 'lab', 'AndroidLab.tsx'), 'utf8');
+  assert.match(labSrc, /Snapshot state could not be parsed safely/);
+});

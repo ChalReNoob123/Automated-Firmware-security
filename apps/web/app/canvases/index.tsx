@@ -2,11 +2,11 @@
 import PageCanvas from './PageCanvas';
 
 export function LoginCanvas() {
-  return <PageCanvas theme="login-vault" opacity={0.62} />;
+  return <PageCanvas theme="login-vault" opacity={0.34} mixBlendMode="screen" zIndex={1} />;
 }
 
 export function SignupCanvas() {
-  return <PageCanvas theme="signup-genesis" opacity={0.62} />;
+  return <PageCanvas theme="signup-genesis" opacity={0.34} mixBlendMode="screen" zIndex={1} />;
 }
 
 export function DashboardCanvas() {

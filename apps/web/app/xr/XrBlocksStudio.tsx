@@ -8,7 +8,10 @@ import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { API_URL, apiFetch, getAccess, getMe } from '../lib/auth';
 import { Badge, Card, Empty, glassGlow } from '../components/ui';
 import { AttestField, SessionChip } from '../components/Gate';
+import RenderBoundary from '../components/RenderBoundary';
+import { RoomEnvRig } from '../lib/threeEnv';
 import { bindXrHapticSession, triggerHaptic } from '../lib/xrControls';
+import { useQuality } from '../quality';
 
 export type SpatialBlock = {
   id: string;
@@ -244,6 +247,7 @@ function PeerAvatar({ peer }: { peer: Peer }) {
 
 export default function XrBlocksStudio() {
   const reduced = useSafeReducedMotion();
+  const quality = useQuality();
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [username, setUsername] = useState('operator');
   const [att, setAtt] = useState('');
@@ -586,24 +590,31 @@ export default function XrBlocksStudio() {
       ) : (
         <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.55fr) minmax(280px, 1fr)', gap: 16, alignItems: 'start' }}>
           <Card style={{ marginTop: 0, padding: 0, overflow: 'hidden', minHeight: 460, position: 'relative' }}>
-            <div style={{ width: '100%', height: 500 }}>
-              <Canvas camera={{ position: [0, 4.6, 9.6], fov: 50 }} dpr={[1, 2]}>
-                <color attach="background" args={['#020617']} />
-                <ambientLight intensity={0.65} />
-                <pointLight position={[6, 8, 6]} intensity={1.9} color="#22d3ee" />
-                <pointLight position={[-6, 4, -5]} intensity={1.3} color="#a855f7" />
-                <gridHelper args={[20, 20, '#1e293b', '#0f172a']} />
-                <OrbitControls enableDamping dampingFactor={0.07} onStart={() => setCamPreset(null)} />
-                <CameraRig targetPos={camPreset ? CAMERA_PRESETS[camPreset] : null} />
-                <HoloCore alertLevel={blocks.filter((b) => b.severity === 'critical').length} reduced={reduced} />
-                <XrSessionHook onGl={(gl) => { glRef.current = gl; }} />
-                {blocks.map((b) => (
-                  <SpatialBlockMesh key={b.id} block={b} selected={selected?.id === b.id} reduced={reduced} onSelect={selectBlock} />
-                ))}
-                <AttackEdgeLines edges={graphEdges} />
-                <AttackPulseParticles edges={graphEdges} reduced={reduced} />
-                {collabOn && peerList.map((p) => <PeerAvatar key={p.userId} peer={p} />)}
-              </Canvas>
+            <div style={{ width: '100%', height: 500, position: 'relative' }}>
+              <RenderBoundary label="XrBlocksStudio">
+                <Canvas
+                  camera={{ position: [0, 4.6, 9.6], fov: 50 }}
+                  dpr={quality.dpr}
+                  gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}
+                >
+                  <color attach="background" args={['#020617']} />
+                  <RoomEnvRig intensity={0.7} exposure={1.08} />
+                  <ambientLight intensity={0.65} />
+                  <pointLight position={[6, 8, 6]} intensity={2.2} color="#22d3ee" />
+                  <pointLight position={[-6, 4, -5]} intensity={1.5} color="#a855f7" />
+                  <gridHelper args={[20, 20, '#1e293b', '#0f172a']} />
+                  <OrbitControls enableDamping dampingFactor={0.07} onStart={() => setCamPreset(null)} />
+                  <CameraRig targetPos={camPreset ? CAMERA_PRESETS[camPreset] : null} />
+                  <HoloCore alertLevel={blocks.filter((b) => b.severity === 'critical').length} reduced={reduced} />
+                  <XrSessionHook onGl={(gl) => { glRef.current = gl; }} />
+                  {blocks.map((b) => (
+                    <SpatialBlockMesh key={b.id} block={b} selected={selected?.id === b.id} reduced={reduced} onSelect={selectBlock} />
+                  ))}
+                  <AttackEdgeLines edges={graphEdges} />
+                  <AttackPulseParticles edges={graphEdges} reduced={reduced} />
+                  {collabOn && peerList.map((p) => <PeerAvatar key={p.userId} peer={p} />)}
+                </Canvas>
+              </RenderBoundary>
             </div>
             <div style={{ position: 'absolute', left: 14, bottom: 12, fontSize: 11, color: '#94a3b8', fontFamily: 'ui-monospace, monospace', pointerEvents: 'none' }}>
               Click any 3D block to inspect · Voice: &quot;next block&quot;, &quot;run audit&quot;, &quot;toggle collaborate&quot;
