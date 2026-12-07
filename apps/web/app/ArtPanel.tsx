@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import FluidScene from './FluidScene';
+import { canvasBakeCache } from './lib/cacheMemory';
 
 // Procedural cinematic panels — the honest response to "4K fluid imagery":
 // instead of shipping megabyte JPEGs (or blocked stock video), the artwork is
@@ -479,22 +480,33 @@ export default function ArtPanel({
         canvas.width = w;
         canvas.height = h;
         if (variant === 'circuit') {
-          const { art, paths } = bakeCircuit(w, h);
-          bake.current = art;
+          const cacheKey = `art:circuit:${w}x${h}`;
+          let cached = canvasBakeCache.get(cacheKey) as { art: HTMLCanvasElement; paths: TracePath[] } | undefined;
+          if (!cached) {
+            cached = bakeCircuit(w, h);
+            canvasBakeCache.set(cacheKey, cached, w * h * 4);
+          }
+          bake.current = cached.art;
           // light pulses on a spread of the recorded traces
-          pulsesRef.current = paths
+          pulsesRef.current = cached.paths
             .filter((_, i) => i % 6 === 0)
             .map((path, i) => {
               const rr = mulberry(0x9e37 + i);
               return { path, sp: 0.00004 + rr() * 0.00007, ph: rr(), rev: rr() > 0.5 };
             });
         } else {
-          bake.current =
-            variant === 'gridwave'
-              ? bakeGridwave(w, h)
-              : variant === 'device'
-                ? bakeDevice(w, h)
-                : bakeHolo(w, h);
+          const cacheKey = `art:${variant}:${w}x${h}`;
+          let cached = canvasBakeCache.get(cacheKey) as HTMLCanvasElement | undefined;
+          if (!cached) {
+            cached =
+              variant === 'gridwave'
+                ? bakeGridwave(w, h)
+                : variant === 'device'
+                  ? bakeDevice(w, h)
+                  : bakeHolo(w, h);
+            canvasBakeCache.set(cacheKey, cached, w * h * 4);
+          }
+          bake.current = cached;
         }
         if (!animates || reduced.current) canvas.getContext('2d')?.drawImage(bake.current, 0, 0);
       });

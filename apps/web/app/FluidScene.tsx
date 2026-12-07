@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef } from 'react';
 import { detectQuality } from './quality';
+import { canvasBakeCache } from './lib/cacheMemory';
 
 const BLOBS = [
   { x: 0.22, y: 0.3, r: 0.42, hue: 190, sat: 88, light: 60, dx: 0.00013, dy: 0.00009, ph: 0.0, a: 0.55 },
@@ -11,8 +12,6 @@ const BLOBS = [
   { x: 0.45, y: 0.12, r: 0.26, hue: 250, sat: 86, light: 62, dx: -0.00008, dy: 0.0001, ph: 2.6, a: 0.38 },
 ] as const;
 
-// Pre-bake HDR-inspired multi-stop chromatic aura sprites so 60Hz animation
-// performs zero radial-gradient allocations (pure GPU bitmap blits).
 function bakeAuraSprite(hue: number, sat: number, light: number, alpha: number): HTMLCanvasElement {
   const size = 256;
   const c = document.createElement('canvas');
@@ -31,9 +30,20 @@ function bakeAuraSprite(hue: number, sat: number, light: number, alpha: number):
   return c;
 }
 
+// Pre-bake HDR-inspired multi-stop chromatic aura sprites into shared LRU
+// canvas cache so 60Hz animation & navigations do zero redundant gradient bakes.
+function getAuraSprite(idx: number, hue: number, sat: number, light: number, alpha: number): HTMLCanvasElement {
+  const key = `fluid-aura:${idx}:${hue}:${alpha.toFixed(2)}`;
+  const cached = canvasBakeCache.get(key) as HTMLCanvasElement | undefined;
+  if (cached) return cached;
+  const c = bakeAuraSprite(hue, sat, light, alpha);
+  canvasBakeCache.set(key, c, c.width * c.height * 4);
+  return c;
+}
+
 // Fluid aurora: additive HDR multi-stop aura sprites drifting on a 2D canvas.
-// Zero per-frame heap allocations, quality-profile scaled DPR, IntersectionObserver
-// & visibilitychange gated so off-screen/hidden fluids cost 0% CPU/GPU.
+// Zero per-frame heap allocations, shared LRU sprite cache, quality-scaled DPR,
+// IntersectionObserver & visibilitychange gated so off-screen/hidden fluids cost 0% CPU/GPU.
 export default function FluidScene({ opacity = 0.5 }: { opacity?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
 
@@ -45,7 +55,7 @@ export default function FluidScene({ opacity = 0.5 }: { opacity?: number }) {
 
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const q = detectQuality();
-    const sprites = BLOBS.map((b) => bakeAuraSprite(b.hue, b.sat, b.light, b.a));
+    const sprites = BLOBS.map((b, i) => getAuraSprite(i, b.hue, b.sat, b.light, b.a));
 
     let px = 0.5;
     let py = 0.5;
