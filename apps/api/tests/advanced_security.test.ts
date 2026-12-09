@@ -70,5 +70,12 @@ describe('Advanced+ security hardening controls', () => {
     expect(caps.body.engines).toContain('symbolic-constraints');
     expect(caps.body.engines).toContain('crypto-audit');
     expect(caps.body.engines).toContain('kernel-hardening');
+
+    await api.get('/v1/system/connected-devices').expect(401);
+    const conn = await api.get('/v1/system/connected-devices').set('Authorization', `Bearer ${token}`).expect(200);
+    expect(conn.body.ok).toBe(true);
+    expect(Array.isArray(conn.body.devices)).toBe(true);
+    expect(typeof conn.body.counts?.usb).toBe('number');
+    expect(typeof conn.body.counts?.wireless).toBe('number');
   });
 });

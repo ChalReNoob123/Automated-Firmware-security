@@ -41,6 +41,41 @@ function getAuraSprite(idx: number, hue: number, sat: number, light: number, alp
   return c;
 }
 
+function bakeSilkWaveSprite(hueA: number, hueB: number): HTMLCanvasElement {
+  const w = 512;
+  const h = 256;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const g = c.getContext('2d');
+  if (g) {
+    const grad = g.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, `hsla(${hueA}, 92%, 62%, 0)`);
+    grad.addColorStop(0.28, `hsla(${hueA}, 92%, 64%, 0.22)`);
+    grad.addColorStop(0.5, `hsla(${hueB}, 88%, 66%, 0.34)`);
+    grad.addColorStop(0.74, `hsla(${hueA}, 90%, 58%, 0.16)`);
+    grad.addColorStop(1, `hsla(${hueB}, 84%, 52%, 0)`);
+    g.fillStyle = grad;
+    g.beginPath();
+    g.moveTo(0, h * 0.65);
+    g.bezierCurveTo(w * 0.28, h * 0.12, w * 0.66, h * 0.94, w, h * 0.32);
+    g.lineTo(w, h * 0.68);
+    g.bezierCurveTo(w * 0.66, h * 1.0, w * 0.28, h * 0.36, 0, h * 0.88);
+    g.closePath();
+    g.fill();
+  }
+  return c;
+}
+
+function getSilkWaveSprite(slot: number, hueA: number, hueB: number): HTMLCanvasElement {
+  const key = `fluid-silk:${slot}:${hueA}:${hueB}`;
+  const cached = canvasBakeCache.get(key) as HTMLCanvasElement | undefined;
+  if (cached) return cached;
+  const c = bakeSilkWaveSprite(hueA, hueB);
+  canvasBakeCache.set(key, c, c.width * c.height * 4);
+  return c;
+}
+
 // Fluid aurora: additive multi-stop aura sprites drifting on a 2D canvas.
 // Zero per-frame heap allocations, shared LRU sprite cache, quality-scaled DPR,
 // IntersectionObserver & visibilitychange gated so off-screen/hidden fluids cost 0% CPU/GPU.
@@ -56,6 +91,7 @@ export default function FluidScene({ opacity = 0.5 }: { opacity?: number }) {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const q = detectQuality();
     const sprites = BLOBS.map((b, i) => getAuraSprite(i, b.hue, b.sat, b.light, b.a));
+    const ribbons = [getSilkWaveSprite(0, 192, 268), getSilkWaveSprite(1, 212, 290)];
 
     let px = 0.5;
     let py = 0.5;
@@ -100,6 +136,19 @@ export default function FluidScene({ opacity = 0.5 }: { opacity?: number }) {
         const rad = b.r * minDim * (reduced ? 1 : 0.9 + Math.sin(t * b.dy + b.ph) * 0.06);
         ctx.globalAlpha = reduced ? 0.62 : 0.72 + 0.24 * Math.sin(t * b.dx + b.ph);
         ctx.drawImage(sprites[i], cx - rad, cy - rad, rad * 2, rad * 2);
+      }
+      // Silky fluid caustic ribbons drifting through the aurora field
+      for (let k = 0; k < ribbons.length; k++) {
+        ctx.save();
+        const rw = w * (1.28 + k * 0.14);
+        const rh = h * (0.64 + k * 0.12);
+        const rx = w * 0.5 + (px - 0.5) * 42 + Math.sin(t * 0.00024 + k * 2.1) * (w * 0.08);
+        const ry = h * (0.45 + k * 0.16) + (py - 0.5) * 32 + Math.cos(t * 0.00019 + k) * (h * 0.06);
+        ctx.translate(rx, ry);
+        ctx.rotate(Math.sin(t * 0.00014 + k * 1.6) * 0.22 + (k === 1 ? -0.18 : 0.14));
+        ctx.globalAlpha = reduced ? 0.34 : 0.42 + 0.16 * Math.sin(t * 0.0003 + k);
+        ctx.drawImage(ribbons[k], -rw * 0.5, -rh * 0.5, rw, rh);
+        ctx.restore();
       }
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
