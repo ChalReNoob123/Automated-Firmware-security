@@ -19,7 +19,17 @@ export default function ClickFx() {
       el.style.left = `${e.clientX}px`;
       el.style.top = `${e.clientY}px`;
       document.body.appendChild(el);
-      window.setTimeout(() => el.remove(), 640);
+
+      const echo = document.createElement('div');
+      echo.className = 'sf-click-echo';
+      echo.style.left = `${e.clientX}px`;
+      echo.style.top = `${e.clientY}px`;
+      document.body.appendChild(echo);
+
+      window.setTimeout(() => {
+        el.remove();
+        echo.remove();
+      }, 720);
     };
     document.addEventListener('pointerdown', down, { passive: true });
     return () => document.removeEventListener('pointerdown', down);

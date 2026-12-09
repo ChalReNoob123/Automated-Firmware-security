@@ -158,6 +158,31 @@ function walkPath(pts: [number, number][], p: number): [number, number] {
   return pts[pts.length - 1];
 }
 
+/* True 3D perspective projector (yaw around Y, pitch around X) — zero heap allocs */
+function project3D(
+  x: number,
+  y: number,
+  z: number,
+  cyYaw: number,
+  syYaw: number,
+  cxPitch: number,
+  sxPitch: number,
+  cx: number,
+  cy: number,
+  focal: number,
+  out: [number, number, number],
+): [number, number, number] {
+  const x1 = x * cyYaw - z * syYaw;
+  const z1 = x * syYaw + z * cyYaw;
+  const y2 = y * cxPitch - z1 * sxPitch;
+  const z2 = y * sxPitch + z1 * cxPitch;
+  const depth = Math.max(0.25, focal / Math.max(0.45, focal + z2));
+  out[0] = cx + x1 * depth;
+  out[1] = cy + y2 * depth;
+  out[2] = depth;
+  return out;
+}
+
 /* --- holo: wireframe "digital twin" sphere + orbit + glow base --- */
 function bakeHolo(w: number, h: number): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -535,29 +560,121 @@ export default function ArtPanel({
           const dpr = Math.min(2.5, window.devicePixelRatio || 1);
 
           if (variant === 'holo') {
-            const r = Math.min(canvas.width, canvas.height) * 0.28 * 1.7;
+            const unit = Math.min(canvas.width, canvas.height) * 0.25;
             const cx = canvas.width / 2;
-            const cy = canvas.height * 0.46;
+            const cy = canvas.height * 0.45;
+            const yaw = t * 0.00075;
+            const pitch = 0.42 + Math.sin(t * 0.0005) * 0.22;
+            const cyYaw = Math.cos(yaw);
+            const syYaw = Math.sin(yaw);
+            const cxPitch = Math.cos(pitch);
+            const sxPitch = Math.sin(pitch);
+            const focal = unit * 3.6;
+            const pA: [number, number, number] = [0, 0, 0];
+            const pB: [number, number, number] = [0, 0, 0];
+
             g2.globalCompositeOperation = 'lighter';
-            for (const p of par) {
-              const a = p.a0 + t * p.sp;
-              const x = cx + Math.cos(a) * r * p.orr;
-              const y = cy + Math.sin(a) * r * p.orr * 0.48;
-              g2.fillStyle = p.violet ? 'rgba(168,85,247,0.75)' : 'rgba(34,211,238,0.75)';
+            // 3D Octahedral Kernel Core
+            const rCore = unit * 0.65;
+            const verts: [number, number, number][] = [
+              [0, -rCore * 1.2, 0],
+              [rCore, 0, 0],
+              [0, 0, rCore],
+              [-rCore, 0, 0],
+              [0, 0, -rCore],
+              [0, rCore * 1.2, 0],
+            ];
+            const edges: [number, number][] = [
+              [0, 1], [0, 2], [0, 3], [0, 4],
+              [5, 1], [5, 2], [5, 3], [5, 4],
+              [1, 2], [2, 3], [3, 4], [4, 1],
+            ];
+            g2.lineWidth = 1.6 * dpr;
+            for (const [ia, ib] of edges) {
+              project3D(verts[ia][0], verts[ia][1], verts[ia][2], cyYaw, syYaw, cxPitch, sxPitch, cx, cy, focal, pA);
+              project3D(verts[ib][0], verts[ib][1], verts[ib][2], cyYaw, syYaw, cxPitch, sxPitch, cx, cy, focal, pB);
+              const alpha = Math.min(0.95, 0.25 + ((pA[2] + pB[2]) * 0.5) * 0.55);
+              g2.strokeStyle = `rgba(103,232,249,${alpha.toFixed(3)})`;
               g2.beginPath();
-              g2.arc(x, y, p.size * dpr, 0, Math.PI * 2);
+              g2.moveTo(pA[0], pA[1]);
+              g2.lineTo(pB[0], pB[1]);
+              g2.stroke();
+            }
+
+            // 3 Orthogonal Spinning 3D Gyroscope Rings
+            for (let ring = 0; ring < 3; ring++) {
+              const ringR = unit * (1.05 + ring * 0.26);
+              const rYaw = yaw * (ring % 2 === 0 ? 1.2 : -0.9) + ring * 0.9;
+              const rPitch = pitch + ring * 0.72;
+              const cY = Math.cos(rYaw), sY = Math.sin(rYaw);
+              const cP = Math.cos(rPitch), sP = Math.sin(rPitch);
+              g2.strokeStyle = ring === 1 ? 'rgba(168,85,247,0.68)' : 'rgba(34,211,238,0.52)';
+              g2.lineWidth = (ring === 1 ? 1.7 : 1.15) * dpr;
+              g2.beginPath();
+              for (let s = 0; s <= 36; s++) {
+                const ang = (s / 36) * Math.PI * 2;
+                project3D(Math.cos(ang) * ringR, Math.sin(ang) * ringR * 0.3, Math.sin(ang) * ringR, cY, sY, cP, sP, cx, cy, focal, pA);
+                if (s === 0) g2.moveTo(pA[0], pA[1]);
+                else g2.lineTo(pA[0], pA[1]);
+              }
+              g2.stroke();
+            }
+
+            // Orbiting 3D particles with true Z depth attenuation
+            for (const p of par) {
+              const a = p.a0 + t * p.sp * 1.4;
+              const ox = Math.cos(a) * unit * 1.55 * p.orr;
+              const oy = Math.sin(a * 1.3 + p.a0) * unit * 0.52;
+              const oz = Math.sin(a) * unit * 1.55 * p.orr;
+              project3D(ox, oy, oz, cyYaw, syYaw, cxPitch, sxPitch, cx, cy, focal, pA);
+              const alpha = Math.max(0.18, Math.min(0.95, pA[2] * 0.75));
+              g2.fillStyle = p.violet ? `rgba(192,132,252,${alpha.toFixed(3)})` : `rgba(34,211,238,${alpha.toFixed(3)})`;
+              g2.beginPath();
+              g2.arc(pA[0], pA[1], Math.max(0.8, p.size * dpr * pA[2]), 0, Math.PI * 2);
               g2.fill();
             }
-            // scan sweep
-            const syp = ((t * 0.00006) % 1) * canvas.height;
-            const sw = g2.createLinearGradient(0, syp - 34 * dpr, 0, syp);
+            // Volumetric laser scan sweep
+            const syp = ((t * 0.00009) % 1) * canvas.height;
+            const sw = g2.createLinearGradient(0, syp - 38 * dpr, 0, syp);
             sw.addColorStop(0, 'rgba(34,211,238,0)');
-            sw.addColorStop(1, 'rgba(34,211,238,0.14)');
+            sw.addColorStop(1, 'rgba(34,211,238,0.18)');
             g2.fillStyle = sw;
-            g2.fillRect(0, syp - 34 * dpr, canvas.width, 34 * dpr);
-            g2.fillStyle = 'rgba(34,211,238,0.5)';
-            g2.fillRect(0, syp, canvas.width, 1.4 * dpr);
+            g2.fillRect(0, syp - 38 * dpr, canvas.width, 38 * dpr);
+            g2.fillStyle = 'rgba(103,232,249,0.68)';
+            g2.fillRect(0, syp, canvas.width, 1.6 * dpr);
           } else if (variant === 'circuit') {
+            const cx = canvas.width * 0.5;
+            const cy = canvas.height * 0.5;
+            const swayX = Math.sin(t * 0.0007) * 14 * dpr;
+            const swayY = Math.cos(t * 0.00055) * 9 * dpr;
+
+            // 3D Extruded Silicon Microchips hovering cleanly above the PCB traces
+            g2.globalCompositeOperation = 'source-over';
+            const chips = [
+              { x: cx - 88 * dpr, y: cy - 34 * dpr, w: 72 * dpr, h: 48 * dpr, z: 16 * dpr, c: '#22d3ee' },
+              { x: cx + 28 * dpr, y: cy + 12 * dpr, w: 62 * dpr, h: 42 * dpr, z: 22 * dpr, c: '#a855f7' },
+              { x: cx - 14 * dpr, y: cy - 68 * dpr, w: 46 * dpr, h: 30 * dpr, z: 12 * dpr, c: '#38bdf8' },
+            ];
+            for (const ch of chips) {
+              const ox = ch.x + swayX * (ch.z / (18 * dpr));
+              const oy = ch.y + swayY * (ch.z / (18 * dpr));
+              // side extrusion wall
+              g2.fillStyle = 'rgba(15,23,42,0.92)';
+              g2.beginPath();
+              g2.moveTo(ch.x, ch.y + ch.h);
+              g2.lineTo(ox, oy + ch.h - ch.z);
+              g2.lineTo(ox + ch.w, oy + ch.h - ch.z);
+              g2.lineTo(ch.x + ch.w, ch.y + ch.h);
+              g2.closePath();
+              g2.fill();
+              // elevated 3D top face
+              g2.fillStyle = 'rgba(6,13,32,0.94)';
+              g2.strokeStyle = ch.c;
+              g2.lineWidth = 1.4 * dpr;
+              g2.fillRect(ox, oy - ch.z, ch.w, ch.h);
+              g2.strokeRect(ox, oy - ch.z, ch.w, ch.h);
+            }
+
             // signal pulses riding the recorded traces, additive glow, short tail
             g2.globalCompositeOperation = 'lighter';
             for (const q of pulsesRef.current) {
@@ -566,20 +683,20 @@ export default function ArtPanel({
               for (let k = 0; k < 4; k++) {
                 const pp = Math.max(0, Math.min(1, p - k * 0.018));
                 const [x, y] = walkPath(q.path.pts, pp);
-                const a = (1 - k / 4) * (q.path.hot ? 0.9 : 0.5);
+                const a = (1 - k / 4) * (q.path.hot ? 0.92 : 0.52);
                 if (k === 0) {
                   g2.shadowColor = q.path.violet ? 'rgba(168,85,247,0.9)' : 'rgba(34,211,238,0.9)';
-                  g2.shadowBlur = 10 * dpr;
+                  g2.shadowBlur = 11 * dpr;
                 }
                 g2.fillStyle = q.path.violet ? `rgba(168,85,247,${a.toFixed(3)})` : `rgba(34,211,238,${a.toFixed(3)})`;
                 g2.beginPath();
-                g2.arc(x, y, (q.path.hot ? 2.6 : 1.8) * dpr * (1 - k * 0.18), 0, Math.PI * 2);
+                g2.arc(x, y, (q.path.hot ? 2.8 : 1.9) * dpr * (1 - k * 0.18), 0, Math.PI * 2);
                 g2.fill();
                 if (k === 0) g2.shadowBlur = 0;
               }
             }
           } else if (variant === 'device') {
-            // shared geometry with the bake (same numbers, same units)
+            // 3D Orbiting Hologram & LED Sweep over the hardware appliance
             const u = Math.min(canvas.width, canvas.height) / 420;
             const cx = canvas.width * 0.5;
             const cy = canvas.height * 0.52;
@@ -589,18 +706,34 @@ export default function ArtPanel({
             const ryc = cy - bh * 0.02;
             const ringR = bh * 0.3;
             g2.globalCompositeOperation = 'lighter';
+
+            // 3D Floating Telemetry Ring projecting above the chassis
+            const tiltPhi = 0.55 + Math.sin(t * 0.001) * 0.12;
+            const spinA = t * 0.0014;
+            g2.strokeStyle = 'rgba(34,211,238,0.58)';
+            g2.lineWidth = 1.6 * u;
+            g2.beginPath();
+            for (let s = 0; s <= 32; s++) {
+              const th = (s / 32) * Math.PI * 2 + spinA;
+              const px = cx + Math.cos(th) * bw * 0.48;
+              const py = (cy - bh * 0.42) + Math.sin(th) * bh * 0.2 * Math.sin(tiltPhi);
+              if (s === 0) g2.moveTo(px, py);
+              else g2.lineTo(px, py);
+            }
+            g2.stroke();
+
             // rotating sweep arc riding the LED ring
-            const a0 = t * 0.0011;
+            const a0 = t * 0.0012;
             for (let k = 0; k < 5; k++) {
               const aa = a0 - k * 0.055;
-              g2.strokeStyle = `rgba(34,211,238,${(0.85 * (1 - k / 5)).toFixed(3)})`;
+              g2.strokeStyle = `rgba(34,211,238,${(0.88 * (1 - k / 5)).toFixed(3)})`;
               g2.lineWidth = 3.4 * u;
               g2.beginPath();
               g2.arc(rx, ryc, ringR, aa, aa + 0.5);
               g2.stroke();
             }
             // inner ring pulse
-            g2.strokeStyle = `rgba(168,85,247,${(0.25 + 0.2 * Math.sin(t * 0.002)).toFixed(3)})`;
+            g2.strokeStyle = `rgba(168,85,247,${(0.28 + 0.22 * Math.sin(t * 0.0022)).toFixed(3)})`;
             g2.lineWidth = 2 * u;
             g2.beginPath();
             g2.arc(rx, ryc, ringR * 0.78, 0, Math.PI * 2);
@@ -608,24 +741,34 @@ export default function ArtPanel({
             // status LEDs blink in their baked wells
             for (let i = 0; i < 3; i++) {
               const on = Math.sin(t * (0.0016 + i * 0.0007) + i * 2.1) > 0.2;
-              g2.fillStyle = on ? 'rgba(52,211,153,0.9)' : 'rgba(52,211,153,0.14)';
+              g2.fillStyle = on ? 'rgba(52,211,153,0.92)' : 'rgba(52,211,153,0.16)';
               g2.beginPath();
               g2.arc(cx - bw / 2 + 28 * u + i * 17 * u, cy + bh * 0.3, 2.6 * u, 0, Math.PI * 2);
               g2.fill();
             }
             g2.globalCompositeOperation = 'source-over';
           } else {
-            // gridwave: horizontal lines march out of the horizon (perspective)
+            // gridwave: True 3D wireframe terrain undulations marching toward the viewer
             const hy = canvas.height * 0.44;
+            const cx = canvas.width * 0.5;
+            const focal = canvas.width * 0.55;
+            const speedScroll = t * 0.0014;
             g2.globalCompositeOperation = 'lighter';
-            for (let i = 0; i < 15; i++) {
-              const u = ((i / 15) + (t * 0.00008 - Math.floor(t * 0.00008))) % 1;
-              const y = hy + (canvas.height - hy) * Math.pow(u, 2.3);
-              g2.lineWidth = (1 + 1.1 * u) * dpr;
-              g2.strokeStyle = i % 4 === 0 ? `rgba(168,85,247,${(0.1 + 0.24 * u).toFixed(3)})` : `rgba(34,211,238,${(0.05 + 0.28 * u).toFixed(3)})`;
+            for (let row = 0; row < 14; row++) {
+              const u = ((row / 14) + ((speedScroll * 0.14) % (1 / 14))) % 1;
+              const z = 0.2 + u * 2.8;
+              const depthFade = 0.08 + 0.34 * u;
+              g2.lineWidth = (0.9 + 1.2 * u) * dpr;
+              g2.strokeStyle = row % 3 === 0 ? `rgba(168,85,247,${depthFade.toFixed(3)})` : `rgba(34,211,238,${depthFade.toFixed(3)})`;
               g2.beginPath();
-              g2.moveTo(0, y);
-              g2.lineTo(canvas.width, y);
+              for (let col = -7; col <= 7; col++) {
+                const wx = col * 0.38;
+                const elev = Math.sin(col * 0.75 + speedScroll) * Math.cos(row * 0.65 - speedScroll * 0.8) * 0.14 * (Math.abs(col) > 1 ? 1.5 : 0.35);
+                const sx = cx + (wx * focal) / z;
+                const sy = hy + ((0.42 - elev) * canvas.height * 0.58) / z;
+                if (col === -7) g2.moveTo(sx, sy);
+                else g2.lineTo(sx, sy);
+              }
               g2.stroke();
             }
           }

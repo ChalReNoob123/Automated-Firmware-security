@@ -1,14 +1,19 @@
 'use client';
+import dynamic from 'next/dynamic';
 import { memo, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useMotionValue, useSpring, useTransform } from 'framer-motion';
 import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
+import type { HardwareModelId } from '../components/HardwareTwin3DCanvas';
+
+const HardwareTwin3DCanvas = dynamic(() => import('../components/HardwareTwin3DCanvas'), { ssr: false });
 
 type AuthScene = {
-  id: string;
+  id: HardwareModelId;
   src: string;
   eyebrow: string;
   title: string;
   subtitle: string;
+  transition: 'anamorphic' | 'iris' | 'prism';
 };
 
 const AUTH_SCENES: readonly AuthScene[] = [
@@ -18,6 +23,7 @@ const AUTH_SCENES: readonly AuthScene[] = [
     eyebrow: 'HARDWARE TOKEN & UEFI BENCH',
     title: 'Zero-Trust Key & SPI Cradle',
     subtitle: 'P-256 hardware attestation · Signed boot verification',
+    transition: 'anamorphic',
   },
   {
     id: 'gateway-pcb',
@@ -25,6 +31,7 @@ const AUTH_SCENES: readonly AuthScene[] = [
     eyebrow: 'EMBEDDED GATEWAY TWIN',
     title: 'Industrial Hub & JTAG Bus',
     subtitle: 'Root-of-Trust probe isolation · Symbolic path audit',
+    transition: 'iris',
   },
   {
     id: 'ecu-glitch',
@@ -32,6 +39,7 @@ const AUTH_SCENES: readonly AuthScene[] = [
     eyebrow: 'AUTOMOTIVE ECU RIG',
     title: 'CAN-FD Voltage Fault Injection',
     subtitle: '4.2ns crowbar optical alignment · BootGuard verification',
+    transition: 'prism',
   },
   {
     id: 'tpm-enclave',
@@ -39,6 +47,7 @@ const AUTH_SCENES: readonly AuthScene[] = [
     eyebrow: 'EDGE TPM 2.0 ENCLAVE',
     title: 'Sapphire Cryptographic Vault',
     subtitle: 'Measured PCR attestation · Hardware-sealed tenant keys',
+    transition: 'anamorphic',
   },
   {
     id: 'silicon-die',
@@ -46,6 +55,7 @@ const AUTH_SCENES: readonly AuthScene[] = [
     eyebrow: 'SILICON & FLASH DIE',
     title: 'Decapsulated Cortex & Faraday Array',
     subtitle: 'SPI NOR entropy carving · AES-256-GCM partitioned vault',
+    transition: 'iris',
   },
   {
     id: 'sdr-rf',
@@ -53,6 +63,7 @@ const AUTH_SCENES: readonly AuthScene[] = [
     eyebrow: 'SDR WIRELESS HARNESS',
     title: 'BLE / Zigbee / Z-Wave RF Lab',
     subtitle: 'Differential protocol fuzzing · Strict TLS 1.3 pinning',
+    transition: 'prism',
   },
 ];
 
@@ -61,6 +72,8 @@ const SLIDE_INTERVAL_MS = 6400;
 function AuthVideoStageInner({ mode }: { mode: 'login' | 'signup' }) {
   const reduced = useSafeReducedMotion();
   const [sceneIdx, setSceneIdx] = useState(mode === 'login' ? 0 : 3);
+  const [stageActive, setStageActive] = useState(true);
+  const [txPulse, setTxPulse] = useState(0);
   const stageRef = useRef<HTMLDivElement>(null);
 
   // Subtle 3D orbital camera sway — initialized at 0 on SSR for exact hydration match.
@@ -80,6 +93,7 @@ function AuthVideoStageInner({ mode }: { mode: 'login' | 'signup' }) {
       if (document.visibilityState !== 'visible' || timer) return;
       timer = window.setInterval(() => {
         setSceneIdx((curr) => (curr + 1) % AUTH_SCENES.length);
+        setTxPulse((p) => p + 1);
       }, SLIDE_INTERVAL_MS);
     };
     const stop = () => {
@@ -125,7 +139,9 @@ function AuthVideoStageInner({ mode }: { mode: 'login' | 'signup' }) {
     };
 
     const startLoop = () => {
-      if (alive && inView && document.visibilityState === 'visible' && !raf) {
+      const visible = document.visibilityState === 'visible';
+      setStageActive(inView && visible);
+      if (alive && inView && visible && !raf) {
         raf = requestAnimationFrame(tick);
       }
     };
@@ -135,6 +151,7 @@ function AuthVideoStageInner({ mode }: { mode: 'login' | 'signup' }) {
         ? new IntersectionObserver(
             (entries) => {
               inView = entries.some((e) => e.isIntersecting);
+              setStageActive(inView && document.visibilityState === 'visible');
               if (inView) startLoop();
               else {
                 cancelAnimationFrame(raf);
@@ -178,9 +195,17 @@ function AuthVideoStageInner({ mode }: { mode: 'login' | 'signup' }) {
         <AnimatePresence mode="sync">
           <motion.div
             key={scene.id}
-            initial={reduced ? false : { opacity: 0, scale: 1.07 }}
-            animate={{ opacity: 1, scale: 1.02 }}
-            exit={reduced ? undefined : { opacity: 0 }}
+            initial={
+              reduced
+                ? false
+                : scene.transition === 'iris'
+                  ? { opacity: 0, scale: 1.15, clipPath: 'circle(10% at 62% 48%)' }
+                  : scene.transition === 'prism'
+                    ? { opacity: 0, x: 48, scale: 1.09, skewX: -3 }
+                    : { opacity: 0, scale: 1.07 }
+            }
+            animate={{ opacity: 1, scale: 1.02, x: 0, skewX: 0, clipPath: 'circle(100% at 50% 50%)' }}
+            exit={reduced ? undefined : { opacity: 0, scale: 0.96 }}
             transition={{ duration: 1.35, ease: [0.22, 1, 0.36, 1] }}
             className="sf-auth-video-frame"
           >
@@ -195,6 +220,36 @@ function AuthVideoStageInner({ mode }: { mode: 'login' | 'signup' }) {
           </motion.div>
         </AnimatePresence>
 
+        {/* Live 3D WebGL Hardware Twin Video Overlay */}
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            opacity: reduced ? 0.28 : 0.56,
+            mixBlendMode: 'screen',
+            pointerEvents: 'none',
+          }}
+        >
+          <HardwareTwin3DCanvas
+            modelId={scene.id}
+            zoom={1.06}
+            speed={0.85}
+            exploded
+            reduced={reduced}
+            active={stageActive}
+            transitionPulse={txPulse}
+            hybridOverlay
+          />
+        </div>
+
+        {/* 4K Optical Anamorphic Transition Flare on scene switch */}
+        {!reduced && txPulse > 0 && (
+          <div
+            key={`auth-flare-${txPulse}`}
+            className={`sf-4k-transition-flare sf-4k-transition-flare--${scene.transition}`}
+          />
+        )}
+
         {/* Subtle holographic depth mesh & slow scanline */}
         <div className="sf-auth-video-grid" />
         {!reduced && <div className="sf-auth-video-scan" />}
@@ -207,7 +262,7 @@ function AuthVideoStageInner({ mode }: { mode: 'login' | 'signup' }) {
       <div className="sf-auth-video-caption">
         <span className="sf-auth-tour-dot" />
         <span className="sf-auth-tour-index">
-          AUTO-TOUR · {String(sceneIdx + 1).padStart(2, '0')}/{String(AUTH_SCENES.length).padStart(2, '0')}
+          4K 3D-ORBIT · {String(sceneIdx + 1).padStart(2, '0')}/{String(AUTH_SCENES.length).padStart(2, '0')}
         </span>
         <span className="sf-auth-tour-sep">·</span>
         <span className="sf-auth-tour-title">{scene.title}</span>

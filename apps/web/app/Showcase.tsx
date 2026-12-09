@@ -1,7 +1,7 @@
 'use client';
 import dynamic from 'next/dynamic';
 import { motion } from 'framer-motion';
-import { GhostNum, MaskWords, Reveal } from './motionKit';
+import { GhostNum, MaskWords, Reveal, Tilt } from './motionKit';
 import { glassGlow } from './components/ui';
 import ArtPanel from './ArtPanel';
 import CapabilityIndex from './CapabilityIndex';
@@ -65,45 +65,51 @@ export default function Showcase() {
           <CapabilityIndex />
         </motion.div>
 
-        {/* cinematic art band — procedural panels, native-res bake, video-like motion */}
+        {/* cinematic 3D procedural band — 3D projected video loops, 4K native raster */}
         <Reveal>
           <div style={{ marginTop: 72, position: 'relative' }}>
             <GhostNum n="02" />
-            <p style={{ color: '#22d3ee', letterSpacing: 5, fontSize: 12 }}>02 · LIVE VISUAL SYSTEM</p>
-            <MaskWords text="The machine, rendered." style={{ fontSize: 'clamp(28px, 4vw, 44px)', margin: '8px 0 10px', letterSpacing: -1 }} />
+            <p style={{ color: '#22d3ee', letterSpacing: 5, fontSize: 12 }}>02 · 3D VIDEO VISUAL SYSTEM</p>
+            <MaskWords text="3D architecture, alive in real time." style={{ fontSize: 'clamp(28px, 4vw, 44px)', margin: '8px 0 10px', letterSpacing: -1 }} />
             <p style={{ color: '#94a3b8', maxWidth: 680, lineHeight: 1.6 }}>
-              These panels are computed, not filmed: seeded procedural scenes baked at your display&apos;s native
-              resolution (crisp on a 4K monitor), then animated — zero media payload, never out of focus.
+              Every visual twin runs as an interactive 3D mathematical projection at 4K-class native resolution —
+              extruded silicon blocks, orbital gyroscopes, and volumetric attack-surface horizons rendered live.
             </p>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 14, marginTop: 26 }}>
-              <ArtPanel variant="circuit" height={320}>
-                <div className="sf-caption-eyebrow">MACRO FIRMWARE VIEW</div>
-                <div className="sf-caption-title">PCB topology, procedurally baked</div>
-                <div className="sf-caption-sub">Traces, vias and chip blocks from a seeded layout — slow Ken Burns drift.</div>
-              </ArtPanel>
-              <ArtPanel variant="holo" height={320}>
-                <div className="sf-caption-eyebrow">DIGITAL TWIN</div>
-                <div className="sf-caption-title">Wireframe twin, live sweep</div>
-                <div className="sf-caption-sub">Orbiting particles and a scan sweep — the twin boots in this light.</div>
-              </ArtPanel>
-              <ArtPanel variant="gridwave" height={320} kenburns={false}>
-                <div className="sf-caption-eyebrow">ATTACK-SURFACE HORIZON</div>
-                <div className="sf-caption-title">Depth grid, scrolling forever</div>
-                <div className="sf-caption-sub">Every line is a scan surface; the grid keeps coming like the queue does.</div>
-              </ArtPanel>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16, marginTop: 26 }}>
+              <Tilt max={6} className="sf-cinematic-3d">
+                <ArtPanel variant="circuit" height={320}>
+                  <div className="sf-caption-eyebrow">3D PCB MACRO VIDEO</div>
+                  <div className="sf-caption-title">Extruded silicon topology &amp; bus traces</div>
+                  <div className="sf-caption-sub">3D elevated microchip packages with real-time packet streams over seeded copper rails.</div>
+                </ArtPanel>
+              </Tilt>
+              <Tilt max={6} className="sf-cinematic-3d">
+                <ArtPanel variant="holo" height={320}>
+                  <div className="sf-caption-eyebrow">3D GYROSCOPIC TWIN</div>
+                  <div className="sf-caption-title">Spatial kernel, live volumetric sweep</div>
+                  <div className="sf-caption-sub">True 3D rotated octahedral core, gimbal rings, and depth-sorted orbital telemetry.</div>
+                </ArtPanel>
+              </Tilt>
+              <Tilt max={6} className="sf-cinematic-3d">
+                <ArtPanel variant="gridwave" height={320} kenburns={false}>
+                  <div className="sf-caption-eyebrow">3D TERRAIN HORIZON</div>
+                  <div className="sf-caption-title">Undulating depth matrix, zero frame stalls</div>
+                  <div className="sf-caption-sub">Perspective sinusoidal scan ridges marching toward the operator camera in real time.</div>
+                </ArtPanel>
+              </Tilt>
             </div>
           </div>
         </Reveal>
 
-        {/* field reel — interactive 3D video-model hardware stage + looping reel */}
+        {/* field reel — autonomous 3D video-model auto-tour + looping 4K reel */}
         <Reveal>
           <div style={{ marginTop: 72, position: 'relative' }}>
             <GhostNum n="03" />
-            <p style={{ color: '#22d3ee', letterSpacing: 5, fontSize: 12 }}>03 · 3D HARDWARE STAGE &amp; FIELD REEL</p>
+            <p style={{ color: '#22d3ee', letterSpacing: 5, fontSize: 12 }}>03 · 3D HARDWARE AUTO-TOUR &amp; FIELD REEL</p>
             <MaskWords text="Hardware on the wall, in motion." style={{ fontSize: 'clamp(28px, 4vw, 44px)', margin: '8px 0 10px', letterSpacing: -1 }} />
             <p style={{ color: '#94a3b8', maxWidth: 700, lineHeight: 1.6 }}>
-              Drag-to-orbit 3D hardware twins with exploded optical scan layers, interactive probe hotspots, and the
-              4K monitoring device reel backed by live hardware plates.
+              Autonomous 4K auto-tour across real hardware plates paired with volumetric 3D digital twins and optical
+              transitions — calibrated purely for ambient clarity.
             </p>
             <div style={{ marginTop: 22 }}>
               <Interactive3DModelStage />

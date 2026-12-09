@@ -52,9 +52,11 @@ function Donut({ parts }: { parts: { label: string; value: number; color: string
         initial={reduced ? false : { opacity: 0, scale: 0.85 }}
         animate={{ opacity: 1, scale: 1 }}
         transition={{ duration: 0.55, ease: EASE }}
-        style={{ width: 140, height: 140 }}
+        className="sf-telemetry-3d-donut"
+        style={{ width: 152, height: 152 }}
       >
-        <div style={{ width: 140, height: 140, position: 'relative' }}>
+        <div className="sf-telemetry-3d-donut-ring" aria-hidden />
+        <div style={{ width: 140, height: 140, position: 'relative', transform: 'translateZ(18px)' }}>
           <svg width="140" height="140" viewBox="0 0 140 140">
             {/* slow dotted scan orbit — the ring the arcs live inside (70s/turn) */}
             <motion.g
@@ -144,7 +146,9 @@ function Trend({ values }: { values: number[] }) {
   // markers only pay off on a readable number of points
   const showMarkers = values.length > 1 && values.length <= 40;
   return (
-    <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" style={{ display: 'block' }}>
+    <div className="sf-telemetry-3d-frame">
+      <div className="sf-telemetry-3d-grid" aria-hidden />
+      <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" style={{ display: 'block', position: 'relative', zIndex: 1 }}>
       <defs>
         <linearGradient id="sf-trend-grad" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.45" />
@@ -233,6 +237,7 @@ function Trend({ values }: { values: number[] }) {
         />
       )}
     </svg>
+    </div>
   );
 }
 

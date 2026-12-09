@@ -114,9 +114,11 @@ export default function RouteCurtain() {
     >
       <div className="sf-curtain-panel a" />
       <div className="sf-curtain-panel b" />
+      <div className="sf-curtain-iris" />
+      <div className="sf-curtain-flare" />
       <div className="sf-curtain-center">
         <span className="sf-curtain-glyph">◈</span>
-        <span className="sf-curtain-word">SF://{dest}</span>
+        <span className="sf-curtain-word">4K UHD · SF://{dest}</span>
         <span className="sf-curtain-line" />
       </div>
     </div>

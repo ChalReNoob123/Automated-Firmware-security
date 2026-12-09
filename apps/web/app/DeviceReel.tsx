@@ -41,13 +41,21 @@ const ART_SLIDES: Slide[] = [
   { kind: 'art', variant: 'fluid', eyebrow: 'LIVE FLUID', title: 'Aurora, simulated in real time', sub: 'A Navier–Stokes-style field painted at native resolution, never a video.' },
 ];
 
+type ReelTx = 'anamorphic' | 'iris' | 'prism';
+const TX_MODES: readonly ReelTx[] = ['anamorphic', 'iris', 'prism'];
+const TX_NAME: Record<ReelTx, string> = {
+  anamorphic: 'ANAMORPHIC',
+  iris: '3D IRIS',
+  prism: 'PRISM 4K',
+};
+
 const HOLD = 7000; // ms per slide
 
 export default function DeviceReel() {
   const [slides, setSlides] = useState<Slide[]>(ART_SLIDES);
   const [idx, setIdx] = useState(0);
-  const [paused, setPaused] = useState(false);
   const [static_, setStatic] = useState(false);
+  const [txPulse, setTxPulse] = useState(0);
   const timer = useRef(0);
 
   useEffect(() => {
@@ -103,26 +111,48 @@ export default function DeviceReel() {
     };
   }, []);
 
-  // the loop (paused on hover, off for reduced motion)
+  // Continuous autonomous auto-tour across hardware plates & 3D procedural panels
   useEffect(() => {
-    if (static_ || paused || slides.length < 2) return;
-    timer.current = window.setInterval(() => setIdx((i) => (i + 1) % slides.length), HOLD);
-    return () => clearInterval(timer.current);
-  }, [static_, paused, slides.length]);
+    if (static_ || slides.length < 2) return;
+    const start = () => {
+      if (document.visibilityState !== 'visible' || timer.current) return;
+      timer.current = window.setInterval(() => {
+        setIdx((i) => (i + 1) % slides.length);
+        setTxPulse((p) => p + 1);
+      }, HOLD);
+    };
+    const stop = () => {
+      if (timer.current) {
+        clearInterval(timer.current);
+        timer.current = 0;
+      }
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'visible') start();
+      else stop();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    start();
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [static_, slides.length]);
 
+  const txMode = TX_MODES[idx % TX_MODES.length];
   const cur = slides[Math.min(idx, slides.length - 1)];
   // mount only the current slide and its two neighbors — keeps at most two
   // procedural canvases animating at once
   const keep = (i: number) => {
     const d = (i - idx + slides.length) % slides.length;
-    return d === 0 || d === 1 || d === slides.length - 1;
+    return d === 0 || d === 1 || slides.length - 1 === d;
   };
 
   return (
-    <div className="sf-reel-wrap" data-cursor="view" onPointerEnter={() => setPaused(true)} onPointerLeave={() => setPaused(false)}>
+    <div className="sf-reel-wrap">
       <Tilt max={4} glare={false} className="sf-reel-tilt">
         <div className="sf-reel-stage" role="img" aria-label={`Device reel: ${cur.title}`}>
-          <div className="sf-reel">
+          <div className={`sf-reel sf-reel--tx-${txMode}`}>
             {slides.map((s, i) =>
               keep(i) ? (
                 <div key={s.kind === 'photo' ? s.src : s.variant} className={`sf-reel-slide${i === idx ? ' on' : ''}`} aria-hidden={i !== idx}>
@@ -148,25 +178,20 @@ export default function DeviceReel() {
               ) : null,
             )}
             <div className="sf-reel-scan" aria-hidden />
+            {!static_ && txPulse > 0 && (
+              <div
+                key={`reel-flare-${txPulse}`}
+                className={`sf-4k-transition-flare sf-4k-transition-flare--${txMode}`}
+                aria-hidden
+              />
+            )}
           </div>
-          {/* HUD chrome & interactive playback controls float in 3D above the glass */}
+          {/* Passive HUD chrome floats in 3D above the glass — zero user controls */}
           <div className="sf-reel-hud" aria-hidden>
-            <div>SF://4K FEED · HARDWARE REEL</div>
+            <div>SF://4K UHD · AUTO-TOUR · {TX_NAME[txMode]}</div>
             <div>
-              {String(Math.min(idx, slides.length - 1) + 1).padStart(2, '0')} / {String(slides.length).padStart(2, '0')}
-              {paused ? ' · HOLD' : ' · LIVE'}
+              {String(Math.min(idx, slides.length - 1) + 1).padStart(2, '0')} / {String(slides.length).padStart(2, '0')} · LIVE 60FPS
             </div>
-          </div>
-          <div className="sf-reel-controls">
-            <button type="button" aria-label="Previous slide" onClick={() => setIdx((i) => (i - 1 + slides.length) % slides.length)}>
-              ‹
-            </button>
-            <button type="button" aria-label={paused ? 'Resume playback' : 'Pause playback'} onClick={() => setPaused((v) => !v)}>
-              {paused ? '▶' : '❚❚'}
-            </button>
-            <button type="button" aria-label="Next slide" onClick={() => setIdx((i) => (i + 1) % slides.length)}>
-              ›
-            </button>
           </div>
           <div className="sf-reel-brackets" aria-hidden />
           <div className="sf-reel-rail" aria-hidden>
