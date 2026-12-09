@@ -298,6 +298,9 @@ export default function Dashboard() {
   const reduced = useSafeReducedMotion();
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [findings, setFindings] = useState<Finding[]>([]);
+  const [orgDevices, setOrgDevices] = useState<{ id: string; name: string; transport: string }[]>([]);
+  const [hostCounts, setHostCounts] = useState<{ usb: number; wireless: number } | null>(null);
+  const [hostSamples, setHostSamples] = useState<{ id: string; name: string; busKind?: 'usb' | 'wireless'; transport?: string; signal?: string | null }[]>([]);
   const [engines, setEngines] = useState<string[]>([]);
   const [persistence, setPersistence] = useState('');
   const [modules, setModules] = useState<string[]>([]);
@@ -319,7 +322,7 @@ export default function Dashboard() {
         return;
       }
       setSignedIn(true);
-      const [f, caps, mods, sec] = await Promise.all([
+      const [f, caps, mods, sec, devs, hostConn] = await Promise.all([
         apiFetch('/v1/findings?limit=100').then(async (r) => {
           if (!r.ok) throw new Error(`findings HTTP ${r.status}`);
           return r.json();
@@ -327,12 +330,19 @@ export default function Dashboard() {
         apiFetch('/v1/capabilities').then((r) => r.json()).catch(() => null),
         fetch(`${API_URL}/v1/modules`).then((r) => r.json()).catch(() => null),
         apiFetch('/v1/ops/security-posture').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        apiFetch('/v1/devices').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        apiFetch('/v1/system/connected-devices').then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ]);
       setFindings(f.findings ?? []);
       setEngines(caps?.engines ?? []);
       setPersistence(caps?.persistence ?? '');
       setModules(mods?.modules ?? []);
       if (sec) setPosture(sec);
+      if (devs?.devices) setOrgDevices(devs.devices);
+      if (hostConn) {
+        if (hostConn.counts) setHostCounts({ usb: hostConn.counts.usb ?? 0, wireless: hostConn.counts.wireless ?? 0 });
+        if (Array.isArray(hostConn.devices)) setHostSamples(hostConn.devices.slice(0, 6));
+      }
       if (!pinged.current) {
         pinged.current = true;
         sfxPing(0.02); // quiet sonar — the console has data (no-op with audio off)
@@ -442,6 +452,59 @@ export default function Dashboard() {
             </motion.div>
           )}
           <Interactive3DModelStage compact heading="3D Fleet Hardware Twin Stage" />
+          {/* Live Connected Hardware Matrix (USB + Wireless) */}
+          {signedIn && (
+            <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 16, padding: 16 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span className="sf-signal-dot" />
+                  <strong style={{ fontSize: 12.5, letterSpacing: 1.8, color: '#e2e8f0' }}>
+                    CONNECTED HARDWARE &amp; WIRELESS TELEMETRY
+                  </strong>
+                  <Badge tone="cyan">USB: {orgDevices.filter((d) => !['wifi', 'ble', 'zigbee', 'zwave'].includes(d.transport)).length}{hostCounts ? ` (+${hostCounts.usb} host)` : ''}</Badge>
+                  <Badge tone="violet">WIRELESS: {orgDevices.filter((d) => ['wifi', 'ble', 'zigbee', 'zwave'].includes(d.transport)).length}{hostCounts ? ` (+${hostCounts.wireless} host)` : ''}</Badge>
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <a href="/devices" className="sf-btn" style={{ fontSize: 11.5, padding: '4px 10px' }}>USB / Wireless Matrix →</a>
+                  <a href="/lab" className="sf-btn sf-btn-accent" style={{ fontSize: 11.5, padding: '4px 10px' }}>Emulate in Lab →</a>
+                </div>
+              </div>
+              {orgDevices.length === 0 && hostSamples.length === 0 ? (
+                <p style={{ margin: 0, fontSize: 12.5, color: '#64748b' }}>
+                  Connect or attest a USB or Wireless target on <a href="/devices" style={{ color: '#22d3ee' }}>/devices</a> to inspect live firmware telemetry in <a href="/lab" style={{ color: '#c084fc' }}>/lab</a>.
+                </p>
+              ) : (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8 }}>
+                  {orgDevices.slice(0, 4).map((d) => {
+                    const wireless = ['wifi', 'ble', 'zigbee', 'zwave'].includes(d.transport);
+                    return (
+                      <a key={d.id} href={`/lab?deviceId=${encodeURIComponent(d.id)}`} className="sf-hw-card" style={{ textDecoration: 'none', color: 'inherit' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span className="sf-signal-dot" style={wireless ? { background: '#c084fc', boxShadow: '0 0 10px #c084fc' } : undefined} />
+                          <b style={{ color: '#f8fafc', fontSize: 12.5 }}>{d.name}</b>
+                          <Badge tone={wireless ? 'violet' : 'cyan'}>{d.transport.toUpperCase()}</Badge>
+                        </div>
+                        <span style={{ fontSize: 11, color: '#94a3b8' }}>Attested target · Open in Device Lab →</span>
+                      </a>
+                    );
+                  })}
+                  {hostSamples.slice(0, Math.max(0, 4 - Math.min(4, orgDevices.length))).map((h) => {
+                    const wireless = h.busKind === 'wireless' || h.transport === 'wifi' || h.transport === 'ble';
+                    return (
+                      <a key={h.id} href="/devices" className="sf-hw-card" style={{ textDecoration: 'none', color: 'inherit' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span className="sf-signal-dot" style={wireless ? { background: '#c084fc', boxShadow: '0 0 10px #c084fc' } : undefined} />
+                          <b style={{ color: '#f8fafc', fontSize: 12.5 }}>{h.name}</b>
+                          <Badge tone={wireless ? 'violet' : 'cyan'}>{(h.transport ?? (wireless ? 'wifi' : 'usb')).toUpperCase()}</Badge>
+                        </div>
+                        <span style={{ fontSize: 11, color: '#94a3b8' }}>Live host link{h.signal ? ` · ${h.signal}` : ''} · Pair →</span>
+                      </a>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
           <motion.div
             initial={reduced ? false : { opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}

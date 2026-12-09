@@ -20,7 +20,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <ClickFx />
         <PointerGlow />
         <AppShell>{children}</AppShell>
-        {/* ambient nebula wash: behind all content, under every canvas */}
+        {/* ambient fluid silk + nebula wash: behind all content, under every canvas */}
+        <div className="sf-fluid-silk" aria-hidden />
         <div className="sf-nebula" aria-hidden>
           <i />
         </div>

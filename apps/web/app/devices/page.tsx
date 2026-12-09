@@ -8,9 +8,9 @@ export default function DevicesPage() {
       <DevicesCanvas />
       <main className="sf-page">
         <PageHeader
-          eyebrow="SENTINELFORGE v3 · ONBOARDING"
-          title="Plug in. Pair. Prove ownership."
-          sub="Detection is automatic: SentinelForge reads the real Windows device tree through the local API, so what you plug in appears without a picker. Select a device, confirm you are authorized to test it, and the attestation unlocks the twin, the lab and attack simulation."
+          eyebrow="SENTINELFORGE v3 · CONNECTED HARDWARE"
+          title="USB & Wireless Devices. Attested live."
+          sub="SentinelForge auto-detects plugged-in USB probes alongside Wi-Fi and Bluetooth/BLE wireless radios, binds them to firmware binaries, and launches them straight into the Device Lab emulator."
         />
         <div style={{ marginTop: 8 }}>
           <UsbConnector />

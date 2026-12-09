@@ -208,4 +208,13 @@ test('crash boundaries, zero-alloc fluid baking, and clean 2D backdrops are acti
 
   const emuSrc = readFileSync(join(appRoot, 'EmulatorPanel.tsx'), 'utf8');
   assert.doesNotMatch(emuSrc, /Interactive3DModelStage/);
+
+  const labFullSrc = readFileSync(join(appRoot, 'lab', 'AndroidLab.tsx'), 'utf8');
+  assert.match(labFullSrc, /\/v1\/system\/connected-devices/);
+  assert.match(labFullSrc, /runBehaviorOperation/);
+
+  const usbSrc = readFileSync(join(appRoot, 'UsbConnector.tsx'), 'utf8');
+  assert.match(usbSrc, /\/v1\/system\/connected-devices/);
+  assert.match(usbSrc, /CONNECTED VIA USB/);
+  assert.match(usbSrc, /CONNECTED VIA WIRELESS/);
 });

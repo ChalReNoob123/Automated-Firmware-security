@@ -1,34 +1,16 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { motion } from 'framer-motion';
 import { Card, Badge, Empty, Code, glassGlow } from './components/ui';
 import { apiFetch, getAccess } from './lib/auth';
 import { fmtUtcDate } from './lib/time';
 
-// USB onboarding (spec §3): auto-detect - descriptor readout - register +
-// logged attestation against the API. Identity via memory token; the
-// attestation id persists locally (test-scope grant, not identity).
-//
-// Detection reality check (live audit): the WebUSB picker HIDES devices whose
-// interfaces are claimed by OS drivers (phones in file/MTP mode, hubs, HID-class
-// gear), and the spec forbids enumerating devices without a user grant — so a
-// plugged-in device is invisible to the picker by design. Since the API process
-// runs on the same host, the page auto-fetches GET /v1/system/usb-devices (a
-// read-only Windows PnP probe) every 12s: real connected hardware, no picker,
-// no grant needed. Two more paths: navigator.usb.getDevices() restores devices
-// paired in an earlier visit, and manual registration covers non-bus transports
-// (wifi/ble/zigbee/...) when native probing can't see the target.
+// Connected Hardware Onboarding (USB + Wireless):
+// Combines three live paths so BOTH USB and Wireless (Wi-Fi / Bluetooth / BLE /
+// Zigbee / Z-Wave) hardware appear cleanly in one aesthetic matrix:
+//   1. Browser WebUSB (`navigator.usb`) + Web Bluetooth (`navigator.bluetooth`)
+//   2. Host PnP + WLAN / Bluetooth radio probe (`GET /v1/system/connected-devices`)
+//   3. Attested org device fleet (`GET /v1/devices`) cross-linked to uploaded firmware
 
-type UsbInfo = {
-  vendorId: number;
-  productId: number;
-  productName?: string;
-  manufacturerName?: string;
-  serialNumber?: string;
-  usbVersion: string;
-};
-
-// Minimal WebUSB shape (stable across TS DOM lib versions — no lib dependency).
 type WebUsbDevice = {
   vendorId: number;
   productId: number;
@@ -44,7 +26,6 @@ type WebUsbDevice = {
   claimInterface(n: number): Promise<void>;
 };
 
-// One Windows PnP row from GET /v1/system/usb-devices.
 type SysDevice = {
   id: string;
   vid: string | null;
@@ -54,11 +35,14 @@ type SysDevice = {
   serial: string | null;
   status: string | null;
   problem: number | null;
+  busKind?: 'usb' | 'wireless';
+  transport?: 'usb' | 'wifi' | 'ble';
+  signal?: string | null;
 };
 
-// Unified selection for either path (native row or WebUSB descriptor readout).
 type SelDevice = {
-  source: 'usb' | 'native';
+  source: 'usb' | 'bluetooth' | 'native';
+  transport: 'usb' | 'wifi' | 'ble';
   vendorId: number;
   productId: number;
   productName?: string;
@@ -67,21 +51,24 @@ type SelDevice = {
   usbVersion?: string;
   instanceId?: string;
   problem?: number;
+  signal?: string | null;
 };
 
 type RegDevice = { id: string; name: string; transport: string; fingerprint: string | null; created_at?: string };
+type FirmwareMini = { id: string; version: string; deviceId?: string | null };
 
 const hex4 = (n: number) => '0x' + n.toString(16).padStart(4, '0');
 const hex = (h: string) => '0x' + h.replace('0x', '').toLowerCase().padStart(4, '0');
 const TRANSPORTS = ['usb', 'wifi', 'ble', 'zigbee', 'zwave', 'uart', 'jtag'] as const;
+const WIRELESS_TRANSPORTS = new Set(['wifi', 'ble', 'zigbee', 'zwave']);
 
 export default function UsbConnector({ onAttested }: { onAttested?: (attId: string, deviceId: string) => void }) {
-  // Feature-detect AFTER mount: server has no navigator, so an initializer would
-  // render false on the server and true on the client (hydration mismatch).
   const [supported, setSupported] = useState<boolean | null>(null);
+  const [btSupported, setBtSupported] = useState<boolean>(false);
   const [device, setDevice] = useState<SelDevice | null>(null);
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [registered, setRegistered] = useState<RegDevice[] | null>(null);
+  const [firmwareMap, setFirmwareMap] = useState<Record<string, FirmwareMini>>({});
   const [native, setNative] = useState<SysDevice[] | null>(null);
   const [nativeSrc, setNativeSrc] = useState('');
   const [nativeNote, setNativeNote] = useState('');
@@ -89,14 +76,15 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
   const [name, setName] = useState('');
   const [basis, setBasis] = useState('');
   const [mName, setMName] = useState('');
-  const [mTransport, setMTransport] = useState<string>('usb');
+  const [mTransport, setMTransport] = useState<string>('wifi');
   const [mFp, setMFp] = useState('');
   const [mBasis, setMBasis] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [done, setDone] = useState('');
 
-  const usb = () => (navigator as unknown as { usb: { requestDevice(o: unknown): Promise<WebUsbDevice>; getDevices(): Promise<WebUsbDevice[]> } }).usb;
+  const usb = () =>
+    (navigator as unknown as { usb: { requestDevice(o: unknown): Promise<WebUsbDevice>; getDevices(): Promise<WebUsbDevice[]> } }).usb;
 
   const pickDevice = async (d: WebUsbDevice, source: 'usb' | 'native' = 'usb') => {
     try {
@@ -112,6 +100,7 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
     }
     setDevice({
       source,
+      transport: 'usb',
       vendorId: d.vendorId,
       productId: d.productId,
       productName: d.productName,
@@ -123,8 +112,10 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
   };
 
   const attachNative = (d: SysDevice) => {
+    const tr: 'usb' | 'wifi' | 'ble' = d.transport ?? (d.busKind === 'wireless' ? 'wifi' : 'usb');
     setDevice({
       source: 'native',
+      transport: tr,
       vendorId: d.vid ? parseInt(d.vid, 16) : 0,
       productId: d.pid ? parseInt(d.pid, 16) : 0,
       productName: d.name,
@@ -132,6 +123,7 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
       serialNumber: d.serial ?? undefined,
       instanceId: d.id,
       problem: d.problem ?? undefined,
+      signal: d.signal ?? null,
     });
     setName(d.name === '(unnamed device)' ? '' : d.name);
     setErr('');
@@ -139,15 +131,24 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
 
   const loadRegistered = async () => {
     try {
-      const r = await apiFetch('/v1/devices');
+      const [r, fwRes] = await Promise.all([apiFetch('/v1/devices'), apiFetch('/v1/firmware')]);
       if (r.status === 401) {
         setSignedIn(false);
         setRegistered(null);
         return;
       }
-      if (!r.ok) return;
-      const j = (await r.json()) as { devices?: RegDevice[] };
-      setRegistered(Array.isArray(j.devices) ? j.devices : []);
+      if (r.ok) {
+        const j = (await r.json()) as { devices?: RegDevice[] };
+        setRegistered(Array.isArray(j.devices) ? j.devices : []);
+      }
+      if (fwRes.ok) {
+        const fj = (await fwRes.json()) as { firmware?: FirmwareMini[] };
+        const map: Record<string, FirmwareMini> = {};
+        for (const fw of fj.firmware ?? []) {
+          if (fw.deviceId && !map[fw.deviceId]) map[fw.deviceId] = fw;
+        }
+        setFirmwareMap(map);
+      }
     } catch {
       setRegistered(null);
     }
@@ -155,7 +156,10 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
 
   const loadNative = async () => {
     try {
-      const r = await apiFetch('/v1/system/usb-devices');
+      let r = await apiFetch('/v1/system/connected-devices');
+      if (r.status === 404) {
+        r = await apiFetch('/v1/system/usb-devices');
+      }
       if (r.status === 401) {
         setSignedIn(false);
         setNative(null);
@@ -179,7 +183,9 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
 
   useEffect(() => {
     const hasUsb = 'usb' in navigator;
+    const hasBt = 'bluetooth' in navigator;
     setSupported(hasUsb && window.isSecureContext);
+    setBtSupported(hasBt && window.isSecureContext);
     getAccess().then(async (t) => {
       setSignedIn(!!t);
       if (t) {
@@ -187,20 +193,17 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
         void loadNative();
       }
       if (hasUsb) {
-        // Restore devices paired in an earlier visit — the chooser grant persists.
         try {
           const ds = await usb().getDevices();
           if (ds[0]) void pickDevice(ds[0]);
         } catch {
-          /* paired devices at browser level; failures here are non-fatal */
+          /* paired devices at browser level; non-fatal */
         }
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Auto-refresh detection while signed in: plugged-in devices show up without
-  // any user action. Server caches the probe 15s, so this stays cheap.
   useEffect(() => {
     if (signedIn !== true) return;
     const pull = () => {
@@ -222,8 +225,33 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
       const d = await usb().requestDevice({ filters: [] });
       await pickDevice(d);
     } catch (e) {
-      if ((e as Error).name === 'NotFoundError') return; // user cancelled picker
+      if ((e as Error).name === 'NotFoundError') return;
       setErr('USB: ' + (e as Error).message);
+    }
+  };
+
+  const connectBluetooth = async () => {
+    setErr('');
+    setDone('');
+    try {
+      const bt = (navigator as unknown as {
+        bluetooth: { requestDevice(o: unknown): Promise<{ id: string; name?: string }> };
+      }).bluetooth;
+      const d = await bt.requestDevice({ acceptAllDevices: true });
+      setDevice({
+        source: 'bluetooth',
+        transport: 'ble',
+        vendorId: 0,
+        productId: 0,
+        productName: d.name || 'Wireless BLE Target',
+        manufacturerName: 'Web Bluetooth Radio',
+        serialNumber: d.id,
+        instanceId: `ble:${d.id}`,
+      });
+      if (!name) setName(d.name || `ble-${d.id.slice(0, 6)}`);
+    } catch (e) {
+      if ((e as Error).name === 'NotFoundError') return;
+      setErr('Wireless BLE: ' + (e as Error).message);
     }
   };
 
@@ -247,11 +275,21 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
     setErr('');
     setDone('');
     try {
-      const dev = await post('/v1/devices', { name: name.trim(), transport: 'usb' });
+      const fp =
+        device.vendorId || device.productId
+          ? `${hex4(device.vendorId)}:${hex4(device.productId)}`
+          : device.serialNumber || device.instanceId || undefined;
+      const dev = await post('/v1/devices', {
+        name: name.trim(),
+        transport: device.transport,
+        ...(fp ? { fingerprint: fp } : {}),
+      });
       const hwTag =
         device.source === 'native'
-          ? `${hex4(device.vendorId)}:${hex4(device.productId)} [win32 pnp ${device.instanceId ?? ''}]`
-          : `[usb ${hex4(device.vendorId)}:${hex4(device.productId)}${device.serialNumber ? ' s/n ' + device.serialNumber : ''}]`;
+          ? `[${device.transport} ${device.instanceId ?? ''} ${device.signal ?? ''}]`.trim()
+          : device.source === 'bluetooth'
+            ? `[ble ${device.instanceId ?? ''}]`
+            : `[usb ${hex4(device.vendorId)}:${hex4(device.productId)}${device.serialNumber ? ' s/n ' + device.serialNumber : ''}]`;
       const att = (await post('/v1/attestations', {
         deviceId: dev.id,
         scope: 'firmware-extract,emulate,fuzz',
@@ -259,7 +297,7 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
       })) as { id: string };
       localStorage.setItem('sf_att', att.id);
       setSignedIn(true);
-      setDone(`Registered + attested. Attestation ${att.id} saved — emulator, lab and attack sim are now unlocked.`);
+      setDone(`Registered + attested (${device.transport.toUpperCase()}). Attestation ${att.id} saved — Device Lab & Emulator are unlocked.`);
       onAttested?.(att.id, dev.id);
       await loadRegistered();
     } catch (e) {
@@ -278,14 +316,18 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
     setErr('');
     setDone('');
     try {
-      const dev = await post('/v1/devices', { name: mName.trim(), transport: mTransport, ...(mFp.trim() ? { fingerprint: mFp.trim() } : {}) });
+      const dev = await post('/v1/devices', {
+        name: mName.trim(),
+        transport: mTransport,
+        ...(mFp.trim() ? { fingerprint: mFp.trim() } : {}),
+      });
       const att = (await post('/v1/attestations', {
         deviceId: dev.id,
         scope: 'firmware-extract,emulate,fuzz',
         legalBasis: `${mBasis.trim()} [manual registration · ${mTransport}]`,
       })) as { id: string };
       localStorage.setItem('sf_att', att.id);
-      setDone(`Registered + attested (${att.id}). Emulator, lab and attack sim are now unlocked.`);
+      setDone(`Registered + attested (${att.id}). Device Lab & Emulator are now unlocked.`);
       setManual(false);
       setMName('');
       setMFp('');
@@ -299,180 +341,217 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
     }
   };
 
-  if (supported === null)
+  const usbDevices = (native ?? []).filter((d) => (d.busKind ?? 'usb') === 'usb');
+  const wirelessDevices = (native ?? []).filter((d) => d.busKind === 'wireless');
+  const regUsb = (registered ?? []).filter((d) => !WIRELESS_TRANSPORTS.has(d.transport));
+  const regWireless = (registered ?? []).filter((d) => WIRELESS_TRANSPORTS.has(d.transport));
+
+  if (supported === null) {
     return (
       <Card>
-        <p style={{ color: '#64748b', fontSize: 13, letterSpacing: 2 }}>PROBING USB SUBSYSTEM…</p>
+        <p style={{ color: '#64748b', fontSize: 13, letterSpacing: 2 }}>PROBING USB &amp; WIRELESS SUBSYSTEMS…</p>
       </Card>
     );
-  if (!supported)
-    return (
-      <Card>
-        <Badge tone="amber">BROWSER LIMIT</Badge>
-        <p style={{ color: '#94a3b8', fontSize: 14, lineHeight: 1.6 }}>
-          USB onboarding needs <Code>WebUSB</Code> — Chrome/Edge over <Code>https</Code> or <Code>localhost</Code>.
-          Open this page in Chrome on <Code>http://localhost:3005/devices</Code>, or register directly from the API (commands below).
-        </p>
-        <ManualForm />
-      </Card>
-    );
+  }
 
   return (
     <Card>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-        <Badge tone={device ? 'green' : 'gray'}>{device ? 'DEVICE SELECTED' : 'NO DEVICE'}</Badge>
-        <button className="sf-btn sf-btn-accent" onClick={connect}>Connect via USB picker</button>
+        <Badge tone={device ? 'green' : 'gray'}>{device ? `${device.transport.toUpperCase()} SELECTED` : 'READY TO PAIR'}</Badge>
+        {supported ? (
+          <button className="sf-btn sf-btn-accent" onClick={connect}>
+            Connect USB Device
+          </button>
+        ) : (
+          <Badge tone="amber">WebUSB requires HTTPS / localhost Chrome</Badge>
+        )}
+        {btSupported && (
+          <button className="sf-btn" style={{ borderColor: 'rgba(168,85,247,0.45)', color: '#e9d5ff' }} onClick={connectBluetooth}>
+            Pair Wireless BLE
+          </button>
+        )}
+        {signedIn && (
+          <button className="sf-btn" style={{ marginLeft: 'auto', fontSize: 12 }} onClick={() => void loadNative()}>
+            ⟳ Refresh Live Buses
+          </button>
+        )}
       </div>
 
-      {/* AUTO-DETECTED HARDWARE — the OS picker can't see driver-bound devices
-          (phones in MTP, hubs, HID); the API probes the real Windows device tree
-          so these appear automatically. Presence ≠ ownership: registering still
-          requires a legal-basis attestation. */}
+      {/* Host Live Discovery Split: USB Hardware vs Wireless Radios */}
       {signedIn === true && (
-        <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 12, padding: 16, marginTop: 14 }}>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 12, letterSpacing: 2, color: '#94a3b8' }}>
-              DETECTED ON THIS SYSTEM {native ? `(${native.length})` : '…'}
-            </span>
-            {nativeSrc && <Badge tone="gray">{nativeSrc}</Badge>}
-            <button className="sf-btn" style={{ marginLeft: 'auto', padding: '4px 10px', fontSize: 12 }} onClick={() => void loadNative()}>
-              Refresh
-            </button>
+        <div className="sf-hw-split">
+          <div className="sf-hw-panel sf-hw-panel--usb">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+              <span className="sf-signal-dot" />
+              <span style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: 1.8, color: '#67e8f9' }}>
+                CONNECTED VIA USB ({usbDevices.length})
+              </span>
+              {nativeSrc && <Badge tone="cyan">{nativeSrc}</Badge>}
+            </div>
+            {usbDevices.length === 0 ? (
+              <Empty title="No USB bus devices reported" hint="Plug in USB hardware or use WebUSB Connect above." />
+            ) : (
+              <div style={{ display: 'grid', gap: 8, maxHeight: 260, overflowY: 'auto', paddingRight: 2 }}>
+                {usbDevices.map((d) => {
+                  const selected = device?.instanceId === d.id;
+                  return (
+                    <div key={d.id} className={`sf-hw-card${selected ? ' selected' : ''}`}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span className={`sf-signal-dot${d.status === 'OK' ? '' : ' sf-signal-dot--amber'}`} />
+                        <b style={{ color: '#f8fafc', fontSize: 13 }}>{d.name}</b>
+                        <Badge tone="cyan">USB</Badge>
+                        {d.vid && d.pid && <Code>{hex(d.vid)}:{hex(d.pid)}</Code>}
+                        <button className="sf-btn" style={{ marginLeft: 'auto', padding: '3px 10px', fontSize: 11.5 }} onClick={() => attachNative(d)}>
+                          {selected ? 'Selected ✓' : 'Select →'}
+                        </button>
+                      </div>
+                      <div style={{ fontSize: 11.5, color: '#94a3b8', display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                        {d.manufacturer && <span>{d.manufacturer}</span>}
+                        {d.serial && <span>S/N: {d.serial.slice(0, 26)}</span>}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
-          <p style={{ color: '#64748b', fontSize: 12, marginTop: 6, lineHeight: 1.5 }}>
-            Auto-detected from the Windows device tree via the local API — refreshed every 12s. Select a device to
-            attest it. If a device you plugged in doesn't appear, wait a beat and hit Refresh, or use the picker / manual registration.
-          </p>
-          {native && native.length > 0 && (
-            <motion.div
-              initial="hidden"
-              animate="show"
-              variants={{ hidden: {}, show: { transition: { staggerChildren: 0.05 } } }}
-              style={{ marginTop: 10, display: 'grid', gap: 6, maxHeight: 260, overflow: 'auto' }}
-            >
-              {native.map((d) => (
-                <motion.div
-                  key={d.id}
-                  variants={{
-                    hidden: { opacity: 0, x: -12 },
-                    show: { opacity: 1, x: 0, transition: { duration: 0.35, ease: [0.22, 1, 0.36, 1] } },
-                  }}
-                  className="sf-dev-row"
-                  style={{
-                    display: 'flex',
-                    gap: 10,
-                    alignItems: 'center',
-                    flexWrap: 'wrap',
-                    borderBottom: '1px solid rgba(148,163,184,0.14)',
-                    paddingBottom: 6,
-                    fontSize: 13,
-                  }}
-                >
-                  <span style={{ color: d.status === 'OK' ? '#6ee7b7' : '#fbbf24' }}>●</span>
-                  <b style={{ color: '#fff' }}>{d.name}</b>
-                  {d.vid && d.pid && <Code>{hex(d.vid)}:{hex(d.pid)}</Code>}
-                  {d.manufacturer && <span style={{ color: '#64748b', fontSize: 12 }}>{d.manufacturer}</span>}
-                  {d.problem !== null && d.problem > 0 && <span style={{ color: '#fbbf24', fontSize: 12 }}>driver problem (code {d.problem})</span>}
-                  <button
-                    className="sf-btn"
-                    style={{ marginLeft: 'auto', padding: '3px 10px', fontSize: 12 }}
-                    onClick={() => attachNative(d)}
-                  >
-                    Select →
-                  </button>
-                </motion.div>
-              ))}
-            </motion.div>
-          )}
-          {native && native.length === 0 && (
-            <Empty title="No USB devices detected right now" hint="Plug in a device, wait for Windows to install it, then press Refresh." />
-          )}
-          {nativeNote && <p style={{ color: '#94a3b8', fontSize: 12, marginTop: 6 }}>{nativeNote}</p>}
+
+          <div className="sf-hw-panel sf-hw-panel--wireless">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+              <span className="sf-signal-dot" style={{ background: '#c084fc', boxShadow: '0 0 10px #c084fc' }} />
+              <span style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: 1.8, color: '#e9d5ff' }}>
+                CONNECTED VIA WIRELESS ({wirelessDevices.length})
+              </span>
+              <Badge tone="violet">WI-FI · BLE</Badge>
+            </div>
+            {wirelessDevices.length === 0 ? (
+              <Empty title="No active Wi-Fi or Bluetooth peers reported" hint="Pair Bluetooth/BLE or Wi-Fi hardware, or register manually below." />
+            ) : (
+              <div style={{ display: 'grid', gap: 8, maxHeight: 260, overflowY: 'auto', paddingRight: 2 }}>
+                {wirelessDevices.map((d) => {
+                  const selected = device?.instanceId === d.id;
+                  const tr = (d.transport ?? 'wifi').toUpperCase();
+                  return (
+                    <div key={d.id} className={`sf-hw-card${selected ? ' selected' : ''}`}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span className="sf-signal-dot" style={{ background: '#c084fc', boxShadow: '0 0 10px #c084fc' }} />
+                        <b style={{ color: '#f8fafc', fontSize: 13 }}>{d.name}</b>
+                        <Badge tone="violet">{tr}</Badge>
+                        {d.signal && <Badge tone="green">{d.signal}</Badge>}
+                        <button className="sf-btn" style={{ marginLeft: 'auto', padding: '3px 10px', fontSize: 11.5 }} onClick={() => attachNative(d)}>
+                          {selected ? 'Selected ✓' : 'Select →'}
+                        </button>
+                      </div>
+                      <div style={{ fontSize: 11.5, color: '#94a3b8', display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                        {d.manufacturer && <span>{d.manufacturer}</span>}
+                        {d.serial && <span>Addr: {d.serial.slice(0, 26)}</span>}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
+      {nativeNote && <p style={{ color: '#94a3b8', fontSize: 12, marginTop: 8 }}>{nativeNote}</p>}
+
       {device ? (
-        <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 12, padding: 16, marginTop: 14, fontSize: 13.5 }}>
-          <div style={{ fontSize: 12, letterSpacing: 2, color: '#94a3b8' }}>
-            {device.source === 'native' ? 'SELECTED FROM AUTO-DETECTION' : 'SELECTED FROM USB PICKER'}
+        <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 14, padding: 16, marginTop: 14, fontSize: 13.5 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 11.5, letterSpacing: 2, color: '#67e8f9', fontWeight: 700 }}>
+              {device.source === 'native' ? 'HOST HARDWARE SELECTED' : device.source === 'bluetooth' ? 'WEB BLUETOOTH SELECTED' : 'WEBUSB DESCRIPTOR SELECTED'}
+            </span>
+            <Badge tone={device.transport === 'usb' ? 'cyan' : 'violet'}>{device.transport.toUpperCase()}</Badge>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8, marginTop: 8 }}>
-            <div>Product <b style={{ color: '#fff' }}>{device.productName ?? 'unknown'}</b></div>
-            <div>Maker <b style={{ color: '#fff' }}>{device.manufacturerName ?? 'unknown'}</b></div>
-            <div>VID:PID <Code>{hex4(device.vendorId)}:{hex4(device.productId)}</Code></div>
-            {device.usbVersion && <div>USB <b style={{ color: '#fff' }}>{device.usbVersion}</b></div>}
-            {device.serialNumber && <div>Serial <Code>{device.serialNumber}</Code></div>}
-            {device.source === 'native' && device.instanceId && <div>Windows instance <Code>{device.instanceId.slice(0, 40)}</Code></div>}
-            {device.problem !== undefined && device.problem > 0 && <div style={{ color: '#fbbf24' }}>Driver problem (code {device.problem})</div>}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 8, marginTop: 8 }}>
+            <div>Product: <b style={{ color: '#fff' }}>{device.productName ?? 'unknown'}</b></div>
+            <div>Maker: <b style={{ color: '#fff' }}>{device.manufacturerName ?? 'unknown'}</b></div>
+            {(device.vendorId > 0 || device.productId > 0) && (
+              <div>VID:PID <Code>{hex4(device.vendorId)}:{hex4(device.productId)}</Code></div>
+            )}
+            {device.signal && <div>Signal: <b style={{ color: '#6ee7b7' }}>{device.signal}</b></div>}
+            {device.serialNumber && <div>ID/Serial: <Code>{device.serialNumber.slice(0, 32)}</Code></div>}
           </div>
           <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap', alignItems: 'center' }}>
             {signedIn === false ? (
               <a className="sf-btn sf-btn-accent" href="/login">Sign in to register</a>
             ) : (
-              <span style={{ fontSize: 12, letterSpacing: 2, color: signedIn ? '#6ee7b7' : '#64748b' }}>
-                {signedIn ? '● SIGNED IN' : '○ CHECKING SESSION…'}
+              <span style={{ fontSize: 11.5, letterSpacing: 1.5, color: signedIn ? '#6ee7b7' : '#64748b' }}>
+                {signedIn ? '● ATTESTABLE' : '○ CHECKING…'}
               </span>
             )}
-            <input className="sf-input" placeholder="device name (e.g. lab-pixel-3)" value={name} onChange={(e) => setName(e.target.value)} style={{ flex: '1 1 180px' }} />
+            <input className="sf-input" placeholder="device name (e.g. gateway-wlan0)" value={name} onChange={(e) => setName(e.target.value)} style={{ flex: '1 1 180px' }} />
             <input className="sf-input" placeholder="legal basis — ownership / ticket ref" value={basis} onChange={(e) => setBasis(e.target.value)} style={{ flex: '2 1 260px' }} />
-            <button className="sf-btn sf-btn-accent" onClick={register} disabled={busy}>{busy ? 'Registering…' : 'Register + attest'}</button>
+            <button className="sf-btn sf-btn-accent" onClick={register} disabled={busy}>{busy ? 'Attesting…' : 'Register + Attest'}</button>
           </div>
         </div>
       ) : (
         <div style={{ marginTop: 14 }}>
           <Empty
-            title="No device selected yet"
-            hint="Detection is automatic — select a device above, or use the picker / manual registration below."
+            title="Select a USB or Wireless device above to attest"
+            hint="Detected USB and Wireless hardware can be attested in one click and launched directly inside Device Lab."
           />
         </div>
       )}
 
       {manual ? (
         <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 12, padding: 16, marginTop: 14, fontSize: 13.5 }}>
-          <div style={{ fontSize: 12, letterSpacing: 2, color: '#94a3b8' }}>MANUAL REGISTRATION — NON-USB TRANSPORTS / OFF-BUS DEVICES</div>
+          <div style={{ fontSize: 12, letterSpacing: 2, color: '#94a3b8' }}>MANUAL REGISTRATION — WIRELESS (WIFI/BLE/ZIGBEE) &amp; DEBUG PROBES</div>
           <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap', alignItems: 'center' }}>
             <select className="sf-input" value={mTransport} onChange={(e) => setMTransport(e.target.value)} style={{ flex: '0 1 130px' }}>
               {TRANSPORTS.map((t) => (<option key={t} value={t}>{t}</option>))}
             </select>
-            <input className="sf-input" placeholder="device name (e.g. lab-pixel-3)" value={mName} onChange={(e) => setMName(e.target.value)} style={{ flex: '1 1 180px' }} />
-            <input className="sf-input" placeholder="fingerprint — model / vid:pid / serial (optional)" value={mFp} onChange={(e) => setMFp(e.target.value)} style={{ flex: '1 1 240px' }} />
+            <input className="sf-input" placeholder="device name (e.g. smart-cam-wifi)" value={mName} onChange={(e) => setMName(e.target.value)} style={{ flex: '1 1 180px' }} />
+            <input className="sf-input" placeholder="fingerprint — MAC / VID:PID / BSSID (optional)" value={mFp} onChange={(e) => setMFp(e.target.value)} style={{ flex: '1 1 240px' }} />
             <input className="sf-input" placeholder="legal basis — ownership / ticket ref" value={mBasis} onChange={(e) => setMBasis(e.target.value)} style={{ flex: '2 1 260px' }} />
             <button className="sf-btn sf-btn-accent" onClick={registerManual} disabled={busy}>{busy ? 'Registering…' : 'Register'}</button>
           </div>
         </div>
       ) : (
         <button className="sf-btn" style={{ marginTop: 12 }} onClick={() => { setManual(true); setErr(''); }}>
-          Non-USB device (wifi / ble / zigbee…)? Register manually →
+          Off-bus / manual registration (Wi-Fi / BLE / Zigbee / UART / JTAG) →
         </button>
       )}
 
       {signedIn && registered && registered.length > 0 && (
-        <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 12, padding: 16, marginTop: 14, fontSize: 13 }}>
-          <div style={{ fontSize: 12, letterSpacing: 2, color: '#94a3b8' }}>REGISTERED DEVICES ({registered.length})</div>
-          <div style={{ marginTop: 10, display: 'grid', gap: 6 }}>
-            {registered.map((d) => (
-              <div key={d.id} style={{ display: 'flex', gap: 10, alignItems: 'baseline', borderBottom: '1px solid rgba(148,163,184,0.14)', paddingBottom: 6 }}>
-                <b style={{ color: '#fff' }}>{d.name}</b>
-                <Badge tone="gray">{d.transport}</Badge>
-                {d.fingerprint && <span style={{ color: '#64748b', fontSize: 12 }}><Code>{String(d.fingerprint).slice(0, 48)}</Code></span>}
-                <span style={{ color: '#475569', fontSize: 12 }}>{d.created_at ? fmtUtcDate(d.created_at) : ''}</span>
-              </div>
-            ))}
+        <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 14, padding: 16, marginTop: 14, fontSize: 13 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+            <span style={{ fontSize: 12, letterSpacing: 2, color: '#e2e8f0', fontWeight: 700 }}>
+              REGISTERED HARDWARE FLEET ({registered.length})
+            </span>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <Badge tone="cyan">USB / Wired: {regUsb.length}</Badge>
+              <Badge tone="violet">Wireless: {regWireless.length}</Badge>
+            </div>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 8 }}>
+            {registered.map((d) => {
+              const isWireless = WIRELESS_TRANSPORTS.has(d.transport);
+              const fw = firmwareMap[d.id];
+              return (
+                <div key={d.id} className="sf-hw-card">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="sf-signal-dot" style={isWireless ? { background: '#c084fc', boxShadow: '0 0 10px #c084fc' } : undefined} />
+                    <b style={{ color: '#fff' }}>{d.name}</b>
+                    <Badge tone={isWireless ? 'violet' : 'cyan'}>{d.transport.toUpperCase()}</Badge>
+                    {fw && <Badge tone="green">FW v{fw.version}</Badge>}
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', fontSize: 11.5, color: '#64748b' }}>
+                    <span>{d.fingerprint ? <Code>{String(d.fingerprint).slice(0, 32)}</Code> : d.created_at ? fmtUtcDate(d.created_at) : ''}</span>
+                    <a href={`/lab?deviceId=${encodeURIComponent(d.id)}`} className="sf-btn sf-btn-accent" style={{ padding: '4px 10px', fontSize: 11 }}>
+                      Open in Device Lab →
+                    </a>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
       {err && <p style={{ color: '#f87171', fontSize: 13 }}>{err}</p>}
       {done && <p style={{ color: '#6ee7b7', fontSize: 13 }}>{done}</p>}
     </Card>
-  );
-}
-
-// API instructions inside the unsupported-browser branch — manual registration without WebUSB.
-function ManualForm() {
-  return (
-    <p style={{ color: '#64748b', fontSize: 13, lineHeight: 1.6 }}>
-      Register from the API: <Code>POST /v1/devices</Code> with <Code>{'{ name, transport }'}</Code>, then{' '}
-      <Code>POST /v1/attestations</Code> with <Code>{'{ deviceId, scope, legalBasis }'}</Code>.
-    </p>
   );
 }
