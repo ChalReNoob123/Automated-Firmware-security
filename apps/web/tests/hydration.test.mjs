@@ -182,4 +182,30 @@ test('crash boundaries, zero-alloc fluid baking, and clean 2D backdrops are acti
 
   const labSrc = readFileSync(join(appRoot, 'lab', 'AndroidLab.tsx'), 'utf8');
   assert.match(labSrc, /Snapshot state could not be parsed safely/);
+
+  const twin3dSrc = readFileSync(join(appRoot, 'components', 'HardwareTwin3DCanvas.tsx'), 'utf8');
+  assert.match(twin3dSrc, /RenderBoundary/);
+  assert.match(twin3dSrc, /RoomEnvRig/);
+  assert.match(twin3dSrc, /GatewayPcbModel/);
+  assert.match(twin3dSrc, /TpmEnclaveModel/);
+  assert.match(twin3dSrc, /FidoUefiModel/);
+
+  const artSrc = readFileSync(join(appRoot, 'ArtPanel.tsx'), 'utf8');
+  assert.match(artSrc, /project3D/);
+
+  const curtainSrc = readFileSync(join(appRoot, 'RouteCurtain.tsx'), 'utf8');
+  assert.match(curtainSrc, /sf-curtain-iris/);
+  assert.match(curtainSrc, /sf-curtain-flare/);
+  assert.match(curtainSrc, /4K UHD/);
+
+  const autoTourSrc = readFileSync(join(appRoot, 'components', 'Interactive3DModelStage.tsx'), 'utf8');
+  assert.doesNotMatch(autoTourSrc, /<button|<input|role="tab"/);
+  assert.match(autoTourSrc, /AUTO-TOUR/);
+
+  const reelSrc = readFileSync(join(appRoot, 'DeviceReel.tsx'), 'utf8');
+  assert.doesNotMatch(reelSrc, /<button|<input|sf-reel-controls/);
+  assert.match(reelSrc, /AUTO-TOUR/);
+
+  const emuSrc = readFileSync(join(appRoot, 'EmulatorPanel.tsx'), 'utf8');
+  assert.doesNotMatch(emuSrc, /Interactive3DModelStage/);
 });

@@ -161,29 +161,32 @@ export default function ThreatMonitor() {
               )}
             </div>
           </div>
-          <svg width="100%" height={108} viewBox="0 0 560 108" preserveAspectRatio="none" style={{ display: 'block', marginBottom: 10 }}>
-            <defs>
-              <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#f43f5e" stopOpacity="0.42" />
-                <stop offset="100%" stopColor="#22d3ee" stopOpacity="0.02" />
-              </linearGradient>
-            </defs>
-            <polygon fill={`url(#${gradId})`} points={areaPoints} />
-            <polyline fill="none" stroke="#f43f5e" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" points={points.join(' ')} />
-            {coords.map((c, idx) =>
-              c.ev ? (
-                <circle
-                  key={c.ev.seq}
-                  cx={c.x}
-                  cy={c.y}
-                  r={c.ev.severity === 'critical' ? 4 : 2.6}
-                  fill={c.ev.severity === 'critical' ? '#fb7185' : c.ev.severity === 'high' ? '#fcd34d' : '#22d3ee'}
-                >
-                  <title>{`#${idx + 1} ${c.ev.event} (${c.ev.severity})`}</title>
-                </circle>
-              ) : null
-            )}
-          </svg>
+          <div className="sf-telemetry-3d-frame" style={{ marginBottom: 10 }}>
+            <div className="sf-telemetry-3d-grid" aria-hidden />
+            <svg width="100%" height={108} viewBox="0 0 560 108" preserveAspectRatio="none" style={{ display: 'block', position: 'relative', zIndex: 1 }}>
+              <defs>
+                <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#f43f5e" stopOpacity="0.46" />
+                  <stop offset="100%" stopColor="#22d3ee" stopOpacity="0.04" />
+                </linearGradient>
+              </defs>
+              <polygon fill={`url(#${gradId})`} points={areaPoints} />
+              <polyline fill="none" stroke="#f43f5e" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" points={points.join(' ')} />
+              {coords.map((c, idx) =>
+                c.ev ? (
+                  <circle
+                    key={c.ev.seq}
+                    cx={c.x}
+                    cy={c.y}
+                    r={c.ev.severity === 'critical' ? 4 : 2.6}
+                    fill={c.ev.severity === 'critical' ? '#fb7185' : c.ev.severity === 'high' ? '#fcd34d' : '#22d3ee'}
+                  >
+                    <title>{`#${idx + 1} ${c.ev.event} (${c.ev.severity})`}</title>
+                  </circle>
+                ) : null
+              )}
+            </svg>
+          </div>
           {events.length === 0 ? (
             <Empty title="No SIEM events yet" hint="Auth, firmware uploads, update verification, and audits stream here automatically." />
           ) : (
