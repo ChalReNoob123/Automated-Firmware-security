@@ -34,9 +34,15 @@ const TYPES: Record<number, string> = { 0: 'NONE', 1: 'REL', 2: 'EXEC', 3: 'DYN'
 // `minLen`, joined with newlines and capped so a 16 MB blob of binary noise
 // cannot blow up the scanner. It is a real read of the image, not a mock: the
 // secrets/sink rules then run over what is actually in the file.
+const MAX_STRING_SCAN_BYTES = 16 * 1024 * 1024;
+const MAX_ENTROPY_SCAN_BYTES = 8 * 1024 * 1024;
+const MAX_ENTROPY_WINDOW_BYTES = 1024 * 1024;
+
 export function extractStrings(buf: Uint8Array, opts: { minLen?: number; maxBytes?: number } = {}): string {
-  const minLen = opts.minLen ?? 4;
-  const maxBytes = opts.maxBytes ?? 4 * 1024 * 1024;
+  if (!(buf instanceof Uint8Array)) return '';
+  const scanLen = Math.min(Math.max(0, Math.trunc(buf.byteLength)), MAX_STRING_SCAN_BYTES);
+  const minLen = Math.min(Math.max(1, Math.trunc(opts.minLen ?? 4)), 4096);
+  const maxBytes = Math.min(Math.max(1, Math.trunc(opts.maxBytes ?? 4 * 1024 * 1024)), MAX_STRING_SCAN_BYTES);
   const out: string[] = [];
   let start = -1;
   let total = 0;
@@ -50,7 +56,7 @@ export function extractStrings(buf: Uint8Array, opts: { minLen?: number; maxByte
     }
     start = -1;
   };
-  for (let i = 0; i < buf.length; i++) {
+  for (let i = 0; i < MAX_STRING_SCAN_BYTES && i < scanLen; i++) {
     const b = buf[i];
     if ((b >= 0x20 && b <= 0x7e) || b === 0x09) {
       if (start < 0) start = i;
@@ -58,7 +64,7 @@ export function extractStrings(buf: Uint8Array, opts: { minLen?: number; maxByte
       flush(i);
     }
   }
-  flush(buf.length);
+  flush(scanLen);
   return out.join('\n');
 }
 
@@ -205,13 +211,20 @@ export type EntropySummary = {
 // Sliding-window Shannon entropy over firmware bytes (detects encrypted blobs,
 // packed payloads, or obfuscated zero-day stages embedded inside images).
 export function analyzeEntropy(buf: Uint8Array, windowBytes = 4096, maxRegions = 32): EntropySummary {
-  if (!buf.length) return { overallEntropy: 0, highEntropyRegions: 0, windowsScanned: 0, suspiciousPacking: false, regions: [] };
-  const step = Math.max(256, windowBytes);
+  if (!(buf instanceof Uint8Array) || buf.byteLength === 0) {
+    return { overallEntropy: 0, highEntropyRegions: 0, windowsScanned: 0, suspiciousPacking: false, regions: [] };
+  }
+  const totalBytes = Math.min(Math.max(0, Math.trunc(buf.byteLength)), MAX_ENTROPY_SCAN_BYTES);
+  const step = Math.min(Math.max(256, Math.trunc(windowBytes)), 65536);
+  const regionCap = Math.min(Math.max(1, Math.trunc(maxRegions)), 256);
+
   const calc = (slice: Uint8Array) => {
+    if (!(slice instanceof Uint8Array)) return 0;
+    const len = Math.min(Math.max(0, Math.trunc(slice.byteLength)), MAX_ENTROPY_WINDOW_BYTES);
+    if (len === 0) return 0;
     const counts = new Uint32Array(256);
-    for (let i = 0; i < slice.length; i++) counts[slice[i]]++;
+    for (let i = 0; i < MAX_ENTROPY_WINDOW_BYTES && i < len; i++) counts[slice[i]]++;
     let h = 0;
-    const len = slice.length;
     for (let b = 0; b < 256; b++) {
       const c = counts[b];
       if (!c) continue;
@@ -221,19 +234,19 @@ export function analyzeEntropy(buf: Uint8Array, windowBytes = 4096, maxRegions =
     return +h.toFixed(3);
   };
 
-  const overallEntropy = calc(buf.subarray(0, Math.min(buf.length, 1024 * 1024)));
+  const overallEntropy = calc(buf.subarray(0, Math.min(totalBytes, MAX_ENTROPY_WINDOW_BYTES)));
   const regions: EntropyWindow[] = [];
   let highEntropyRegions = 0;
   let windowsScanned = 0;
-  for (let off = 0; off < buf.length && windowsScanned < 2048; off += step) {
-    const slice = buf.subarray(off, Math.min(buf.length, off + step));
-    if (slice.length < 64) continue;
+  for (let off = 0; off < totalBytes && windowsScanned < 2048; off += step) {
+    const slice = buf.subarray(off, Math.min(totalBytes, off + step));
+    if (slice.byteLength < 64) continue;
     windowsScanned++;
     const e = calc(slice);
     const packedOrEncrypted = e >= 7.2;
     if (packedOrEncrypted) {
       highEntropyRegions++;
-      if (regions.length < maxRegions) regions.push({ offset: off, bytes: slice.length, entropy: e, packedOrEncrypted });
+      if (regions.length < regionCap) regions.push({ offset: off, bytes: slice.byteLength, entropy: e, packedOrEncrypted });
     }
   }
   return {
