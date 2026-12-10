@@ -76,6 +76,21 @@ type ZeroDayReport = {
   posture: string;
   riskScore: number;
   persistedFindingsCount: number;
+  binaryMatrix?: {
+    elfValid: boolean;
+    machine: string | null;
+    bits: 32 | 64 | null;
+    pie: boolean | null;
+    nxStack: boolean | null;
+    relro: boolean | null;
+    overallEntropy: number;
+    highEntropyRegions: number;
+    suspiciousPacking: boolean;
+    containers: number;
+    attackSurfaceScore: number;
+  } | null;
+  taintPaths?: { source: string; sink: string; path: string[]; sanitized: boolean }[];
+  protocolHits?: { protocol: string; execs: number; findings: number; sampleTrace: string[] }[];
   candidates: ZeroDayCandidate[];
 };
 
@@ -148,6 +163,7 @@ export default function AndroidLab() {
   const [replayNote, setReplayNote] = useState('');
   const [behaviors, setBehaviors] = useState<BehaviorOp[]>([]);
   const [zdFocus, setZdFocus] = useState<'all' | 'memory-corruption' | 'auth-bypass' | 'crypto-entropy' | 'protocol-fuzz'>('all');
+  const [zdProbeText, setZdProbeText] = useState('');
   const [zdReport, setZdReport] = useState<ZeroDayReport | null>(null);
 
   // Inline Firmware Upload + Pipeline Analysis
@@ -713,6 +729,7 @@ export default function AndroidLab() {
           openPorts: parsePortsList(portsRaw),
           tlsVersion: tlsVersion.trim() || undefined,
           secureBootEnabled: secureBoot,
+          ...(zdProbeText.trim() ? { probeText: zdProbeText.trim() } : {}),
           persistFindings: true,
         }),
       });
@@ -1270,11 +1287,28 @@ export default function AndroidLab() {
               {busy === 'zeroday' ? 'Running Deep Engines…' : 'Launch Zero-Day Hunt'}
             </button>
           </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <input
+              className="sf-input"
+              placeholder="Optional runtime probe symbols / UART strings (e.g. recv strcpy uart_read system AKIA...)"
+              value={zdProbeText}
+              onChange={(e) => setZdProbeText(e.target.value)}
+              style={{ flex: '1 1 320px', fontSize: 12 }}
+            />
+            <button
+              type="button"
+              className="sf-btn"
+              style={{ fontSize: 11.5 }}
+              onClick={() => setZdProbeText('mqtt_subscribe_cb -> parse_tlv -> strcpy; uart_read -> system; MD5_Init; priv_key_pem')}
+            >
+              Load Taint Probe Sample
+            </button>
+          </div>
 
           {!zdReport ? (
             <Empty
               title="Ready to hunt zero-day flaws on the selected USB/Wireless target"
-              hint="Runs symbolic boundary checks, unsafe sink detection, binary ELF hardening, crypto audit, and wireless/bus fuzzing on your mounted device + firmware."
+              hint="Runs symbolic boundary checks, call-graph taint tracing, entropy/container carving, binary ELF hardening, crypto audit, and multi-protocol wireless/bus fuzzing."
             />
           ) : (
             <>
@@ -1285,7 +1319,56 @@ export default function AndroidLab() {
                 <Badge tone="cyan">Risk Score: {zdReport.riskScore}/100</Badge>
                 <Badge tone="violet">Persisted to Queue: {zdReport.persistedFindingsCount}</Badge>
                 <Code>{zdReport.huntId}</Code>
+                <button
+                  type="button"
+                  className="sf-btn"
+                  style={{ marginLeft: 'auto', padding: '4px 10px', fontSize: 11.5 }}
+                  onClick={() => downloadTextFile(`zeroday-${zdReport.huntId}.json`, JSON.stringify(zdReport, null, 2), 'application/json')}
+                >
+                  Export Dossier (.json)
+                </button>
               </div>
+
+              {(zdReport.binaryMatrix || (zdReport.protocolHits && zdReport.protocolHits.length > 0) || (zdReport.taintPaths && zdReport.taintPaths.length > 0)) && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10 }}>
+                  {zdReport.binaryMatrix && (
+                    <div className="sf-hw-card">
+                      <b style={{ color: '#67e8f9', fontSize: 12 }}>Binary Mitigation &amp; Entropy Matrix</b>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                        <Badge tone={zdReport.binaryMatrix.pie ? 'green' : 'rose'}>PIE: {zdReport.binaryMatrix.pie === null ? 'N/A' : zdReport.binaryMatrix.pie ? 'ON' : 'OFF'}</Badge>
+                        <Badge tone={zdReport.binaryMatrix.nxStack ? 'green' : 'rose'}>NX: {zdReport.binaryMatrix.nxStack === null ? 'N/A' : zdReport.binaryMatrix.nxStack ? 'ON' : 'OFF'}</Badge>
+                        <Badge tone={zdReport.binaryMatrix.relro ? 'green' : 'amber'}>RELRO: {zdReport.binaryMatrix.relro === null ? 'N/A' : zdReport.binaryMatrix.relro ? 'FULL' : 'OFF'}</Badge>
+                        <Badge tone={zdReport.binaryMatrix.suspiciousPacking ? 'rose' : 'cyan'}>Entropy: {zdReport.binaryMatrix.overallEntropy}/8.0</Badge>
+                        <Badge tone="gray">Containers: {zdReport.binaryMatrix.containers}</Badge>
+                      </div>
+                    </div>
+                  )}
+                  {zdReport.taintPaths && zdReport.taintPaths.length > 0 && (
+                    <div className="sf-hw-card">
+                      <b style={{ color: '#fda4af', fontSize: 12 }}>Taint Source → Sink Chains ({zdReport.taintPaths.length})</b>
+                      {zdReport.taintPaths.slice(0, 4).map((tp, idx) => (
+                        <div key={idx} style={{ fontSize: 11.5, color: tp.sanitized ? '#94a3b8' : '#fecdd3', fontFamily: 'monospace', marginTop: 3 }}>
+                          {tp.path.join(' → ')} · [{tp.sanitized ? 'sanitized' : 'UNSANITIZED'}]
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {zdReport.protocolHits && zdReport.protocolHits.length > 0 && (
+                    <div className="sf-hw-card">
+                      <b style={{ color: '#c4b5fd', fontSize: 12 }}>Protocol State Fuzzer Telemetry</b>
+                      {zdReport.protocolHits.map((ph) => (
+                        <div key={ph.protocol} style={{ fontSize: 11.5, color: '#cbd5e1', marginTop: 3 }}>
+                          <Code>{ph.protocol}</Code> · {ph.execs} execs ·{' '}
+                          <span style={{ color: ph.findings > 0 ? '#fda4af' : '#6ee7b7' }}>
+                            {ph.findings} divergence(s)
+                          </span>
+                          {ph.sampleTrace.length > 0 && <span style={{ color: '#64748b' }}> ({ph.sampleTrace.join('→')})</span>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 12 }}>
                 {zdReport.candidates.map((c) => (
                   <div key={c.id} className="sf-hw-card" style={{ borderColor: c.severity === 'critical' ? 'rgba(244,63,94,0.45)' : 'rgba(245,158,11,0.38)' }}>

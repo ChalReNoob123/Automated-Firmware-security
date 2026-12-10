@@ -5,20 +5,34 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const ALLOWED_PATH_RE = /^\/(?:v1\/[a-zA-Z0-9._~!$&'()*+,;=:@\/-]+|health|ready)$/;
 const TRAVERSAL_OR_PROBE_RE = /(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%00|\\|<script\b|169\.254\.169\.254|@/i;
+const PROXY_RATE_WINDOW_MS = 60_000;
+const PROXY_RATE_MAX = process.env.NODE_ENV === 'production' ? 120 : 300;
+const proxyRateBuckets = new Map<string, { count: number; resetAt: number }>();
+
 const STRIP_REQ_HEADERS = new Set([
   'host',
   'connection',
   'keep-alive',
   'transfer-encoding',
   'te',
+  'trailer',
   'upgrade',
   'content-length',
+  'forwarded',
+  'proxy-authorization',
+  'proxy-connection',
   'x-forwarded-host',
+  'x-forwarded-server',
+  'x-forwarded-port',
   'x-original-url',
   'x-rewrite-url',
   'x-override-url',
+  'x-real-ip',
+  'true-client-ip',
+  'cf-connecting-ip',
 ]);
 const STRIP_RES_HEADERS = new Set([
   'connection',
@@ -27,7 +41,27 @@ const STRIP_RES_HEADERS = new Set([
   'content-encoding',
   'content-length',
   'x-powered-by',
+  'server',
 ]);
+
+function checkProxyRateLimit(ip: string): { allowed: boolean; remaining: number; retryAfter: number } {
+  const now = Date.now();
+  if (proxyRateBuckets.size > 2048) {
+    for (const [k, v] of proxyRateBuckets) {
+      if (v.resetAt <= now) proxyRateBuckets.delete(k);
+    }
+    if (proxyRateBuckets.size > 2048) proxyRateBuckets.clear();
+  }
+  const existing = proxyRateBuckets.get(ip);
+  if (!existing || existing.resetAt <= now) {
+    proxyRateBuckets.set(ip, { count: 1, resetAt: now + PROXY_RATE_WINDOW_MS });
+    return { allowed: true, remaining: PROXY_RATE_MAX - 1, retryAfter: Math.ceil(PROXY_RATE_WINDOW_MS / 1000) };
+  }
+  existing.count += 1;
+  const remaining = Math.max(0, PROXY_RATE_MAX - existing.count);
+  const retryAfter = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
+  return { allowed: existing.count <= PROXY_RATE_MAX, remaining, retryAfter };
+}
 
 function resolveUpstream(): string {
   const raw =
@@ -48,32 +82,78 @@ async function handleProxy(req: NextRequest, context: { params: Promise<{ path: 
     return NextResponse.json({ error: 'Malformed smuggling headers rejected' }, { status: 400 });
   }
 
+  // Enforce same-origin boundary for mutating browser requests proxied here
+  if (MUTATING_METHODS.has(method)) {
+    const secFetchSite = String(req.headers.get('sec-fetch-site') ?? '').toLowerCase();
+    const origin = (req.headers.get('origin') ?? '').trim();
+    if (secFetchSite === 'cross-site') {
+      return NextResponse.json({ error: 'Cross-site mutation denied at reverse proxy' }, { status: 403 });
+    }
+    if (origin && origin !== req.nextUrl.origin) {
+      return NextResponse.json({ error: 'Cross-origin request rejected at reverse proxy' }, { status: 403 });
+    }
+  }
+
+  const clientIp = (req.headers.get('x-forwarded-for') ?? 'local').split(',')[0].trim() || 'local';
+  const rate = checkProxyRateLimit(clientIp);
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: 'Reverse proxy rate limit exceeded — slow down.' },
+      { status: 429, headers: { 'Retry-After': String(rate.retryAfter), 'X-RateLimit-Remaining': '0' } },
+    );
+  }
+
   const { path } = await context.params;
   const normalized = '/' + (path ?? []).join('/');
   const rawUrl = `${normalized}${req.nextUrl.search}`;
 
-  if (!ALLOWED_PATH_RE.test(normalized) || TRAVERSAL_OR_PROBE_RE.test(rawUrl)) {
+  if (rawUrl.length > 4096 || !ALLOWED_PATH_RE.test(normalized) || TRAVERSAL_OR_PROBE_RE.test(rawUrl)) {
     return NextResponse.json({ error: 'Reverse proxy blocked forbidden or malformed target path' }, { status: 400 });
   }
 
   const upstreamBase = resolveUpstream();
-  // Prevent proxy self-looping back onto /api/proxy
+  // Prevent proxy self-looping back onto /api/proxy and pin exact URL origin + protocol
   if (upstreamBase.includes('/api/proxy')) {
     return NextResponse.json({ error: 'Misconfigured upstream API target' }, { status: 500 });
   }
 
-  const targetUrl = `${upstreamBase}${rawUrl}`;
+  let parsedUpstream: URL;
+  let parsedTarget: URL;
+  try {
+    parsedUpstream = new URL(upstreamBase);
+    parsedTarget = new URL(rawUrl, parsedUpstream);
+  } catch {
+    return NextResponse.json({ error: 'Malformed upstream reverse proxy URL' }, { status: 400 });
+  }
+  if (
+    (parsedUpstream.protocol !== 'http:' && parsedUpstream.protocol !== 'https:') ||
+    parsedTarget.origin !== parsedUpstream.origin ||
+    parsedTarget.pathname !== normalized
+  ) {
+    return NextResponse.json({ error: 'Reverse proxy pinned origin verification failed' }, { status: 403 });
+  }
+
+  const targetUrl = parsedTarget.toString();
   const reqIdHeader = req.headers.get('x-request-id');
   const reqId = reqIdHeader && /^[a-zA-Z0-9_-]{1,64}$/.test(reqIdHeader) ? reqIdHeader : crypto.randomUUID().slice(0, 12);
+
+  // Strip both static and Connection-nominated hop-by-hop headers (RFC 9110)
+  const dynamicHopByHop = new Set(
+    String(req.headers.get('connection') ?? '')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
+  );
 
   const forwardHeaders = new Headers();
   req.headers.forEach((value, key) => {
     const lk = key.toLowerCase();
-    if (!STRIP_REQ_HEADERS.has(lk)) {
+    if (!STRIP_REQ_HEADERS.has(lk) && !dynamicHopByHop.has(lk)) {
       forwardHeaders.set(key, value);
     }
   });
   forwardHeaders.set('x-sf-proxy', 'next-reverse-proxy');
+  forwardHeaders.set('x-sf-proxy-hop', 'verified-same-origin');
   forwardHeaders.set('x-request-id', reqId);
   if (!forwardHeaders.has('origin')) {
     forwardHeaders.set('origin', req.nextUrl.origin);
@@ -117,9 +197,13 @@ async function handleProxy(req: NextRequest, context: { params: Promise<{ path: 
 
     outHeaders.set('x-request-id', reqId);
     outHeaders.set('x-sf-proxied', '1');
+    outHeaders.set('x-sf-proxy-hop', 'verified-same-origin');
+    outHeaders.set('x-ratelimit-remaining', String(rate.remaining));
     outHeaders.set('x-content-type-options', 'nosniff');
     outHeaders.set('x-frame-options', 'DENY');
     outHeaders.set('referrer-policy', 'strict-origin-when-cross-origin');
+    outHeaders.set('cross-origin-resource-policy', 'same-origin');
+    outHeaders.set('x-dns-prefetch-control', 'off');
     outHeaders.set('cache-control', 'no-store');
 
     const payload = method === 'HEAD' ? null : await upstreamRes.arrayBuffer();

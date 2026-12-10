@@ -78,9 +78,11 @@ describe('Advanced+ security hardening controls', () => {
     expect(typeof conn.body.counts?.usb).toBe('number');
     expect(typeof conn.body.counts?.wireless).toBe('number');
 
-    // Reject X-Original-Url / X-Rewrite-Url header override spoofing
+    // Reject X-Original-Url / X-Rewrite-Url header override spoofing & malformed Host injection
     await api.get('/health').set('X-Original-Url', '/v1/auth/me').expect(400);
     await api.get('/health').set('X-Rewrite-Url', '/v1/devices').expect(400);
+    await api.get('/health').set('X-Forwarded-Host', 'evil.com@good.com').expect(400);
+    await api.trace('/health').expect(405);
 
     // Zero-Day Hunter requires authentication + logged attestation
     await api.post('/v1/ops/zero-day/hunt').send({ deviceId: 'missing' }).expect(401);
@@ -97,14 +99,36 @@ describe('Advanced+ security hardening controls', () => {
       .send({ deviceId: devRes.body.id, scope: 'firmware-extract,emulate,fuzz', legalBasis: 'owner-zero-day-audit' })
       .expect(201);
 
+    // Cross-tenant memory attestation check: second org cannot mint attestation for first org's device
+    const email2 = `adv2_${Date.now()}@t.test`;
+    await api.post('/v1/auth/signup').send({ orgName: 'adv-org-2', username: `adv2_${Date.now()}`, email: email2, password: TEST_PASSWORD }).expect(201);
+    const l2 = await api.post('/v1/auth/login').send({ identifier: email2, password: TEST_PASSWORD }).expect(200);
+    const v2 = await api.post('/v1/auth/verify-2fa').send({ tempToken: l2.body.tempToken, code: speakeasy.totp({ secret: l2.body.manualKey, encoding: 'base32' }) }).expect(200);
+    await api
+      .post('/v1/attestations')
+      .set('Authorization', `Bearer ${v2.body.accessToken}`)
+      .send({ deviceId: devRes.body.id, scope: 'emulate', legalBasis: 'cross-tenant-probe' })
+      .expect(404);
+
     const huntRes = await api
       .post('/v1/ops/zero-day/hunt')
       .set('Authorization', `Bearer ${token}`)
       .set('x-attestation-id', attRes.body.id)
-      .send({ deviceId: devRes.body.id, openPorts: [80, 5555], tlsVersion: 'TLSv1.0', secureBootEnabled: false })
+      .send({
+        deviceId: devRes.body.id,
+        openPorts: [80, 1883, 5555],
+        tlsVersion: 'TLSv1.0',
+        secureBootEnabled: false,
+        probeText: 'mqtt_subscribe_cb -> strcpy; uart_read -> system; MD5_Init',
+      })
       .expect(200);
     expect(huntRes.body.candidates.length).toBeGreaterThanOrEqual(2);
     expect(huntRes.body.persistedFindingsCount).toBeGreaterThanOrEqual(1);
+    expect(Array.isArray(huntRes.body.taintPaths)).toBe(true);
+    expect(huntRes.body.taintPaths.length).toBeGreaterThanOrEqual(1);
+    expect(Array.isArray(huntRes.body.protocolHits)).toBe(true);
+    expect(huntRes.body.protocolHits.length).toBeGreaterThanOrEqual(2);
+    expect(huntRes.body.binaryMatrix?.overallEntropy).toBeGreaterThan(0);
 
     // Emulator twin boot + zero-day boundary fuzzing
     const emuRes = await api

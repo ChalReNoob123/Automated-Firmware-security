@@ -60,6 +60,15 @@ type QuickHuntHit = {
   riskScore: number;
   posture: string;
   persistedFindingsCount: number;
+  binaryMatrix?: {
+    pie: boolean | null;
+    nxStack: boolean | null;
+    relro: boolean | null;
+    overallEntropy: number;
+    suspiciousPacking: boolean;
+  } | null;
+  taintPaths?: { source: string; sink: string; path: string[]; sanitized: boolean }[];
+  protocolHits?: { protocol: string; execs: number; findings: number }[];
   candidates: { id: string; findingId?: string; title: string; severity: string; cvssV4: number }[];
 };
 
@@ -648,13 +657,39 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
                   </div>
                   {hunt && (
                     <div style={{ marginTop: 4, padding: '7px 9px', borderRadius: 8, background: 'rgba(2,6,23,0.65)', border: '1px solid rgba(244,63,94,0.28)', fontSize: 11.5 }}>
-                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 4 }}>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 4 }}>
                         <Badge tone={hunt.candidates.length > 0 ? 'rose' : 'green'}>
                           {hunt.candidates.length} Zero-Day Hit(s)
                         </Badge>
                         <span style={{ color: '#cbd5e1' }}>Risk {hunt.riskScore}/100</span>
+                        {hunt.taintPaths && hunt.taintPaths.length > 0 && (
+                          <Badge tone={hunt.taintPaths.some((t) => !t.sanitized) ? 'rose' : 'cyan'}>
+                            {hunt.taintPaths.filter((t) => !t.sanitized).length} Unsanitized Taint
+                          </Badge>
+                        )}
+                        {hunt.binaryMatrix && (
+                          <Badge tone={hunt.binaryMatrix.suspiciousPacking ? 'amber' : 'gray'}>
+                            H={hunt.binaryMatrix.overallEntropy}
+                          </Badge>
+                        )}
+                        <button
+                          type="button"
+                          className="sf-btn"
+                          style={{ marginLeft: 'auto', padding: '2px 8px', fontSize: 10.5 }}
+                          onClick={() => {
+                            const blob = new Blob([JSON.stringify(hunt, null, 2)], { type: 'application/json' });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = url;
+                            a.download = `zeroday-${d.name.replace(/[^a-zA-Z0-9_-]/g, '_')}.json`;
+                            a.click();
+                            URL.revokeObjectURL(url);
+                          }}
+                        >
+                          Export JSON
+                        </button>
                       </div>
-                      {hunt.candidates.slice(0, 2).map((c) => (
+                      {hunt.candidates.slice(0, 3).map((c) => (
                         <div key={c.id} style={{ color: '#e2e8f0', marginTop: 2 }}>
                           · {c.findingId ? <a href={`/findings/${c.findingId}`} style={{ color: '#67e8f9' }}>{c.title}</a> : c.title}{' '}
                           <span style={{ color: '#fda4af' }}>(CVSS {c.cvssV4})</span>

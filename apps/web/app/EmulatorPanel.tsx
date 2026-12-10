@@ -354,6 +354,26 @@ export default function EmulatorPanel() {
             <button className="sf-btn" onClick={send} disabled={signedIn !== true}>Send</button>
             <button className="sf-btn" onClick={snap} disabled={signedIn !== true}>Snapshot</button>
           </div>
+          <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span style={{ fontSize: 10.5, color: '#64748b', letterSpacing: 1 }}>PROBE PRESETS:</span>
+            {[
+              ['%x.%x.%x.%n', 'Fmt Leak'],
+              ['A'.repeat(64) + '\\xef\\xbe\\xad\\xde', 'Stack Overflow'],
+              ['GATT_WRITE_UNAUTH:0x001c=01', 'BLE Pre-Pair'],
+              ['nvram_set(; /bin/sh -i)', 'Shell Inject'],
+            ].map(([payload, label]) => (
+              <button
+                key={label}
+                type="button"
+                className="sf-btn"
+                disabled={signedIn !== true}
+                style={{ padding: '3px 8px', fontSize: 10.5 }}
+                onClick={() => setInput(payload)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           {/* Zero-Day Crash Fuzzer & Escalation Strip */}
           <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 12, padding: 12, marginTop: 12, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1.5, color: '#fda4af' }}>⚡ ZERO-DAY FUZZER</span>
@@ -377,6 +397,25 @@ export default function EmulatorPanel() {
                 {label}
               </button>
             ))}
+            {fuzzAnomalies.length > 0 && (
+              <button
+                type="button"
+                className="sf-btn"
+                style={{ padding: '4px 10px', fontSize: 11.5 }}
+                onClick={() => {
+                  const payload = { sessionId: session.id, arch: session.arch, anomalies: fuzzAnomalies, crashes: session.crashes };
+                  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `emu-zeroday-${session.id}.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+              >
+                Export Crash Dossier
+              </button>
+            )}
             <button
               type="button"
               className="sf-btn sf-btn-accent"
