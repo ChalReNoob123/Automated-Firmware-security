@@ -77,5 +77,49 @@ describe('Advanced+ security hardening controls', () => {
     expect(Array.isArray(conn.body.devices)).toBe(true);
     expect(typeof conn.body.counts?.usb).toBe('number');
     expect(typeof conn.body.counts?.wireless).toBe('number');
-  });
+
+    // Reject X-Original-Url / X-Rewrite-Url header override spoofing
+    await api.get('/health').set('X-Original-Url', '/v1/auth/me').expect(400);
+    await api.get('/health').set('X-Rewrite-Url', '/v1/devices').expect(400);
+
+    // Zero-Day Hunter requires authentication + logged attestation
+    await api.post('/v1/ops/zero-day/hunt').send({ deviceId: 'missing' }).expect(401);
+    await api.post('/v1/ops/zero-day/hunt').set('Authorization', `Bearer ${token}`).send({ deviceId: 'missing' }).expect(403);
+
+    const devRes = await api
+      .post('/v1/devices')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'ble-sensor-01', transport: 'ble', fingerprint: 'aa:bb:cc:dd:ee:01' })
+      .expect(201);
+    const attRes = await api
+      .post('/v1/attestations')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ deviceId: devRes.body.id, scope: 'firmware-extract,emulate,fuzz', legalBasis: 'owner-zero-day-audit' })
+      .expect(201);
+
+    const huntRes = await api
+      .post('/v1/ops/zero-day/hunt')
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-attestation-id', attRes.body.id)
+      .send({ deviceId: devRes.body.id, openPorts: [80, 5555], tlsVersion: 'TLSv1.0', secureBootEnabled: false })
+      .expect(200);
+    expect(huntRes.body.candidates.length).toBeGreaterThanOrEqual(2);
+    expect(huntRes.body.persistedFindingsCount).toBeGreaterThanOrEqual(1);
+
+    // Emulator twin boot + zero-day boundary fuzzing
+    const emuRes = await api
+      .post('/v1/emulator/sessions')
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-attestation-id', attRes.body.id)
+      .send({ arch: 'arm', memoryMb: 256 })
+      .expect(201);
+    const fuzzRes = await api
+      .post(`/v1/emulator/sessions/${emuRes.body.id}/fuzz-zero-day`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-attestation-id', attRes.body.id)
+      .send({ vector: 'all' })
+      .expect(200);
+    expect(fuzzRes.body.testedPayloads).toBe(4);
+    expect(fuzzRes.body.crashesCount).toBeGreaterThanOrEqual(4);
+  }, 20_000);
 });

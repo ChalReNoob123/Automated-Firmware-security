@@ -52,7 +52,32 @@ const POSTURE_TONE: Record<EndpointAuditReport['overallPosture'], 'green' | 'amb
   'critical-exposure': 'rose',
 };
 
-type LabTab = 'screen' | 'log' | 'adb' | 'snaps' | 'sec';
+type LabTab = 'screen' | 'zeroday' | 'log' | 'adb' | 'snaps' | 'sec';
+
+type ZeroDayCandidate = {
+  id: string;
+  findingId?: string;
+  title: string;
+  category: string;
+  emb3d: string;
+  severity: 'critical' | 'high' | 'medium';
+  confidence: string;
+  cvssV4: number;
+  epss: number;
+  ssvc: string;
+  engines: string[];
+  evidence: string;
+  remediation: string;
+};
+
+type ZeroDayReport = {
+  huntId: string;
+  scannedAt: string;
+  posture: string;
+  riskScore: number;
+  persistedFindingsCount: number;
+  candidates: ZeroDayCandidate[];
+};
 
 type HostConnectedDevice = {
   id: string;
@@ -122,6 +147,8 @@ export default function AndroidLab() {
   const [twin, setTwin] = useState<TwinSession | null>(null);
   const [replayNote, setReplayNote] = useState('');
   const [behaviors, setBehaviors] = useState<BehaviorOp[]>([]);
+  const [zdFocus, setZdFocus] = useState<'all' | 'memory-corruption' | 'auth-bypass' | 'crypto-entropy' | 'protocol-fuzz'>('all');
+  const [zdReport, setZdReport] = useState<ZeroDayReport | null>(null);
 
   // Inline Firmware Upload + Pipeline Analysis
   const fileRef = useRef<HTMLInputElement>(null);
@@ -663,6 +690,50 @@ export default function AndroidLab() {
     triggerHaptic('success');
   };
 
+  const runZeroDayHunt = async (focus = zdFocus) => {
+    setErr('');
+    if (!deviceId) {
+      setErr('Select or attest an org USB/Wireless device above first to run Zero-Day Hunter.');
+      return;
+    }
+    const attId = getAttestationId();
+    if (!attId) {
+      setErr('Attestation id required — attest or mint one at /devices.');
+      return;
+    }
+    setBusy('zeroday');
+    try {
+      const r = await apiFetch('/v1/ops/zero-day/hunt', {
+        method: 'POST',
+        headers: { 'x-attestation-id': attId },
+        body: JSON.stringify({
+          deviceId,
+          ...(firmwareId ? { firmwareId } : {}),
+          focus,
+          openPorts: parsePortsList(portsRaw),
+          tlsVersion: tlsVersion.trim() || undefined,
+          secureBootEnabled: secureBoot,
+          persistFindings: true,
+        }),
+      });
+      const j = (await r.json()) as ZeroDayReport & { error?: string };
+      if (!r.ok) throw new Error(j.error ?? `Zero-Day Hunt HTTP ${r.status}`);
+      setZdReport(j);
+      const ts = new Date().toTimeString().slice(0, 8);
+      setLogs((prev) => [
+        ...prev.slice(-280),
+        `${ts} zero_day_hunter: W: [${j.huntId}] ${j.candidates.length} candidate(s) found, risk=${j.riskScore}/100, persisted=${j.persistedFindingsCount}`,
+      ]);
+      setTab('zeroday');
+      triggerHaptic(j.candidates.length > 0 ? 'alert' : 'success');
+    } catch (e) {
+      setErr('Zero-Day Hunter: ' + (e as Error).message);
+      triggerHaptic('alert');
+    } finally {
+      setBusy('');
+    }
+  };
+
   const time = now ? `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}` : '--:--';
   const shownLogs = useMemo(() => {
     return logs.filter((l) => {
@@ -673,7 +744,8 @@ export default function AndroidLab() {
   }, [logs, logLevel, tagFilter]);
 
   const tabItems: [LabTab, string][] = [
-    ['screen', 'Screen & Apps'],
+    ['screen', 'Emulator & Apps'],
+    ['zeroday', `⚡ Zero-Day Hunter${zdReport ? ` (${zdReport.candidates.length})` : ''}`],
     ['log', `Logcat (${logs.length})`],
     ['adb', 'ADB Shell'],
     ['snaps', `Snapshots (${snaps.length + (twin?.snapshots.length ?? 0)})`],
@@ -1095,7 +1167,10 @@ export default function AndroidLab() {
             </div>
 
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button className="sf-btn sf-btn-accent" disabled={busy === 'twin'} onClick={() => void linkTwin()}>
+              <button className="sf-btn sf-btn-accent" disabled={busy === 'zeroday'} onClick={() => void runZeroDayHunt()}>
+                {busy === 'zeroday' ? 'Hunting Zero-Days…' : '⚡ Hunt Zero-Days on Target'}
+              </button>
+              <button className="sf-btn" disabled={busy === 'twin'} onClick={() => void linkTwin()}>
                 {busy === 'twin' ? 'Bridging…' : selectedFirmware ? `Boot QEMU Twin (${profile.arch} + firmware)` : `Bridge QEMU Twin (${profile.arch})`}
               </button>
               <button className="sf-btn" onClick={() => void runBehaviorOperation('syscall-probe')}>
@@ -1167,6 +1242,73 @@ export default function AndroidLab() {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {tab === 'zeroday' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 14, padding: 14, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <strong style={{ color: '#fda4af', fontSize: 12.5, letterSpacing: 1.5 }}>⚡ MULTI-ENGINE ZERO-DAY DISCOVERY</strong>
+            <select
+              className="sf-input"
+              value={zdFocus}
+              onChange={(e) => setZdFocus(e.target.value as typeof zdFocus)}
+              style={{ fontSize: 12.5 }}
+            >
+              <option value="all">All Engines (Symbolic + Sinks + Crypto + RF Fuzz)</option>
+              <option value="memory-corruption">Memory Corruption (Stack/Heap/PIE/NX)</option>
+              <option value="auth-bypass">Authentication &amp; Debug Interface Bypass</option>
+              <option value="crypto-entropy">Hardcoded Keys &amp; Weak Cryptography</option>
+              <option value="protocol-fuzz">Wireless BLE/Wi-Fi/MQTT State Fuzzer</option>
+            </select>
+            <button
+              type="button"
+              className="sf-btn sf-btn-accent"
+              disabled={busy === 'zeroday'}
+              onClick={() => void runZeroDayHunt()}
+            >
+              {busy === 'zeroday' ? 'Running Deep Engines…' : 'Launch Zero-Day Hunt'}
+            </button>
+          </div>
+
+          {!zdReport ? (
+            <Empty
+              title="Ready to hunt zero-day flaws on the selected USB/Wireless target"
+              hint="Runs symbolic boundary checks, unsafe sink detection, binary ELF hardening, crypto audit, and wireless/bus fuzzing on your mounted device + firmware."
+            />
+          ) : (
+            <>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                <Badge tone={zdReport.candidates.length > 0 ? 'rose' : 'green'}>
+                  {zdReport.candidates.length} CANDIDATE(S) FOUND
+                </Badge>
+                <Badge tone="cyan">Risk Score: {zdReport.riskScore}/100</Badge>
+                <Badge tone="violet">Persisted to Queue: {zdReport.persistedFindingsCount}</Badge>
+                <Code>{zdReport.huntId}</Code>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 12 }}>
+                {zdReport.candidates.map((c) => (
+                  <div key={c.id} className="sf-hw-card" style={{ borderColor: c.severity === 'critical' ? 'rgba(244,63,94,0.45)' : 'rgba(245,158,11,0.38)' }}>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <Badge tone={c.severity === 'critical' ? 'rose' : 'amber'}>{c.severity.toUpperCase()}</Badge>
+                      <Badge tone="cyan">CVSS {c.cvssV4}</Badge>
+                      <Badge tone="violet">SSVC {c.ssvc}</Badge>
+                      <span style={{ fontSize: 10.5, color: '#94a3b8', marginLeft: 'auto' }}>{c.confidence}</span>
+                    </div>
+                    <strong style={{ color: '#f8fafc', fontSize: 13 }}>{c.title}</strong>
+                    <div style={{ fontSize: 11, color: '#67e8f9', fontFamily: 'monospace' }}>{c.emb3d} · [{c.engines.join(', ')}]</div>
+                    <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.5 }}>{c.evidence}</div>
+                    <div style={{ fontSize: 11.5, color: '#6ee7b7', lineHeight: 1.45 }}>Fix: {c.remediation}</div>
+                    {c.findingId && (
+                      <a href={`/findings/${c.findingId}`} className="sf-btn" style={{ marginTop: 4, alignSelf: 'flex-start', padding: '4px 10px', fontSize: 11 }}>
+                        Inspect Evidence Chain →
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       )}
 

@@ -25,7 +25,7 @@ type CanvasProps = {
   hybridOverlay?: boolean;
 };
 
-// Reusable radial holographic grid & orbital particle dust
+// Reusable subtle holographic reticle scanner (clean over photographic plates, never blocks hardware)
 function HoloPedestal({ exploded, reduced }: { exploded: boolean; reduced: boolean }) {
   const outerRef = useRef<THREE.Mesh>(null);
   const innerRef = useRef<THREE.Mesh>(null);
@@ -34,34 +34,33 @@ function HoloPedestal({ exploded, reduced }: { exploded: boolean; reduced: boole
   useFrame((state, delta) => {
     if (reduced) return;
     const t = state.clock.elapsedTime;
-    if (outerRef.current) outerRef.current.rotation.z += delta * 0.14;
-    if (innerRef.current) innerRef.current.rotation.z -= delta * 0.24;
+    if (outerRef.current) outerRef.current.rotation.z += delta * 0.12;
+    if (innerRef.current) innerRef.current.rotation.z -= delta * 0.2;
     if (scanRef.current) {
-      const targetY = Math.sin(t * 1.15) * (exploded ? 0.95 : 0.45);
-      scanRef.current.position.y += (targetY - scanRef.current.position.y) * Math.min(1, delta * 6);
+      const targetY = Math.sin(t * 0.9) * (exploded ? 0.85 : 0.4);
+      scanRef.current.position.y += (targetY - scanRef.current.position.y) * Math.min(1, delta * 5);
     }
   });
 
   return (
     <group>
-      <group position={[0, -1.05, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+      <group position={[0, -1.25, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <mesh ref={outerRef}>
-          <ringGeometry args={[2.05, 2.1, 64]} />
-          <meshBasicMaterial color="#22d3ee" transparent opacity={0.42} side={THREE.DoubleSide} depthWrite={false} />
+          <ringGeometry args={[2.25, 2.28, 72]} />
+          <meshBasicMaterial color="#22d3ee" transparent opacity={0.22} side={THREE.DoubleSide} depthWrite={false} />
         </mesh>
         <mesh ref={innerRef}>
-          <ringGeometry args={[1.45, 1.48, 48, 1, 0, Math.PI * 1.45]} />
-          <meshBasicMaterial color="#a855f7" transparent opacity={0.55} side={THREE.DoubleSide} depthWrite={false} />
+          <ringGeometry args={[1.65, 1.67, 64, 1, 0, Math.PI * 1.25]} />
+          <meshBasicMaterial color="#a855f7" transparent opacity={0.26} side={THREE.DoubleSide} depthWrite={false} />
         </mesh>
-        <gridHelper args={[6.4, 16, '#0ea5e9', '#1e293b']} rotation={[Math.PI / 2, 0, 0]} position={[0, 0, -0.02]} />
       </group>
-      {/* Volumetric laser scan plane */}
+      {/* Gossamer perimeter telemetry sweep ring */}
       <mesh ref={scanRef} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[0.15, 2.02, 48]} />
+        <ringGeometry args={[1.82, 1.85, 64]} />
         <meshBasicMaterial
-          color="#22d3ee"
+          color="#67e8f9"
           transparent
-          opacity={0.07}
+          opacity={0.14}
           side={THREE.DoubleSide}
           depthWrite={false}
           blending={THREE.AdditiveBlending}
@@ -472,7 +471,8 @@ function HardwareStageRig({
   exploded = true,
   reduced,
   transitionPulse,
-}: Omit<CanvasProps, 'active' | 'hybridOverlay'>) {
+  hybridOverlay = false,
+}: Omit<CanvasProps, 'active'>) {
   const rootRef = useRef<THREE.Group>(null);
   const pulseRef = useRef(0);
   const prevPulseRef = useRef(transitionPulse);
@@ -544,7 +544,7 @@ function HardwareStageRig({
   return (
     <>
       <group ref={rootRef}>
-        {renderedModel}
+        {!hybridOverlay && renderedModel}
         <HoloPedestal exploded={exploded} reduced={reduced} />
       </group>
       {/* 4K Optical Transition Shockwave Ring */}

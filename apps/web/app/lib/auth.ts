@@ -9,7 +9,8 @@
 import { apiCache, dedupeInflight } from './cacheMemory';
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
-const API = API_URL;
+const PROXY_BASE = '/api/proxy';
+const API = typeof window !== 'undefined' ? PROXY_BASE : API_URL;
 
 const NON_CACHEABLE_PREFIXES = [
   '/v1/auth/refresh',
@@ -71,7 +72,10 @@ async function silentRefresh(): Promise<string | null> {
     if (Date.now() < refreshFailedUntil) return null; // just failed — don't re-ping
     refreshInflight = (async () => {
       try {
-        const r = await fetchWithTimeout(`${API}/v1/auth/refresh`, { method: 'POST', credentials: 'include' }, 7_000);
+        let r = await fetchWithTimeout(`${API}/v1/auth/refresh`, { method: 'POST', credentials: 'include' }, 7_000);
+        if (!r.ok && typeof window !== 'undefined' && API_URL && !API_URL.startsWith(window.location.origin)) {
+          r = await fetchWithTimeout(`${API_URL}/v1/auth/refresh`, { method: 'POST', credentials: 'include' }, 7_000);
+        }
         if (!r.ok) {
           refreshFailedUntil = Date.now() + 10_000;
           return null;

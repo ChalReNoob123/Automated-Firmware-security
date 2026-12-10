@@ -217,4 +217,13 @@ test('crash boundaries, zero-alloc fluid baking, and clean 2D backdrops are acti
   assert.match(usbSrc, /\/v1\/system\/connected-devices/);
   assert.match(usbSrc, /CONNECTED VIA USB/);
   assert.match(usbSrc, /CONNECTED VIA WIRELESS/);
+  assert.match(usbSrc, /runQuickZeroDayHunt/);
+
+  // Reverse proxy + clean hybrid video overlay (no opaque 3D model over photos)
+  assert.ok(existsSync(join(appRoot, 'api', 'proxy', '[...path]', 'route.ts')));
+  assert.ok(existsSync(join(appRoot, '..', 'proxy.ts')));
+  const twin3d = readFileSync(join(appRoot, 'components', 'HardwareTwin3DCanvas.tsx'), 'utf8');
+  assert.match(twin3d, /\{!hybridOverlay && renderedModel\}/);
+  const libAuth = readFileSync(join(appRoot, 'lib', 'auth.ts'), 'utf8');
+  assert.match(libAuth, /\/api\/proxy/);
 });

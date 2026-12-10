@@ -224,7 +224,7 @@ function Interactive3DModelStageInner({
                       ? { opacity: 0, x: 40, scale: 1.07, skewX: -3 }
                       : { opacity: 0, scale: 1.08 }
               }
-              animate={{ opacity: 0.48, scale: 1, x: 0, skewX: 0, clipPath: 'circle(90% at 50% 50%)' }}
+              animate={{ opacity: 1, scale: 1, x: 0, skewX: 0, clipPath: 'circle(90% at 50% 50%)' }}
               exit={
                 reduced
                   ? undefined

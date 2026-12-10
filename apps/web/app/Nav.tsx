@@ -1,5 +1,5 @@
 'use client';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { API_URL, getMe, logoutEverywhere } from './lib/auth';
 import { triggerHaptic } from './lib/xrControls';
@@ -41,8 +41,8 @@ const GROUPS: NavGroup[] = [
   {
     section: 'Hardware & Twin',
     items: [
-      { label: 'Devices', href: '/devices', icon: 'devices' },
-      { label: 'Device Lab', href: '/lab', icon: 'lab' },
+      { label: 'Devices', href: '/devices', icon: 'devices', badge: 'USB+RF' },
+      { label: 'Device Lab', href: '/lab', icon: 'lab', badge: '0-Day' },
       { label: 'Emulator', href: '/emulator', icon: 'emulator' },
     ],
   },
@@ -195,9 +195,12 @@ const ApiDot = memo(function ApiDot({ compact = false }: { compact?: boolean }) 
     const ping = async () => {
       if (document.visibilityState !== 'visible') return;
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = ctrl ? window.setTimeout(() => ctrl.abort(), 4000) : 0;
+      const timer = ctrl ? window.setTimeout(() => ctrl.abort(), 4500) : 0;
       try {
-        const r = await fetch(`${API_URL}/health`, ctrl ? { signal: ctrl.signal } : undefined);
+        let r = await fetch('/api/proxy/health', ctrl ? { signal: ctrl.signal } : undefined);
+        if (!r.ok && r.status === 404) {
+          r = await fetch(`${API_URL}/health`, ctrl ? { signal: ctrl.signal } : undefined);
+        }
         if (live) setUp(r.ok);
       } catch {
         if (live) setUp(false);
@@ -436,7 +439,10 @@ export default function Nav() {
               aria-label="Filter navigation modules"
               placeholder="Filter modules…"
               value={navFilter}
-              onChange={(e) => setNavFilter(e.target.value)}
+              onChange={(e) => {
+                const v = e.target.value;
+                startTransition(() => setNavFilter(v));
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
                   setNavFilter('');
@@ -486,7 +492,8 @@ export default function Nav() {
             </div>
           ) : (
             visibleGroups.map((group) => {
-              const isSectionClosed = !q && !collapsed && Boolean(collapsedSections[group.section]);
+              const containsActive = group.items.some((i) => i.href === path);
+              const isSectionClosed = !q && !collapsed && !containsActive && Boolean(collapsedSections[group.section]);
               return (
                 <div key={group.section} className="sf-nav-group">
                   {!collapsed && (
