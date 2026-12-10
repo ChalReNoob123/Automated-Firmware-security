@@ -16,6 +16,8 @@ export function getSecurityTelemetry() {
     blockedProbes,
     controls: [
       { id: 'smuggling-guard', label: 'HTTP Smuggling & Path Traversal Guard', active: true },
+      { id: 'reverse-proxy-shield', label: 'Same-Origin Reverse Proxy Boundary', active: true },
+      { id: 'header-override-guard', label: 'URL Override & Proxy Spoof Blocker', active: true },
       { id: 'mime-enforcer', label: 'Strict Mutation Content-Type Enforcement', active: true },
       { id: 'origin-guard', label: 'Cross-Site Cookie Origin Validation', active: true },
       { id: 'cookie-sealing', label: 'AES-256-GCM Sealed Refresh Cookies', active: true },
@@ -27,7 +29,7 @@ export function getSecurityTelemetry() {
   };
 }
 
-/** Reject HTTP request smuggling, path traversal, and dangerous query probes at the edge. */
+/** Reject HTTP request smuggling, header-override spoofing, path traversal, and dangerous query probes at the edge. */
 export function pathAndHeaderGuard(req: Request, res: Response, next: NextFunction) {
   const hasCL = req.headers['content-length'] !== undefined;
   const hasTE = req.headers['transfer-encoding'] !== undefined;
@@ -35,6 +37,21 @@ export function pathAndHeaderGuard(req: Request, res: Response, next: NextFuncti
     blockedProbes += 1;
     void audit('security_smuggling_blocked', { ip: req.ip });
     return res.status(400).json({ error: 'Conflicting Content-Length and Transfer-Encoding headers rejected' });
+  }
+
+  if (
+    req.headers['x-original-url'] !== undefined ||
+    req.headers['x-rewrite-url'] !== undefined ||
+    req.headers['x-override-url'] !== undefined
+  ) {
+    blockedProbes += 1;
+    void audit('security_header_override_blocked', { ip: req.ip });
+    return res.status(400).json({ error: 'Forbidden routing override header rejected' });
+  }
+
+  if (req.method === 'TRACE' || req.method === 'TRACK') {
+    blockedProbes += 1;
+    return res.status(405).json({ error: 'HTTP TRACE/TRACK disabled' });
   }
 
   const rawUrl = req.originalUrl || req.url || '';

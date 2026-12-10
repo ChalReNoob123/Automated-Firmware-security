@@ -220,12 +220,12 @@ function AuthVideoStageInner({ mode }: { mode: 'login' | 'signup' }) {
           </motion.div>
         </AnimatePresence>
 
-        {/* Live 3D WebGL Hardware Twin Video Overlay */}
+        {/* Clean Holographic Reticle Sweep Overlay (no opaque 3D model casting over photos) */}
         <div
           style={{
             position: 'absolute',
             inset: 0,
-            opacity: reduced ? 0.28 : 0.56,
+            opacity: reduced ? 0.16 : 0.32,
             mixBlendMode: 'screen',
             pointerEvents: 'none',
           }}

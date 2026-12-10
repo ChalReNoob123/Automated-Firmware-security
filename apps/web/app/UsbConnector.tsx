@@ -56,6 +56,23 @@ type SelDevice = {
 
 type RegDevice = { id: string; name: string; transport: string; fingerprint: string | null; created_at?: string };
 type FirmwareMini = { id: string; version: string; deviceId?: string | null };
+type QuickHuntHit = {
+  riskScore: number;
+  posture: string;
+  persistedFindingsCount: number;
+  candidates: { id: string; findingId?: string; title: string; severity: string; cvssV4: number }[];
+};
+
+function identifyChipset(name: string, vid?: string | null): string | null {
+  const s = `${name} ${vid ?? ''}`.toLowerCase();
+  if (s.includes('18d1') || s.includes('adb') || s.includes('pixel') || s.includes('android')) return 'Android ADB / Fastboot';
+  if (s.includes('05c6') || s.includes('qualcomm')) return 'Qualcomm EDL / Diag';
+  if (s.includes('303a') || s.includes('10c4') || s.includes('cp210') || s.includes('ch340') || s.includes('ftdi') || s.includes('0403') || s.includes('1a86')) return 'Serial / UART Bridge';
+  if (s.includes('0483') || s.includes('1366') || s.includes('segger') || s.includes('jtag')) return 'SWD / JTAG Probe';
+  if (s.includes('wi-fi') || s.includes('wlan') || s.includes('802.11')) return 'WLAN 802.11 Radio';
+  if (s.includes('bluetooth') || s.includes('ble') || s.includes('bth')) return 'Bluetooth / BLE Link';
+  return null;
+}
 
 const hex4 = (n: number) => '0x' + n.toString(16).padStart(4, '0');
 const hex = (h: string) => '0x' + h.replace('0x', '').toLowerCase().padStart(4, '0');
@@ -80,6 +97,10 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
   const [mFp, setMFp] = useState('');
   const [mBasis, setMBasis] = useState('');
   const [busy, setBusy] = useState(false);
+  const [huntingId, setHuntingId] = useState('');
+  const [huntResults, setHuntResults] = useState<Record<string, QuickHuntHit>>({});
+  const [busFilter, setBusFilter] = useState<'all' | 'usb' | 'wireless'>('all');
+  const [searchQ, setSearchQ] = useState('');
   const [err, setErr] = useState('');
   const [done, setDone] = useState('');
 
@@ -341,10 +362,49 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
     }
   };
 
-  const usbDevices = (native ?? []).filter((d) => (d.busKind ?? 'usb') === 'usb');
-  const wirelessDevices = (native ?? []).filter((d) => d.busKind === 'wireless');
+  const runQuickZeroDayHunt = async (dev: RegDevice) => {
+    const attId = localStorage.getItem('sf_att') || '';
+    if (!attId) {
+      setErr('Attestation required — register or re-attest a device first before launching Zero-Day Hunt.');
+      return;
+    }
+    setErr('');
+    setDone('');
+    setHuntingId(dev.id);
+    try {
+      const fw = firmwareMap[dev.id];
+      const r = await apiFetch('/v1/ops/zero-day/hunt', {
+        method: 'POST',
+        headers: { 'x-attestation-id': attId },
+        body: JSON.stringify({
+          deviceId: dev.id,
+          ...(fw ? { firmwareId: fw.id } : {}),
+          persistFindings: true,
+        }),
+      });
+      const j = (await r.json()) as QuickHuntHit & { error?: string };
+      if (!r.ok) throw new Error(j.error ?? `Zero-Day Hunt HTTP ${r.status}`);
+      setHuntResults((prev) => ({ ...prev, [dev.id]: j }));
+      setDone(`Zero-Day Hunt complete for ${dev.name}: ${j.candidates.length} candidate(s), risk ${j.riskScore}/100.`);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setHuntingId('');
+    }
+  };
+
+  const needle = searchQ.trim().toLowerCase();
+  const matchesFilter = (itemName: string, isWireless: boolean) => {
+    if (busFilter === 'usb' && isWireless) return false;
+    if (busFilter === 'wireless' && !isWireless) return false;
+    if (needle && !itemName.toLowerCase().includes(needle)) return false;
+    return true;
+  };
+  const usbDevices = (native ?? []).filter((d) => (d.busKind ?? 'usb') === 'usb' && matchesFilter(`${d.name} ${d.vid ?? ''} ${d.manufacturer ?? ''}`, false));
+  const wirelessDevices = (native ?? []).filter((d) => d.busKind === 'wireless' && matchesFilter(`${d.name} ${d.manufacturer ?? ''} ${d.signal ?? ''}`, true));
   const regUsb = (registered ?? []).filter((d) => !WIRELESS_TRANSPORTS.has(d.transport));
   const regWireless = (registered ?? []).filter((d) => WIRELESS_TRANSPORTS.has(d.transport));
+  const shownRegistered = (registered ?? []).filter((d) => matchesFilter(`${d.name} ${d.transport} ${d.fingerprint ?? ''}`, WIRELESS_TRANSPORTS.has(d.transport)));
 
   if (supported === null) {
     return (
@@ -377,6 +437,30 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
         )}
       </div>
 
+      {/* Bus Filter & Hardware Chipset Filter Strip */}
+      {signedIn && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 12 }}>
+          {(['all', 'usb', 'wireless'] as const).map((f) => (
+            <button
+              key={f}
+              type="button"
+              className={busFilter === f ? 'sf-btn sf-btn-accent' : 'sf-btn'}
+              style={{ padding: '4px 11px', fontSize: 11.5 }}
+              onClick={() => setBusFilter(f)}
+            >
+              {f === 'all' ? 'All Transports' : f === 'usb' ? 'USB & Wired' : 'Wireless (Wi-Fi / BLE)'}
+            </button>
+          ))}
+          <input
+            className="sf-input"
+            placeholder="Filter by name, VID:PID, SSID, chipset…"
+            value={searchQ}
+            onChange={(e) => setSearchQ(e.target.value)}
+            style={{ flex: '1 1 220px', fontSize: 12.5, padding: '6px 10px' }}
+          />
+        </div>
+      )}
+
       {/* Host Live Discovery Split: USB Hardware vs Wireless Radios */}
       {signedIn === true && (
         <div className="sf-hw-split">
@@ -400,6 +484,7 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
                         <span className={`sf-signal-dot${d.status === 'OK' ? '' : ' sf-signal-dot--amber'}`} />
                         <b style={{ color: '#f8fafc', fontSize: 13 }}>{d.name}</b>
                         <Badge tone="cyan">USB</Badge>
+                        {identifyChipset(d.name, d.vid) && <Badge tone="amber">{identifyChipset(d.name, d.vid)}</Badge>}
                         {d.vid && d.pid && <Code>{hex(d.vid)}:{hex(d.pid)}</Code>}
                         <button className="sf-btn" style={{ marginLeft: 'auto', padding: '3px 10px', fontSize: 11.5 }} onClick={() => attachNative(d)}>
                           {selected ? 'Selected ✓' : 'Select →'}
@@ -526,24 +611,57 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
               <Badge tone="violet">Wireless: {regWireless.length}</Badge>
             </div>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 8 }}>
-            {registered.map((d) => {
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 10 }}>
+            {shownRegistered.map((d) => {
               const isWireless = WIRELESS_TRANSPORTS.has(d.transport);
               const fw = firmwareMap[d.id];
+              const hunt = huntResults[d.id];
+              const chip = identifyChipset(d.name, d.fingerprint);
               return (
                 <div key={d.id} className="sf-hw-card">
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span className="sf-signal-dot" style={isWireless ? { background: '#c084fc', boxShadow: '0 0 10px #c084fc' } : undefined} />
                     <b style={{ color: '#fff' }}>{d.name}</b>
                     <Badge tone={isWireless ? 'violet' : 'cyan'}>{d.transport.toUpperCase()}</Badge>
+                    {chip && <Badge tone="amber">{chip}</Badge>}
                     {fw && <Badge tone="green">FW v{fw.version}</Badge>}
                   </div>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', fontSize: 11.5, color: '#64748b' }}>
-                    <span>{d.fingerprint ? <Code>{String(d.fingerprint).slice(0, 32)}</Code> : d.created_at ? fmtUtcDate(d.created_at) : ''}</span>
-                    <a href={`/lab?deviceId=${encodeURIComponent(d.id)}`} className="sf-btn sf-btn-accent" style={{ padding: '4px 10px', fontSize: 11 }}>
-                      Open in Device Lab →
-                    </a>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', fontSize: 11.5, color: '#64748b' }}>
+                    <span>{d.fingerprint ? <Code>{String(d.fingerprint).slice(0, 28)}</Code> : d.created_at ? fmtUtcDate(d.created_at) : ''}</span>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginLeft: 'auto' }}>
+                      <button
+                        type="button"
+                        className="sf-btn"
+                        disabled={huntingId === d.id}
+                        style={{ padding: '4px 9px', fontSize: 11, borderColor: 'rgba(244,63,94,0.45)', color: '#fda4af' }}
+                        onClick={() => void runQuickZeroDayHunt(d)}
+                      >
+                        {huntingId === d.id ? 'Hunting…' : '⚡ Zero-Day Hunt'}
+                      </button>
+                      <a href={`/lab?deviceId=${encodeURIComponent(d.id)}`} className="sf-btn sf-btn-accent" style={{ padding: '4px 9px', fontSize: 11 }}>
+                        Lab →
+                      </a>
+                      <a href={`/emulator?deviceId=${encodeURIComponent(d.id)}`} className="sf-btn" style={{ padding: '4px 9px', fontSize: 11 }}>
+                        Emulator →
+                      </a>
+                    </div>
                   </div>
+                  {hunt && (
+                    <div style={{ marginTop: 4, padding: '7px 9px', borderRadius: 8, background: 'rgba(2,6,23,0.65)', border: '1px solid rgba(244,63,94,0.28)', fontSize: 11.5 }}>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 4 }}>
+                        <Badge tone={hunt.candidates.length > 0 ? 'rose' : 'green'}>
+                          {hunt.candidates.length} Zero-Day Hit(s)
+                        </Badge>
+                        <span style={{ color: '#cbd5e1' }}>Risk {hunt.riskScore}/100</span>
+                      </div>
+                      {hunt.candidates.slice(0, 2).map((c) => (
+                        <div key={c.id} style={{ color: '#e2e8f0', marginTop: 2 }}>
+                          · {c.findingId ? <a href={`/findings/${c.findingId}`} style={{ color: '#67e8f9' }}>{c.title}</a> : c.title}{' '}
+                          <span style={{ color: '#fda4af' }}>(CVSS {c.cvssV4})</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
             })}

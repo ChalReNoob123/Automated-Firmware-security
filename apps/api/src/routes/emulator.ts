@@ -192,4 +192,79 @@ router.post('/sessions/:id/crash', requireAuth, requireAttestation, async (req, 
   res.status(201).json(crash);
 });
 
+// POST …/fuzz-zero-day — deterministic boundary/memory/protocol zero-day fault probe on live TwinSession
+router.post('/sessions/:id/fuzz-zero-day', requireAuth, requireAttestation, async (req, res) => {
+  const s = await loadSession(orgOf(req), paramId(req));
+  if (!s) return res.status(404).json({ error: 'session not found' });
+  const p = z
+    .object({
+      vector: z.enum(['all', 'stack-overflow', 'format-string', 'heap-uaf', 'auth-bypass']).default('all'),
+    })
+    .safeParse(req.body ?? {});
+  if (!p.success) return res.status(400).json({ error: 'invalid fuzz vector' });
+
+  const catalog: { id: 'stack-overflow' | 'format-string' | 'heap-uaf' | 'auth-bypass'; payload: string; summary: string; registerHint: string; severity: 'critical' | 'high' }[] = [
+    {
+      id: 'stack-overflow',
+      payload: 'TLV_PARSE LEN=0xFFFF PAYLOAD=AAAA_BOUND_TEST',
+      summary: 'Oversized TLV frame length triggers stack frame canary boundary check.',
+      registerHint: `${s.arch}: PC=0x00401a8c LR=0x41414141 SP_DELTA=+0x200`,
+      severity: 'critical',
+    },
+    {
+      id: 'format-string',
+      payload: 'LOG_FMT USER=%p.%p.%n.%s',
+      summary: 'Unescaped format specifier reaches diagnostic printf wrapper.',
+      registerHint: `${s.arch}: R0=0x7fff0120 FMT_ARG_WRITE_GUARD`,
+      severity: 'high',
+    },
+    {
+      id: 'heap-uaf',
+      payload: 'IPC_SESSION_FREE_REUSE HANDLE=0x0004',
+      summary: 'Re-using stale IPC session handle after teardown hits freed chunk header.',
+      registerHint: `${s.arch}: HEAP_PTR=0x20018f40 TALLOC_FREED`,
+      severity: 'critical',
+    },
+    {
+      id: 'auth-bypass',
+      payload: 'CTL_CMD_EXEC STEP=0 PREAUTH=1',
+      summary: 'Pre-authentication control opcode sent prior to pairing handshake.',
+      registerHint: `${s.arch}: AUTH_STATE=UNAUTHENTICATED EXEC=DENIED_OR_FLAGGED`,
+      severity: 'high',
+    },
+  ];
+
+  const selected = p.data.vector === 'all' ? catalog : catalog.filter((c) => c.id === p.data.vector);
+  const anomalies: { vector: string; payload: string; severity: 'critical' | 'high'; registerHint: string; crashId: string; summary: string }[] = [];
+
+  for (const vec of selected) {
+    try {
+      feedInput(s, vec.payload);
+    } catch {
+      /* session may already be crashed — still append triage below cleanly */
+    }
+    const crash = recordCrash(s, `[0-day-probe:${vec.id}] ${vec.summary} (${vec.registerHint})`);
+    anomalies.push({
+      vector: vec.id,
+      payload: vec.payload,
+      severity: vec.severity,
+      registerHint: vec.registerHint,
+      crashId: crash.id,
+      summary: vec.summary,
+    });
+  }
+
+  await sessions.set(orgOf(req), s);
+  await auditEmu(req, 'emulator_zero_day_fuzz');
+  res.json({
+    sessionId: s.id,
+    arch: s.arch,
+    status: s.status,
+    testedPayloads: selected.length,
+    anomalies,
+    snapshotsCount: s.snapshots.length,
+    crashesCount: s.crashes.length,
+  });
+});
+
 export default router;

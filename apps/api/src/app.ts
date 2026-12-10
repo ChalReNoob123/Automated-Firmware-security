@@ -60,8 +60,8 @@ app.use(
     // browser actually consults (supertest never sends one, so the live E2E
     // caught this gap: "Failed to fetch" on the role change). Every method a
     // route implements must appear here or its preflight dies silently.
-    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'x-attestation-id'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-attestation-id', 'x-request-id', 'x-sf-proxy'],
     credentials: true, // refresh cookie flows on same-site origins (ports ignored)
   })
 );

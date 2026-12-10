@@ -3396,7 +3396,7 @@ html[data-sf-rail='collapsed'] {
   height: 100%;
   object-fit: cover;
   display: block;
-  filter: contrast(1.06) saturate(1.08);
+  filter: contrast(1.05) saturate(1.1) brightness(0.95);
 }
 .sf-3d-kenburns {
   animation: sf-kb-drift 16s ease-in-out infinite alternate;
@@ -3958,9 +3958,21 @@ html[data-sf-rail='collapsed'] {
 
 /* Major Nav Bar Upgrade (Command Palette removed, Obsidian Rail + Quick Filter) */
 .sf-nav-upgraded {
-  background: linear-gradient(180deg, rgba(4, 10, 26, 0.94) 0%, rgba(2, 6, 23, 0.96) 100%) !important;
-  border-right: 1px solid rgba(56, 189, 248, 0.16) !important;
-  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.04), 18px 0 48px -20px rgba(2, 6, 23, 0.85);
+  background:
+    radial-gradient(240px circle at 18% 0%, rgba(34, 211, 238, 0.08), transparent 65%),
+    linear-gradient(180deg, rgba(5, 11, 28, 0.96) 0%, rgba(2, 6, 23, 0.98) 100%) !important;
+  border-right: 1px solid rgba(56, 189, 248, 0.2) !important;
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.05), 20px 0 54px -20px rgba(2, 6, 23, 0.9);
+  padding: 13px 11px 12px !important;
+  gap: 9px !important;
+}
+.sf-nav-upgraded .sf-nav-links {
+  gap: 8px !important;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(56, 189, 248, 0.22) transparent;
+}
+.sf-nav-upgraded .sf-nav-link {
+  padding: 7px 10px !important;
 }
 .sf-nav-filter-pro {
   position: relative;
@@ -4192,7 +4204,7 @@ html[data-sf-rail='collapsed'] {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  filter: saturate(1.16) contrast(1.06) brightness(0.76);
+  filter: saturate(1.14) contrast(1.06) brightness(0.84);
   will-change: transform, opacity;
 }
 .sf-auth-video-grid {

@@ -105,7 +105,7 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
     };
 
     const resize = () => {
-      const dpr = Math.min(1.25, window.devicePixelRatio || 1);
+      const dpr = Math.min(2.0, window.devicePixelRatio || 1);
       const w = Math.max(1, canvas.clientWidth);
       const h = Math.max(1, canvas.clientHeight);
       canvas.width = Math.round(w * dpr);

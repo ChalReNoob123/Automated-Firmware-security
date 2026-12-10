@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { apiFetch, getAccess } from './lib/auth';
 import { AttestField, SessionChip } from './components/Gate';
-import { Empty, glassGlow } from './components/ui';
+import { Badge, Empty, glassGlow } from './components/ui';
 
 // Emulator console (spec §6): live boot console, snapshot + step-by-step replay,
 // crash list with repro bundles. Identity comes from the memory token (silent
@@ -37,10 +37,15 @@ export default function EmulatorPanel() {
   const [att, setAtt] = useState('');
   const [session, setSession] = useState<Session | null>(null);
   const [arch, setArch] = useState('arm');
-  const [firmwares, setFirmwares] = useState<{ id: string; version: string; bytes: number; sha256: string }[]>([]);
+  const [devices, setDevices] = useState<{ id: string; name: string; transport: string }[]>([]);
+  const [deviceId, setDeviceId] = useState('');
+  const [firmwares, setFirmwares] = useState<{ id: string; version: string; bytes: number; sha256: string; deviceId?: string | null }[]>([]);
   const [firmwareId, setFirmwareId] = useState('');
   const [input, setInput] = useState('');
   const [replayOut, setReplayOut] = useState('');
+  const [fuzzAnomalies, setFuzzAnomalies] = useState<{ vector: string; payload: string; severity: string; registerHint: string; crashId: string; summary: string }[]>([]);
+  const [huntBanner, setHuntBanner] = useState('');
+  const [fuzzBusy, setFuzzBusy] = useState(false);
   const [origin, setOrigin] = useState(''); // finding id when the replay was deep-linked
   const [gone, setGone] = useState(''); // the remembered twin id the API no longer has
   const [err, setErr] = useState('');
@@ -67,9 +72,16 @@ export default function EmulatorPanel() {
       // Image picker: what the twin can boot. `?firmware=` preselects one, so
       // the intake panel can hand off to a twin already standing for that image.
       try {
-        const fr = await apiFetch('/v1/firmware');
+        const [dr, fr] = await Promise.all([apiFetch('/v1/devices'), apiFetch('/v1/firmware')]);
+        if (dr.ok) {
+          const dj = (await dr.json()) as { devices?: { id: string; name: string; transport: string }[] };
+          const dList = dj.devices ?? [];
+          setDevices(dList);
+          const qDev = qs.get('deviceId');
+          setDeviceId((qDev && dList.some((x) => x.id === qDev) ? qDev : dList[0]?.id) ?? '');
+        }
         if (fr.ok) {
-          const fj = (await fr.json()) as { firmware?: { id: string; version: string; bytes: number; sha256: string }[] };
+          const fj = (await fr.json()) as { firmware?: { id: string; version: string; bytes: number; sha256: string; deviceId?: string | null }[] };
           const list = fj.firmware ?? [];
           setFirmwares(list);
           setFirmwareId(qs.get('firmware') ?? list[0]?.id ?? '');
@@ -219,6 +231,40 @@ export default function EmulatorPanel() {
     const r = (await call(`/v1/emulator/sessions/${session.id}/replay`, 'POST', { snapshotId })) as { match: boolean; detail: string };
     setReplayOut(`${snapshotId}: ${r.match ? 'MATCH ✓' : 'DIVERGED ✗'} — ${r.detail}`);
   };
+  const fuzzZeroDay = async (vector: 'all' | 'stack-overflow' | 'format-string' | 'heap-uaf' | 'auth-bypass') => {
+    if (!session) return;
+    setFuzzBusy(true);
+    try {
+      const out = (await call(
+        `/v1/emulator/sessions/${session.id}/fuzz-zero-day`,
+        'POST',
+        { vector },
+        true,
+      )) as { anomalies?: typeof fuzzAnomalies };
+      setFuzzAnomalies(out.anomalies ?? []);
+      await refresh();
+    } finally {
+      setFuzzBusy(false);
+    }
+  };
+  const escalateZeroDayHunt = async () => {
+    if (!deviceId) {
+      setErr('Select a target device above first to run Zero-Day Hunt.');
+      return;
+    }
+    setFuzzBusy(true);
+    try {
+      const out = (await call(
+        '/v1/ops/zero-day/hunt',
+        'POST',
+        { deviceId, ...(firmwareId ? { firmwareId } : {}), persistFindings: true },
+        true,
+      )) as { riskScore: number; persistedFindingsCount: number; candidates: { title: string }[] };
+      setHuntBanner(`Zero-Day Hunter found ${out.candidates.length} vector(s) (Risk ${out.riskScore}/100 · ${out.persistedFindingsCount} new finding(s) logged to Dashboard).`);
+    } finally {
+      setFuzzBusy(false);
+    }
+  };
 
   return (
     <motion.section
@@ -232,6 +278,12 @@ export default function EmulatorPanel() {
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14, alignItems: 'center' }}>
         <SessionChip signedIn={signedIn} cta="Sign in to boot twins" />
         <AttestField att={att} onChange={setAtt} />
+        <select className="sf-input" value={deviceId} onChange={(e) => setDeviceId(e.target.value)} aria-label="target device" style={{ maxWidth: 220 }}>
+          <option value="">{devices.length ? 'Select target device…' : 'No org devices yet'}</option>
+          {devices.map((d) => (
+            <option key={d.id} value={d.id}>{d.name} ({d.transport})</option>
+          ))}
+        </select>
         <select className="sf-input" value={arch} onChange={(e) => setArch(e.target.value)}>
           {['arm', 'aarch64', 'mips', 'mipsel', 'x86', 'x86_64', 'riscv64'].map((a) => (
             <option key={a} value={a}>{a}</option>
@@ -297,11 +349,65 @@ export default function EmulatorPanel() {
             </div>
             <pre ref={consoleRef} className="sf-console">{(session.bootLog ?? []).join('\n')}</pre>
           </div>
-          <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-            <input className="sf-input" placeholder="console input — Enter to send" value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void send()} style={{ flex: 1 }} />
+          <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+            <input className="sf-input" placeholder="console input — Enter to send" value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void send()} style={{ flex: '1 1 240px' }} />
             <button className="sf-btn" onClick={send} disabled={signedIn !== true}>Send</button>
             <button className="sf-btn" onClick={snap} disabled={signedIn !== true}>Snapshot</button>
           </div>
+          {/* Zero-Day Crash Fuzzer & Escalation Strip */}
+          <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 12, padding: 12, marginTop: 12, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1.5, color: '#fda4af' }}>⚡ ZERO-DAY FUZZER</span>
+            {(
+              [
+                ['all', 'Fuzz All Vectors'],
+                ['stack-overflow', 'Stack TLV'],
+                ['format-string', 'Fmt String'],
+                ['heap-uaf', 'Heap UAF'],
+                ['auth-bypass', 'Auth Bypass'],
+              ] as const
+            ).map(([vec, label]) => (
+              <button
+                key={vec}
+                type="button"
+                className="sf-btn"
+                disabled={fuzzBusy}
+                style={{ padding: '4px 10px', fontSize: 11.5 }}
+                onClick={() => void fuzzZeroDay(vec)}
+              >
+                {label}
+              </button>
+            ))}
+            <button
+              type="button"
+              className="sf-btn sf-btn-accent"
+              disabled={fuzzBusy || !deviceId}
+              style={{ marginLeft: 'auto', padding: '5px 12px', fontSize: 11.5 }}
+              onClick={() => void escalateZeroDayHunt()}
+            >
+              {fuzzBusy ? 'Scanning…' : 'Promote to Zero-Day Hunter →'}
+            </button>
+          </div>
+          {huntBanner && (
+            <p style={{ color: '#6ee7b7', fontSize: 12.5, margin: '8px 0 0' }}>
+              {huntBanner}{' '}
+              <a href="/dashboard" style={{ color: '#67e8f9' }}>Inspect Findings →</a>
+            </p>
+          )}
+          {fuzzAnomalies.length > 0 && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 8, marginTop: 10 }}>
+              {fuzzAnomalies.map((a) => (
+                <div key={a.crashId} className="sf-hw-card" style={{ borderColor: 'rgba(244,63,94,0.38)' }}>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <Badge tone={a.severity === 'critical' ? 'rose' : 'amber'}>{a.severity.toUpperCase()}</Badge>
+                    <strong style={{ color: '#f8fafc', fontSize: 12 }}>{a.vector}</strong>
+                    <code style={{ marginLeft: 'auto', fontSize: 10.5, color: '#fda4af' }}>{a.crashId}</code>
+                  </div>
+                  <div style={{ fontSize: 11.5, color: '#cbd5e1' }}>{a.summary}</div>
+                  <code style={{ fontSize: 10.5, color: '#a5f3fc' }}>{a.registerHint}</code>
+                </div>
+              ))}
+            </div>
+          )}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16, marginTop: 18 }}>
             <div>
               <h3 style={{ fontSize: 13, letterSpacing: 2, color: '#22d3ee' }}>SNAPSHOTS ({session.snapshots.length})</h3>
