@@ -148,7 +148,7 @@ app.use('/v1/ops', analysisLimiter);
 app.use('/v1/quality', analysisLimiter);
 // System probe (native USB enumeration) spawns a child process per cache miss —
 // stricter than reads, looser than the UI's 12s poll needs (30/min ≈ 5 tabs).
-const systemLimiter = rl(60 * 1000, 30, 'System probe rate limited (30/min) — slow down.');
+const systemLimiter = rl(60 * 1000, isProd ? 20 : 60, 'System probe rate limited — slow down.');
 app.use('/v1/system', systemLimiter);
 // Mutation endpoints are stricter — 100 req/min per IP for write-heavy endpoints.
 const mutationLimiter = rl(60 * 1000, isProd ? 100 : 300, 'Mutation rate limited — pause and retry.');

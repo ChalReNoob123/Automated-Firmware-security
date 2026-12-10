@@ -219,9 +219,23 @@ test('crash boundaries, zero-alloc fluid baking, and clean 2D backdrops are acti
   assert.match(usbSrc, /CONNECTED VIA WIRELESS/);
   assert.match(usbSrc, /runQuickZeroDayHunt/);
 
-  // Reverse proxy + clean hybrid video overlay (no opaque 3D model over photos)
-  assert.ok(existsSync(join(appRoot, 'api', 'proxy', '[...path]', 'route.ts')));
-  assert.ok(existsSync(join(appRoot, '..', 'proxy.ts')));
+  // Reverse proxy + clean hybrid video overlay + hardened Nav dock + Zero-Day upgrades
+  const proxyRoute = readFileSync(join(appRoot, 'api', 'proxy', '[...path]', 'route.ts'), 'utf8');
+  const edgeProxy = readFileSync(join(appRoot, '..', 'proxy.ts'), 'utf8');
+  assert.match(proxyRoute, /checkProxyRateLimit/);
+  assert.match(proxyRoute, /Cross-site mutation denied/);
+  assert.match(edgeProxy, /SENSITIVE_PROBE_RE/);
+  assert.match(edgeProxy, /Cross-Origin-Resource-Policy/);
+
+  const cssSrc = readFileSync(join(appRoot, 'cinematic.css'), 'utf8');
+  assert.match(cssSrc, /\.sf-session-card\s+\.sf-user-chip[\s\S]*?text-overflow:\s*ellipsis/);
+  assert.match(cssSrc, /\.sf-nav-dock\s*\{[\s\S]*?min-width:\s*0/);
+
+  assert.match(emuSrc, /PROBE PRESETS:/);
+  assert.match(emuSrc, /Export Crash Dossier/);
+  assert.match(labFullSrc, /Taint Source/);
+  assert.match(labFullSrc, /Export Dossier \(\.json\)/);
+
   const twin3d = readFileSync(join(appRoot, 'components', 'HardwareTwin3DCanvas.tsx'), 'utf8');
   assert.match(twin3d, /\{!hybridOverlay && renderedModel\}/);
   const libAuth = readFileSync(join(appRoot, 'lib', 'auth.ts'), 'utf8');

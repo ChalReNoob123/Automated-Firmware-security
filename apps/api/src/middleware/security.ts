@@ -6,6 +6,7 @@ import { firmwareEncryptionConfigured } from '../firmwareCrypto.js';
 // never inspecting JSON request bodies where firmware analysis strings legitimately live).
 const TRAVERSAL_RE = /(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%00|\\x00/i;
 const QUERY_PROBE_RE = /(?:<script\b|union\s+select\b|<!entity\b|169\.254\.169\.254)/i;
+const BAD_HOST_HEADER_RE = /[\s@\r\n,\\/]/;
 const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH']);
 
 let blockedProbes = 0;
@@ -24,6 +25,8 @@ export function getSecurityTelemetry() {
       { id: 'siem-chain', label: 'Keyed JWS HS256 Audit Hash Chain', active: true },
       { id: 'firmware-at-rest', label: 'AES-256-GCM Firmware Blob Encryption', active: firmwareEncryptionConfigured() },
       { id: 'proto-guard', label: 'Prototype-Pollution & Depth Limiter', active: true },
+      { id: 'host-header-shield', label: 'Host & Forwarded-Host Injection Shield', active: true },
+      { id: 'tenant-attestation-isolation', label: 'Strict Org-Scoped Attestation Gate', active: true },
       { id: 'csp-hsts', label: 'Strict CSP + HSTS + Permissions-Policy', active: true },
     ],
   };
@@ -49,18 +52,32 @@ export function pathAndHeaderGuard(req: Request, res: Response, next: NextFuncti
     return res.status(400).json({ error: 'Forbidden routing override header rejected' });
   }
 
-  if (req.method === 'TRACE' || req.method === 'TRACK') {
+  const hostHdr = String(req.headers.host ?? '');
+  const fwdHostHdr = String(req.headers['x-forwarded-host'] ?? '');
+  if ((hostHdr && BAD_HOST_HEADER_RE.test(hostHdr)) || (fwdHostHdr && BAD_HOST_HEADER_RE.test(fwdHostHdr))) {
     blockedProbes += 1;
-    return res.status(405).json({ error: 'HTTP TRACE/TRACK disabled' });
+    void audit('security_host_injection_blocked', { ip: req.ip });
+    return res.status(400).json({ error: 'Malformed Host header rejected' });
+  }
+
+  if (req.method === 'TRACE' || req.method === 'TRACK' || req.method === 'CONNECT') {
+    blockedProbes += 1;
+    return res.status(405).json({ error: `HTTP ${req.method} disabled` });
   }
 
   const rawUrl = req.originalUrl || req.url || '';
+  if (rawUrl.length > 4096) {
+    blockedProbes += 1;
+    return res.status(414).json({ error: 'URI Too Long' });
+  }
   if (TRAVERSAL_RE.test(rawUrl) || QUERY_PROBE_RE.test(rawUrl)) {
     blockedProbes += 1;
     void audit('waf_url_probe_blocked', { ip: req.ip });
     return res.status(400).json({ error: 'Malformed or unsafe request URI rejected' });
   }
 
+  res.setHeader('X-DNS-Prefetch-Control', 'off');
+  res.setHeader('X-Download-Options', 'noopen');
   next();
 }
 

@@ -383,7 +383,8 @@ export async function createAttestation(input: { orgId: string; deviceId: string
     );
     return r.rows[0];
   }
-  if (!mem.devices.has(input.deviceId)) throw new Error('device not found in your org');
+  const memDevice = mem.devices.get(input.deviceId);
+  if (!memDevice || memDevice.org_id !== input.orgId) throw new Error('device not found in your org');
   const a: AttestationRow = { id: randomUUID(), org_id: input.orgId, device_id: input.deviceId, user_id: input.userId, scope: input.scope, legal_basis: input.legalBasis, created_at: new Date().toISOString() };
   mem.attestations.set(a.id, a);
   return a;

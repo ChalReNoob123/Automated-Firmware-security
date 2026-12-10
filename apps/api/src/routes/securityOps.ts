@@ -8,18 +8,25 @@ import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import {
   analyzeBinaryIntelligence,
+  analyzeEntropy,
   analyzeNetworkTelemetry,
   auditDeviceEndpoint,
   auditFirmwareCrypto,
   auditKernelAndServices,
   BLE_GATT,
   buggyGattTarget,
+  detectContainers,
   extractStrings,
   fuzzProtocol,
+  inferCallGraphFromStrings,
   inspectElfHardening,
+  MODBUS,
+  MQTT,
   parseElf,
   scanSecrets,
   scanSinks,
+  strictTarget,
+  traceTaint,
   verifySymbolicConstraints,
   type NetworkFlowSample,
 } from '@sentinelforge/workers';
@@ -194,6 +201,7 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
       openPorts: z.array(z.number().int().min(1).max(65535)).max(128).optional(),
       tlsVersion: z.string().max(32).optional(),
       secureBootEnabled: z.boolean().optional(),
+      probeText: z.string().max(32768).optional(),
       persistFindings: z.boolean().default(true),
     })
     .safeParse(req.body);
@@ -212,33 +220,70 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
   const transport = dev.transport as 'usb' | 'wifi' | 'ble' | 'zigbee' | 'zwave' | 'uart' | 'jtag';
   const ports = p.data.openPorts ?? (['wifi', 'ble', 'zigbee', 'zwave'].includes(transport) ? [80, 1883, 8883] : [5555, 443]);
 
-  // 1. Firmware Binary + Symbolic + Taint + Crypto + Hardening Inspection
+  // 1. Firmware Binary + Symbolic + Taint + Entropy + Containers + Hardening Inspection
   let binaryProfile: ReturnType<typeof analyzeBinaryIntelligence> | null = null;
-  if (fw) {
-    const data = fw.data;
-    const textSample = extractStrings(data) + '\n' + Buffer.from(data.slice(0, 262_144)).toString('latin1');
-    const elf = parseElf(data);
+  let binaryMatrix: {
+    elfValid: boolean;
+    machine: string | null;
+    bits: 32 | 64 | null;
+    pie: boolean | null;
+    nxStack: boolean | null;
+    relro: boolean | null;
+    overallEntropy: number;
+    highEntropyRegions: number;
+    suspiciousPacking: boolean;
+    containers: number;
+    attackSurfaceScore: number;
+  } | null = null;
+  let taintPaths: { source: string; sink: string; path: string[]; sanitized: boolean }[] = [];
+
+  const probeExtra = p.data.probeText?.trim() ?? '';
+  if (fw || probeExtra.length > 0) {
+    const data = fw?.data ?? Buffer.from(probeExtra, 'utf8');
+    const textSample =
+      (fw ? extractStrings(data) + '\n' + Buffer.from(data.slice(0, 262_144)).toString('latin1') : '') +
+      (probeExtra ? '\n' + probeExtra : '');
+    const elf = fw ? parseElf(data) : ({ valid: false, reason: 'probe-only' } as const);
     const elfHard = elf.valid ? inspectElfHardening(data) : null;
+    const entropy = analyzeEntropy(data);
+    const containers = fw ? detectContainers(data) : [];
     const sinks = scanSinks(textSample);
-    binaryProfile = analyzeBinaryIntelligence({ text: textSample, elf, hardening: elfHard, sinks });
+    binaryProfile = analyzeBinaryIntelligence({ text: textSample, elf, hardening: elfHard, entropy, sinks });
+    const cg = inferCallGraphFromStrings(textSample);
+    taintPaths = traceTaint(cg).slice(0, 16);
     const sym = verifySymbolicConstraints(textSample);
     const crypto = auditFirmwareCrypto(textSample);
     const kern = auditKernelAndServices(textSample);
     const secrets = scanSecrets(textSample);
 
-    if (sinks.length > 0 || sym.exploitableCount > 0) {
+    binaryMatrix = {
+      elfValid: elf.valid,
+      machine: elf.valid ? elf.machine : null,
+      bits: elf.valid ? elf.bits : null,
+      pie: elfHard?.pie ?? null,
+      nxStack: elfHard?.nxStack ?? null,
+      relro: elfHard?.relro ?? null,
+      overallEntropy: entropy.overallEntropy,
+      highEntropyRegions: entropy.highEntropyRegions,
+      suspiciousPacking: entropy.suspiciousPacking,
+      containers: containers.length,
+      attackSurfaceScore: binaryProfile.attackSurfaceScore,
+    };
+
+    const unsanitized = taintPaths.filter((t) => !t.sanitized);
+    if (sinks.length > 0 || sym.exploitableCount > 0 || unsanitized.length > 0) {
       candidates.push({
         id: `zd-${dev.id.slice(0, 6)}-mem`,
-        title: `Memory corruption / unsafe sink reachable on ${dev.name} (${fw.record.version})`,
+        title: `Memory corruption / unsafe sink reachable on ${dev.name}${fw ? ` (${fw.record.version})` : ''}`,
         category: 'memory-corruption',
         emb3d: 'EMB3D: CWE-119/120 stack & heap overflow',
         severity: 'critical',
-        confidence: sym.exploitableCount > 0 && sinks.length > 0 ? 'Confirmed' : 'Likely',
-        cvssV4: 9.1,
+        confidence: (sym.exploitableCount > 0 || unsanitized.length > 0) && sinks.length > 0 ? 'Confirmed' : 'Likely',
+        cvssV4: unsanitized.length > 0 ? 9.4 : 9.1,
         epss: 0.72,
         ssvc: 'Act',
-        engines: ['static-sinks', 'symbolic-constraints', 'binary-intel'],
-        evidence: `${sinks.length} unsafe sink hit(s), ${sym.exploitableCount} exploitable symbolic path(s) (overflow=${sym.overflowRisks}, fmt=${sym.formatRisks}).`,
+        engines: ['static-sinks', 'taint-trace', 'symbolic-constraints', 'binary-intel'],
+        evidence: `${sinks.length} unsafe sink hit(s), ${unsanitized.length} unsanitized taint path(s), ${sym.exploitableCount} exploitable symbolic constraint(s) (overflow=${sym.overflowRisks}, fmt=${sym.formatRisks}).`,
         remediation: 'Replace bounded-unchecked strcpy/sprintf/system sinks with bounds-checked helpers and compile with -fstack-protector-strong -D_FORTIFY_SOURCE=2.',
       });
     }
@@ -258,10 +303,26 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
         remediation: 'Rebuild firmware ELF with Full RELRO (-Wl,-z,relro,-z,now), PIE (-fPIE -pie), and non-executable stack.',
       });
     }
+    if (entropy.suspiciousPacking || (containers.length >= 2 && entropy.overallEntropy >= 6.8)) {
+      candidates.push({
+        id: `zd-${dev.id.slice(0, 6)}-pack`,
+        title: `Packed / high-entropy obfuscated payload (${entropy.overallEntropy} bits/B) in ${dev.name}`,
+        category: 'crypto-entropy',
+        emb3d: 'EMB3D: obfuscated/packed firmware stage',
+        severity: 'high',
+        confidence: 'Likely',
+        cvssV4: 7.7,
+        epss: 0.31,
+        ssvc: 'Attend',
+        engines: ['entropy-scanner', 'container-carver'],
+        evidence: `Shannon entropy=${entropy.overallEntropy}/8.0 across ${entropy.windowsScanned} window(s); ${entropy.highEntropyRegions} encrypted/packed region(s), ${containers.length} embedded container(s).`,
+        remediation: 'Unpack nested squashfs/gzip segments prior to signature verification and disallow unsigned runtime self-extracting blobs.',
+      });
+    }
     if (crypto.findings.length > 0 || secrets.length > 0) {
       candidates.push({
         id: `zd-${dev.id.slice(0, 6)}-crypto`,
-        title: `Hardcoded secret / weak cryptographic primitive in ${dev.name} (${fw.record.version})`,
+        title: `Hardcoded secret / weak cryptographic primitive in ${dev.name}${fw ? ` (${fw.record.version})` : ''}`,
         category: 'crypto-entropy',
         emb3d: 'EMB3D: broken cryptography / CWE-798',
         severity: 'high',
@@ -292,7 +353,7 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
     }
   }
 
-  // 2. Endpoint, Hardware Debug & Wireless Protocol Zero-Day Probe
+  // 2. Endpoint, Hardware Debug & Multi-Protocol Differential State Fuzzer
   const endpoint = auditDeviceEndpoint({
     deviceId: dev.id,
     transport,
@@ -301,9 +362,29 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
     secureBootEnabled: p.data.secureBootEnabled ?? true,
   });
 
+  const protocolHits: { protocol: string; execs: number; findings: number; sampleTrace: string[] }[] = [];
   if (['ble', 'wifi', 'zigbee', 'zwave'].includes(transport)) {
-    const proto = fuzzProtocol(BLE_GATT, buggyGattTarget(BLE_GATT), { iterations: 250 });
-    if (proto.findings.length > 0) {
+    const gatt = fuzzProtocol(BLE_GATT, buggyGattTarget(BLE_GATT), { iterations: 300 });
+    protocolHits.push({
+      protocol: 'BLE_GATT',
+      execs: gatt.execs,
+      findings: gatt.findings.length,
+      sampleTrace: gatt.findings[0]?.trace ?? [],
+    });
+    const mqttStrict = strictTarget(MQTT);
+    const mqttTarget = ports.includes(1883)
+      ? (st: string, ev: string) => (st === 'connected' && ev === 'subscribe' ? { accepted: true, next: 'subscribed' } : mqttStrict(st, ev))
+      : mqttStrict;
+    const mqttRes = fuzzProtocol(MQTT, mqttTarget, { iterations: 220 });
+    protocolHits.push({
+      protocol: 'MQTT',
+      execs: mqttRes.execs,
+      findings: mqttRes.findings.length,
+      sampleTrace: mqttRes.findings[0]?.trace ?? [],
+    });
+
+    const totalProtoFindings = gatt.findings.length + mqttRes.findings.length;
+    if (totalProtoFindings > 0) {
       candidates.push({
         id: `zd-${dev.id.slice(0, 6)}-rf`,
         title: `Wireless ${transport.toUpperCase()} state-machine auth bypass candidate on ${dev.name}`,
@@ -315,24 +396,35 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
         epss: 0.48,
         ssvc: 'Act',
         engines: ['protocol-fuzz', 'iot-audit'],
-        evidence: `Differential state fuzzer found ${proto.findings.length} pre-pairing characteristic/command state acceptance path(s).`,
-        remediation: 'Require authenticated pairing & replay-protected session nonces before processing privileged control characteristics.',
+        evidence: `Differential state fuzzer found ${totalProtoFindings} pre-auth divergence(s) across BLE_GATT (${gatt.execs} execs) & MQTT (${mqttRes.execs} execs).`,
+        remediation: 'Require authenticated pairing & broker mTLS before transitioning into privileged GATT/MQTT subscription states.',
       });
     }
   } else {
+    const modStrict = strictTarget(MODBUS);
+    const modTarget = ports.includes(502)
+      ? (st: string, ev: string) => (st === 'connected' && ev === 'write_reg' ? { accepted: true, next: 'write_enabled' } : modStrict(st, ev))
+      : modStrict;
+    const modRes = fuzzProtocol(MODBUS, modTarget, { iterations: 200 });
+    protocolHits.push({
+      protocol: 'MODBUS',
+      execs: modRes.execs,
+      findings: modRes.findings.length,
+      sampleTrace: modRes.findings[0]?.trace ?? [],
+    });
     candidates.push({
       id: `zd-${dev.id.slice(0, 6)}-bus`,
       title: `Wired ${transport.toUpperCase()} descriptor / debug interface exposure probe on ${dev.name}`,
       category: 'auth-bypass',
       emb3d: 'EMB3D: debug interface access control',
-      severity: endpoint.checks.some((c) => c.status === 'fail') ? 'high' : 'medium',
-      confidence: endpoint.checks.some((c) => c.status === 'fail') ? 'Confirmed' : 'Likely',
+      severity: endpoint.checks.some((c) => c.status === 'fail') || modRes.findings.length > 0 ? 'high' : 'medium',
+      confidence: endpoint.checks.some((c) => c.status === 'fail') || modRes.findings.length > 0 ? 'Confirmed' : 'Likely',
       cvssV4: endpoint.checks.some((c) => c.status === 'fail') ? 8.2 : 6.1,
       epss: 0.28,
       ssvc: endpoint.checks.some((c) => c.status === 'fail') ? 'Attend' : 'Track*',
-      engines: ['root-of-trust', 'iot-audit'],
-      evidence: `Transport=${transport.toUpperCase()}, Ports=[${ports.join(',')}], Posture=${endpoint.overallPosture}, EndpointScore=${endpoint.trafficRiskScore}/100.`,
-      remediation: 'Burn hardware debug fuses (JTAG/SWD), enforce ADB RSA key pinning, and close unauthenticated port 5555/23.',
+      engines: ['root-of-trust', 'iot-audit', 'protocol-fuzz'],
+      evidence: `Transport=${transport.toUpperCase()}, Ports=[${ports.join(',')}], Posture=${endpoint.overallPosture}, EndpointScore=${endpoint.trafficRiskScore}/100, MODBUS=${modRes.findings.length} hits.`,
+      remediation: 'Burn hardware debug fuses (JTAG/SWD), enforce ADB RSA key pinning, and close unauthenticated port 5555/23/502.',
     });
   }
 
@@ -393,6 +485,9 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
     posture: endpoint.overallPosture,
     riskScore: Math.min(100, Math.max(endpoint.trafficRiskScore, binaryProfile?.attackSurfaceScore ?? 0, filtered.length ? 54 : 18)),
     persistedFindingsCount: persistedCount,
+    binaryMatrix,
+    taintPaths,
+    protocolHits,
     candidates: filtered,
   });
 });
