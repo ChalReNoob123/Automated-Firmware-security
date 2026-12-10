@@ -69,7 +69,17 @@ type QuickHuntHit = {
   } | null;
   taintPaths?: { source: string; sink: string; path: string[]; sanitized: boolean }[];
   protocolHits?: { protocol: string; execs: number; findings: number }[];
+  killChainStages?: { stage: string; vector: string; confidence: string; severity: string; cvssV4: number }[];
+  keyStorage?: { storage: string; detail: string } | null;
   candidates: { id: string; findingId?: string; title: string; severity: string; cvssV4: number }[];
+};
+
+type FleetRow = {
+  deviceId: string;
+  firmwareCount: number;
+  openFindingsCount: number;
+  criticalFindingsCount: number;
+  attackSurfaceScore: number;
 };
 
 function identifyChipset(name: string, vid?: string | null): string | null {
@@ -107,7 +117,9 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
   const [mBasis, setMBasis] = useState('');
   const [busy, setBusy] = useState(false);
   const [huntingId, setHuntingId] = useState('');
+  const [sweeping, setSweeping] = useState(false);
   const [huntResults, setHuntResults] = useState<Record<string, QuickHuntHit>>({});
+  const [fleetMap, setFleetMap] = useState<Record<string, FleetRow>>({});
   const [busFilter, setBusFilter] = useState<'all' | 'usb' | 'wireless'>('all');
   const [searchQ, setSearchQ] = useState('');
   const [err, setErr] = useState('');
@@ -161,7 +173,11 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
 
   const loadRegistered = async () => {
     try {
-      const [r, fwRes] = await Promise.all([apiFetch('/v1/devices'), apiFetch('/v1/firmware')]);
+      const [r, fwRes, flRes] = await Promise.all([
+        apiFetch('/v1/devices'),
+        apiFetch('/v1/firmware'),
+        apiFetch('/v1/ops/zero-day/fleet').catch(() => null),
+      ]);
       if (r.status === 401) {
         setSignedIn(false);
         setRegistered(null);
@@ -178,6 +194,12 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
           if (fw.deviceId && !map[fw.deviceId]) map[fw.deviceId] = fw;
         }
         setFirmwareMap(map);
+      }
+      if (flRes && flRes.ok) {
+        const fl = (await flRes.json()) as { devices?: FleetRow[] };
+        const fmap: Record<string, FleetRow> = {};
+        for (const row of fl.devices ?? []) fmap[row.deviceId] = row;
+        setFleetMap(fmap);
       }
     } catch {
       setRegistered(null);
@@ -371,10 +393,36 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
     }
   };
 
+  const mintAttestationFor = async (dev: RegDevice) => {
+    setErr('');
+    setDone('');
+    setBusy(true);
+    try {
+      const r = await apiFetch('/v1/attestations', {
+        method: 'POST',
+        body: JSON.stringify({
+          deviceId: dev.id,
+          scope: 'firmware-extract,emulate,fuzz',
+          legalBasis: `owner-authorized-device-audit:${dev.name}`,
+        }),
+      });
+      const j = (await r.json()) as { id?: string; error?: string };
+      if (!r.ok || !j.id) throw new Error(j.error ?? `Attestation HTTP ${r.status}`);
+      localStorage.setItem('sf_att', j.id);
+      localStorage.setItem('sf_device_id', dev.id);
+      setDone(`Fresh attestation (${j.id.slice(0, 8)}…) scoped to ${dev.name}.`);
+      onAttested?.(j.id, dev.id);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const runQuickZeroDayHunt = async (dev: RegDevice) => {
     const attId = localStorage.getItem('sf_att') || '';
     if (!attId) {
-      setErr('Attestation required — register or re-attest a device first before launching Zero-Day Hunt.');
+      setErr('Attestation required — click "Attest" on any device card or register a device first.');
       return;
     }
     setErr('');
@@ -395,10 +443,49 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
       if (!r.ok) throw new Error(j.error ?? `Zero-Day Hunt HTTP ${r.status}`);
       setHuntResults((prev) => ({ ...prev, [dev.id]: j }));
       setDone(`Zero-Day Hunt complete for ${dev.name}: ${j.candidates.length} candidate(s), risk ${j.riskScore}/100.`);
+      void loadRegistered();
     } catch (e) {
       setErr((e as Error).message);
     } finally {
       setHuntingId('');
+    }
+  };
+
+  const sweepFleetZeroDays = async () => {
+    const attId = localStorage.getItem('sf_att') || '';
+    if (!attId) {
+      setErr('Attestation required before sweeping fleet.');
+      return;
+    }
+    if (!registered?.length) return;
+    setSweeping(true);
+    setErr('');
+    setDone('');
+    try {
+      let totalHits = 0;
+      for (const dev of registered.slice(0, 5)) {
+        const fw = firmwareMap[dev.id];
+        const r = await apiFetch('/v1/ops/zero-day/hunt', {
+          method: 'POST',
+          headers: { 'x-attestation-id': attId },
+          body: JSON.stringify({
+            deviceId: dev.id,
+            ...(fw ? { firmwareId: fw.id } : {}),
+            persistFindings: true,
+          }),
+        });
+        if (r.ok) {
+          const j = (await r.json()) as QuickHuntHit;
+          totalHits += j.candidates.length;
+          setHuntResults((prev) => ({ ...prev, [dev.id]: j }));
+        }
+      }
+      setDone(`Fleet Sweep completed across ${Math.min(5, registered.length)} device(s): ${totalHits} zero-day candidate(s).`);
+      void loadRegistered();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setSweeping(false);
     }
   };
 
@@ -615,16 +702,26 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
             <span style={{ fontSize: 12, letterSpacing: 2, color: '#e2e8f0', fontWeight: 700 }}>
               REGISTERED HARDWARE FLEET ({registered.length})
             </span>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <Badge tone="cyan">USB / Wired: {regUsb.length}</Badge>
               <Badge tone="violet">Wireless: {regWireless.length}</Badge>
+              <button
+                type="button"
+                className="sf-btn"
+                disabled={sweeping || registered.length === 0}
+                style={{ padding: '4px 10px', fontSize: 11, borderColor: 'rgba(244,63,94,0.4)', color: '#fda4af' }}
+                onClick={() => void sweepFleetZeroDays()}
+              >
+                {sweeping ? 'Sweeping Fleet…' : '⚡ Sweep Fleet'}
+              </button>
             </div>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 10 }}>
             {shownRegistered.map((d) => {
               const isWireless = WIRELESS_TRANSPORTS.has(d.transport);
               const fw = firmwareMap[d.id];
               const hunt = huntResults[d.id];
+              const fleet = fleetMap[d.id];
               const chip = identifyChipset(d.name, d.fingerprint);
               return (
                 <div key={d.id} className="sf-hw-card">
@@ -634,6 +731,7 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
                     <Badge tone={isWireless ? 'violet' : 'cyan'}>{d.transport.toUpperCase()}</Badge>
                     {chip && <Badge tone="amber">{chip}</Badge>}
                     {fw && <Badge tone="green">FW v{fw.version}</Badge>}
+                    {fleet && <Badge tone={fleet.attackSurfaceScore >= 70 ? 'rose' : 'gray'}>Surface {fleet.attackSurfaceScore}/100</Badge>}
                   </div>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', fontSize: 11.5, color: '#64748b' }}>
                     <span>{d.fingerprint ? <Code>{String(d.fingerprint).slice(0, 28)}</Code> : d.created_at ? fmtUtcDate(d.created_at) : ''}</span>
@@ -641,17 +739,30 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
                       <button
                         type="button"
                         className="sf-btn"
+                        disabled={busy}
+                        style={{ padding: '4px 9px', fontSize: 11 }}
+                        title="Mint or refresh an authorization attestation id scoped to this device"
+                        onClick={() => void mintAttestationFor(d)}
+                      >
+                        Attest
+                      </button>
+                      <button
+                        type="button"
+                        className="sf-btn"
                         disabled={huntingId === d.id}
                         style={{ padding: '4px 9px', fontSize: 11, borderColor: 'rgba(244,63,94,0.45)', color: '#fda4af' }}
                         onClick={() => void runQuickZeroDayHunt(d)}
                       >
-                        {huntingId === d.id ? 'Hunting…' : '⚡ Zero-Day Hunt'}
+                        {huntingId === d.id ? 'Hunting…' : '⚡ Zero-Day'}
                       </button>
                       <a href={`/lab?deviceId=${encodeURIComponent(d.id)}`} className="sf-btn sf-btn-accent" style={{ padding: '4px 9px', fontSize: 11 }}>
                         Lab →
                       </a>
                       <a href={`/emulator?deviceId=${encodeURIComponent(d.id)}`} className="sf-btn" style={{ padding: '4px 9px', fontSize: 11 }}>
                         Emulator →
+                      </a>
+                      <a href={`/attacks?deviceId=${encodeURIComponent(d.id)}`} className="sf-btn" style={{ padding: '4px 9px', fontSize: 11 }}>
+                        Attack Sim →
                       </a>
                     </div>
                   </div>

@@ -233,8 +233,20 @@ test('crash boundaries, zero-alloc fluid baking, and clean 2D backdrops are acti
 
   assert.match(emuSrc, /PROBE PRESETS:/);
   assert.match(emuSrc, /Export Crash Dossier/);
+  assert.match(emuSrc, /Inject Custom Probe/);
   assert.match(labFullSrc, /Taint Source/);
   assert.match(labFullSrc, /Export Dossier \(\.json\)/);
+  assert.match(labFullSrc, /MITRE EMB3D Kill-Chain Map/);
+
+  const atkRunner = readFileSync(join(appRoot, 'attacks', 'AttackRunner.tsx'), 'utf8');
+  const atkScenarios = readFileSync(join(appRoot, 'attacks', 'scenarios.ts'), 'utf8');
+  assert.match(atkRunner, /Deep Zero-Day \+ Fuzz Campaign/);
+  assert.match(atkRunner, /\/v1\/ops\/zero-day\/hunt/);
+  assert.match(atkScenarios, /elf-stack-canary/);
+  assert.match(atkScenarios, /ipc-handle-uaf/);
+  assert.match(atkScenarios, /jtag-debug-unlock/);
+  assert.match(usbSrc, /\/v1\/ops\/zero-day\/fleet/);
+  assert.match(usbSrc, /Sweep Fleet/);
 
   const twin3d = readFileSync(join(appRoot, 'components', 'HardwareTwin3DCanvas.tsx'), 'utf8');
   assert.match(twin3d, /\{!hybridOverlay && renderedModel\}/);

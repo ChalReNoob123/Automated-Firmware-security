@@ -1,32 +1,68 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Card, Badge, Empty, glassGlow } from '../components/ui';
+import { Card, Badge, Code, Empty, glassGlow } from '../components/ui';
 import { apiFetch, getAccess } from '../lib/auth';
 import { AttestField, SessionChip } from '../components/Gate';
 import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { SCENARIOS, type Scenario } from './scenarios';
 
-// Attack runner: executes a scenario's steps as REAL backend operations
-// (boot twin → console inputs → snapshots → crash record) and renders the
-// verdict with repro references. Identity via memory token; attestation persists.
+// Attack runner: executes scenarios as REAL backend operations against a target
+// org device & firmware (boot twin → inputs → snapshots → crash + deep Zero-Day
+// Hunter + fuzz campaign correlation).
 const SEV: Record<Scenario['severity'], 'rose' | 'amber' | 'gray'> = { critical: 'rose', high: 'amber', medium: 'gray' };
 
 type LogLine = { text: string; ok: boolean };
+type DeviceItem = { id: string; name: string; transport: string };
+type FirmwareItem = { id: string; version: string; bytes: number; sha256: string; deviceId?: string | null };
+type HuntOutcome = {
+  huntId: string;
+  posture: string;
+  riskScore: number;
+  persistedFindingsCount: number;
+  killChainStages?: { stage: string; vector: string; confidence: string; severity: string; cvssV4: number }[];
+  taintPaths?: { source: string; sink: string; path: string[]; sanitized: boolean }[];
+  candidates: { id: string; findingId?: string; title: string; severity: string; cvssV4: number; remediation: string }[];
+};
 
 export default function AttackRunner() {
   const reduced = useSafeReducedMotion();
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [att, setAtt] = useState('');
+  const [devices, setDevices] = useState<DeviceItem[]>([]);
+  const [deviceId, setDeviceId] = useState('');
+  const [firmwares, setFirmwares] = useState<FirmwareItem[]>([]);
+  const [firmwareId, setFirmwareId] = useState('');
   const [sel, setSel] = useState<Scenario>(SCENARIOS[0]);
   const [running, setRunning] = useState(false);
   const [log, setLog] = useState<LogLine[]>([]);
   const [verdict, setVerdict] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [huntResult, setHuntResult] = useState<HuntOutcome | null>(null);
 
   useEffect(() => {
     setAtt(localStorage.getItem('sf_att') ?? '');
-    getAccess().then((t) => setSignedIn(!!t));
+    const qs = new URLSearchParams(window.location.search);
+    const qDev = qs.get('deviceId') ?? '';
+    getAccess().then(async (t) => {
+      setSignedIn(!!t);
+      if (!t) return;
+      try {
+        const [dr, fr] = await Promise.all([apiFetch('/v1/devices'), apiFetch('/v1/firmware')]);
+        const dj = dr.ok ? ((await dr.json()) as { devices?: DeviceItem[] }) : {};
+        const fj = fr.ok ? ((await fr.json()) as { firmware?: FirmwareItem[] }) : {};
+        const dList = dj.devices ?? [];
+        const fList = fj.firmware ?? [];
+        setDevices(dList);
+        setFirmwares(fList);
+        const pickedDev = dList.find((d) => d.id === qDev)?.id ?? dList[0]?.id ?? '';
+        setDeviceId(pickedDev);
+        const matchedFw = fList.find((f) => f.deviceId === pickedDev)?.id ?? fList[0]?.id ?? '';
+        setFirmwareId(matchedFw);
+      } catch {
+        /* empty org still runs dry-run scenario twins */
+      }
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -48,11 +84,12 @@ export default function AttackRunner() {
     return j;
   };
 
-  const run = async () => {
+  const run = async (withDeepHunt = false) => {
     if (running) return;
     setRunning(true);
     setLog([]);
     setVerdict(null);
+    setHuntResult(null);
     setSessionId(null);
     localStorage.setItem('sf_att', att);
     const say = (text: string, ok = true) => setLog((l) => [...l, { text, ok }]);
@@ -67,11 +104,15 @@ export default function AttackRunner() {
       for (const step of sel.steps) {
         if (step.kind === 'boot') {
           say(`◈ ${step.label}…`);
-          const j = (await call('/v1/emulator/sessions', 'POST', { arch: sel.arch, memoryMb: 256 })) as { id: string };
+          const j = (await call('/v1/emulator/sessions', 'POST', {
+            arch: sel.arch,
+            memoryMb: 256,
+            ...(firmwareId ? { firmwareId } : {}),
+          })) as { id: string };
           sid = j.id;
           setSessionId(sid);
           localStorage.setItem('sf_last_session', sid);
-          say(`twin ${sid} ready`, true);
+          say(`twin ${sid} ready${firmwareId ? ' (attached firmware binary)' : ''}`, true);
         } else if (step.kind === 'input') {
           say(`› ${step.label}: ${step.input}`);
           await call(`/v1/emulator/sessions/${sid}/input`, 'POST', { input: step.input });
@@ -84,8 +125,30 @@ export default function AttackRunner() {
           const j = (await call(`/v1/emulator/sessions/${sid}/crash`, 'POST', { reason: step.reason })) as { id: string };
           say(`impact recorded: ${j.id} (repro bundle attached)`, true);
         }
-        await new Promise((r) => setTimeout(r, 550));
+        await new Promise((r) => setTimeout(r, 320));
       }
+
+      if (withDeepHunt && sid) {
+        say('⚡ Running firmware/twin zero-day boundary fuzz suite…');
+        const fuzz = (await call(`/v1/emulator/sessions/${sid}/fuzz-zero-day`, 'POST', { vector: 'all' })) as {
+          crashesCount: number;
+          anomalies: { vector: string; crashId: string }[];
+        };
+        say(`twin fuzzer recorded ${fuzz.anomalies.length} anomaly trace(s) (total crashes=${fuzz.crashesCount})`, true);
+
+        if (deviceId) {
+          say('🔎 Escalating to multi-engine Zero-Day Hunter on selected hardware…');
+          const hunt = (await call('/v1/ops/zero-day/hunt', 'POST', {
+            deviceId,
+            ...(firmwareId ? { firmwareId } : {}),
+            probeText: sel.steps.map((s) => ('input' in s ? s.input : s.label)).join(' ; '),
+            persistFindings: true,
+          })) as HuntOutcome;
+          setHuntResult(hunt);
+          say(`Zero-Day Hunter finished [${hunt.huntId}]: ${hunt.candidates.length} candidate(s), Risk ${hunt.riskScore}/100`, true);
+        }
+      }
+
       setVerdict(`VULNERABLE — “${sel.name}” reproduced end to end. Replay it step by step from /emulator (session ${sid}).`);
     } catch (e) {
       say('aborted: ' + (e as Error).message, false);
@@ -133,13 +196,44 @@ export default function AttackRunner() {
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', margin: '12px 0', alignItems: 'center' }}>
           <SessionChip signedIn={signedIn} cta="Sign in to execute" />
           <AttestField att={att} onChange={setAtt} />
+          <select
+            className="sf-input"
+            value={deviceId}
+            aria-label="target device"
+            onChange={(e) => {
+              const id = e.target.value;
+              setDeviceId(id);
+              const linked = firmwares.find((f) => f.deviceId === id)?.id;
+              if (linked) setFirmwareId(linked);
+            }}
+            style={{ maxWidth: 210 }}
+          >
+            <option value="">{devices.length ? 'Select device…' : 'Dry-run target'}</option>
+            {devices.map((d) => (
+              <option key={d.id} value={d.id}>{d.name} ({d.transport})</option>
+            ))}
+          </select>
+          <select className="sf-input" value={firmwareId} onChange={(e) => setFirmwareId(e.target.value)} aria-label="firmware image" style={{ maxWidth: 210 }}>
+            <option value="">No firmware attached</option>
+            {firmwares.map((f) => (
+              <option key={f.id} value={f.id}>v{f.version} ({Math.max(1, Math.round(f.bytes / 1024))}KB)</option>
+            ))}
+          </select>
           <button
-            className="sf-btn sf-btn-accent"
-            onClick={run}
+            className="sf-btn"
+            onClick={() => void run(false)}
             disabled={running || signedIn !== true}
             title={signedIn !== true && !running ? 'Sign in first — each run is attributed to your account and its attestation' : undefined}
           >
             {running ? 'Running…' : 'Execute scenario'}
+          </button>
+          <button
+            className="sf-btn sf-btn-accent"
+            onClick={() => void run(true)}
+            disabled={running || signedIn !== true}
+            title="Run scenario twin + zero-day boundary fuzzing + multi-engine device hunt"
+          >
+            {running ? 'Executing…' : '⚡ Deep Zero-Day + Fuzz Campaign'}
           </button>
         </div>
         {log.length === 0 && !running && (
@@ -169,10 +263,61 @@ export default function AttackRunner() {
             style={{ borderRadius: 12, padding: 14, marginTop: 14, fontSize: 14, borderColor: verdict.startsWith('VULNERABLE') ? 'rgba(244,63,94,0.4)' : 'rgba(245,158,11,0.4)' }}
           >
             {verdict}
-            {sessionId && verdict.startsWith('VULNERABLE') && (
-              <div style={{ marginTop: 8 }}><a className="sf-btn" href="/emulator">Open in emulator →</a></div>
-            )}
+            <div style={{ marginTop: 8, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {sessionId && verdict.startsWith('VULNERABLE') && (
+                <a className="sf-btn" href={`/emulator?session=${encodeURIComponent(sessionId)}${deviceId ? `&deviceId=${encodeURIComponent(deviceId)}` : ''}`}>
+                  Open in emulator →
+                </a>
+              )}
+              {deviceId && (
+                <a className="sf-btn" href={`/lab?deviceId=${encodeURIComponent(deviceId)}`}>
+                  Device Lab →
+                </a>
+              )}
+              {(huntResult || log.length > 0) && (
+                <button
+                  type="button"
+                  className="sf-btn"
+                  onClick={() => {
+                    const payload = { scenario: sel.id, deviceId: deviceId || null, firmwareId: firmwareId || null, sessionId, verdict, log, huntResult };
+                    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `attack-sim-${sel.id}.json`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                >
+                  Export Dossier (.json)
+                </button>
+              )}
+            </div>
           </motion.div>
+        )}
+        {huntResult && (
+          <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 12, padding: 14, marginTop: 12, borderColor: 'rgba(244,63,94,0.35)' }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
+              <Badge tone="rose">ZERO-DAY HUNT · {huntResult.candidates.length} HIT(S)</Badge>
+              <Badge tone="cyan">Risk {huntResult.riskScore}/100</Badge>
+              <Badge tone="violet">Persisted {huntResult.persistedFindingsCount}</Badge>
+              <Code>{huntResult.huntId}</Code>
+            </div>
+            {huntResult.killChainStages && huntResult.killChainStages.length > 0 && (
+              <div style={{ display: 'grid', gap: 4, marginBottom: 8 }}>
+                {huntResult.killChainStages.slice(0, 4).map((k, idx) => (
+                  <div key={idx} style={{ fontSize: 12, color: '#cbd5e1' }}>
+                    <strong style={{ color: '#67e8f9' }}>{k.stage}</strong>: {k.vector} <span style={{ color: '#fda4af' }}>(CVSS {k.cvssV4})</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {huntResult.taintPaths && huntResult.taintPaths.length > 0 && (
+              <div style={{ fontSize: 11.5, color: '#fecdd3', fontFamily: 'monospace' }}>
+                Taint sample: {huntResult.taintPaths[0].path.join(' → ')}
+              </div>
+            )}
+          </div>
         )}
       </Card>
     </div>

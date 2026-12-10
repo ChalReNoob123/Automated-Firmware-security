@@ -91,6 +91,9 @@ type ZeroDayReport = {
   } | null;
   taintPaths?: { source: string; sink: string; path: string[]; sanitized: boolean }[];
   protocolHits?: { protocol: string; execs: number; findings: number; sampleTrace: string[] }[];
+  debugIndicators?: { label: string; detail: string }[];
+  keyStorage?: { storage: string; detail: string } | null;
+  killChainStages?: { stage: string; vector: string; confidence: string; severity: string; cvssV4: number }[];
   candidates: ZeroDayCandidate[];
 };
 
@@ -1202,6 +1205,11 @@ export default function AndroidLab() {
               <button className="sf-btn" disabled={busy === 'sec'} onClick={() => void runBenchPentest()}>
                 {busy === 'sec' ? 'Auditing…' : 'Run Endpoint Audit'}
               </button>
+              {deviceId && (
+                <a className="sf-btn" href={`/attacks?deviceId=${encodeURIComponent(deviceId)}`}>
+                  Attack Simulator →
+                </a>
+              )}
             </div>
 
             {behaviors.length > 0 && (
@@ -1365,6 +1373,21 @@ export default function AndroidLab() {
                           {ph.sampleTrace.length > 0 && <span style={{ color: '#64748b' }}> ({ph.sampleTrace.join('→')})</span>}
                         </div>
                       ))}
+                    </div>
+                  )}
+                  {zdReport.killChainStages && zdReport.killChainStages.length > 0 && (
+                    <div className="sf-hw-card">
+                      <b style={{ color: '#fcd34d', fontSize: 12 }}>MITRE EMB3D Kill-Chain Map</b>
+                      {zdReport.killChainStages.slice(0, 4).map((kc, i) => (
+                        <div key={i} style={{ fontSize: 11.5, color: '#cbd5e1', marginTop: 3 }}>
+                          <span style={{ color: '#67e8f9' }}>{kc.stage}</span> — {kc.vector}
+                        </div>
+                      ))}
+                      {zdReport.keyStorage && (
+                        <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
+                          Key Storage: <Code>{zdReport.keyStorage.storage}</Code> ({zdReport.keyStorage.detail})
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
