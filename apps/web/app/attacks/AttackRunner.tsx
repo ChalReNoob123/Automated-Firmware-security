@@ -22,6 +22,7 @@ type HuntOutcome = {
   persistedFindingsCount: number;
   killChainStages?: { stage: string; vector: string; confidence: string; severity: string; cvssV4: number }[];
   taintPaths?: { source: string; sink: string; path: string[]; sanitized: boolean }[];
+  confirmedCves?: { cveId: string; cwe: string; matchKind: string; confirmedZeroDay: boolean }[];
   candidates: { id: string; findingId?: string; title: string; severity: string; cvssV4: number; remediation: string }[];
 };
 
@@ -39,6 +40,7 @@ export default function AttackRunner() {
   const [verdict, setVerdict] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [huntResult, setHuntResult] = useState<HuntOutcome | null>(null);
+  const [recordedCves, setRecordedCves] = useState<{ cveId: string; cwe: string }[]>([]);
 
   useEffect(() => {
     setAtt(localStorage.getItem('sf_att') ?? '');
@@ -90,6 +92,7 @@ export default function AttackRunner() {
     setLog([]);
     setVerdict(null);
     setHuntResult(null);
+    setRecordedCves([]);
     setSessionId(null);
     localStorage.setItem('sf_att', att);
     const say = (text: string, ok = true) => setLog((l) => [...l, { text, ok }]);
@@ -101,6 +104,7 @@ export default function AttackRunner() {
       }
       setSignedIn(true);
       let sid = '';
+      const executedSteps: string[] = [];
       for (const step of sel.steps) {
         if (step.kind === 'boot') {
           say(`◈ ${step.label}…`);
@@ -108,24 +112,49 @@ export default function AttackRunner() {
             arch: sel.arch,
             memoryMb: 256,
             ...(firmwareId ? { firmwareId } : {}),
+            ...(deviceId ? { deviceId } : {}),
           })) as { id: string };
           sid = j.id;
           setSessionId(sid);
           localStorage.setItem('sf_last_session', sid);
+          executedSteps.push(`Boot twin ${sid} (${sel.arch})`);
           say(`twin ${sid} ready${firmwareId ? ' (attached firmware binary)' : ''}`, true);
         } else if (step.kind === 'input') {
           say(`› ${step.label}: ${step.input}`);
           await call(`/v1/emulator/sessions/${sid}/input`, 'POST', { input: step.input });
+          executedSteps.push(`Injected: ${step.input}`);
           say('accepted by twin', true);
         } else if (step.kind === 'snapshot') {
           const j = (await call(`/v1/emulator/sessions/${sid}/snapshots`, 'POST', { note: step.note ?? step.label })) as { id: string };
+          executedSteps.push(`Snapshot ${j.id}`);
           say(`snapshot ${j.id} captured`, true);
         } else {
           say(`✖ ${step.label}`);
           const j = (await call(`/v1/emulator/sessions/${sid}/crash`, 'POST', { reason: step.reason })) as { id: string };
+          executedSteps.push(`Crash ${j.id}: ${step.reason}`);
           say(`impact recorded: ${j.id} (repro bundle attached)`, true);
         }
         await new Promise((r) => setTimeout(r, 320));
+      }
+
+      if (deviceId && sid) {
+        try {
+          const rec = (await call('/v1/ops/device-tests/record', 'POST', {
+            deviceId,
+            ...(firmwareId ? { firmwareId } : {}),
+            sessionId: sid,
+            kind: 'attack-sim',
+            name: sel.name,
+            verdict: `Reproduced "${sel.name}" (${sel.emb3d}) on twin ${sid}`,
+            severity: sel.severity,
+            cvss: sel.severity === 'critical' ? 9.1 : sel.severity === 'high' ? 8.2 : 6.4,
+            steps: executedSteps,
+            signalsText: `${sel.id} ${sel.emb3d} ${sel.description} ${executedSteps.join(' ')}`,
+          })) as { cvesConfirmed?: { cveId: string; cwe: string }[] };
+          if (Array.isArray(rec.cvesConfirmed)) setRecordedCves(rec.cvesConfirmed);
+        } catch {
+          /* non-fatal audit sync */
+        }
       }
 
       if (withDeepHunt && sid) {
@@ -274,12 +303,17 @@ export default function AttackRunner() {
                   Device Lab →
                 </a>
               )}
+              {deviceId && (
+                <a className="sf-btn" href={`/reports?deviceId=${encodeURIComponent(deviceId)}`}>
+                  Device Report &amp; CVEs →
+                </a>
+              )}
               {(huntResult || log.length > 0) && (
                 <button
                   type="button"
                   className="sf-btn"
                   onClick={() => {
-                    const payload = { scenario: sel.id, deviceId: deviceId || null, firmwareId: firmwareId || null, sessionId, verdict, log, huntResult };
+                    const payload = { scenario: sel.id, deviceId: deviceId || null, firmwareId: firmwareId || null, sessionId, verdict, log, recordedCves, huntResult };
                     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
                     const url = URL.createObjectURL(blob);
                     const a = document.createElement('a');
@@ -293,6 +327,16 @@ export default function AttackRunner() {
                 </button>
               )}
             </div>
+            {(recordedCves.length > 0 || (huntResult?.confirmedCves && huntResult.confirmedCves.length > 0)) && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10, alignItems: 'center' }}>
+                <span style={{ fontSize: 11.5, color: '#94a3b8' }}>CVE / CWE Confirmations:</span>
+                {[...recordedCves, ...(huntResult?.confirmedCves ?? [])]
+                  .filter((c, i, arr) => arr.findIndex((x) => x.cveId === c.cveId) === i)
+                  .map((c) => (
+                    <Badge key={c.cveId} tone="cyan">{c.cveId} ({c.cwe})</Badge>
+                  ))}
+              </div>
+            )}
           </motion.div>
         )}
         {huntResult && (

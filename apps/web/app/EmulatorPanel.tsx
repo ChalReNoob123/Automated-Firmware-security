@@ -45,6 +45,7 @@ export default function EmulatorPanel() {
   const [customPayload, setCustomPayload] = useState('');
   const [replayOut, setReplayOut] = useState('');
   const [fuzzAnomalies, setFuzzAnomalies] = useState<{ vector: string; payload: string; severity: string; registerHint: string; crashId: string; summary: string }[]>([]);
+  const [fuzzCves, setFuzzCves] = useState<{ cveId: string; cwe: string; matchKind: string; confirmedZeroDay: boolean }[]>([]);
   const [fwTelemetry, setFwTelemetry] = useState<{
     version: string;
     elfValid: boolean;
@@ -197,7 +198,7 @@ export default function EmulatorPanel() {
     const s = (await call(
       '/v1/emulator/sessions',
       'POST',
-      { arch, memoryMb: 256, ...(firmwareId ? { firmwareId } : {}) },
+      { arch, memoryMb: 256, ...(firmwareId ? { firmwareId } : {}), ...(deviceId ? { deviceId } : {}) },
       true
     )) as Session;
     // Round 33: the session used to live only in component state, so a reload
@@ -254,9 +255,10 @@ export default function EmulatorPanel() {
         'POST',
         { vector, ...(custom?.trim() ? { customPayload: custom.trim() } : {}) },
         true,
-      )) as { anomalies?: typeof fuzzAnomalies; firmwareTelemetry?: typeof fwTelemetry };
+      )) as { anomalies?: typeof fuzzAnomalies; firmwareTelemetry?: typeof fwTelemetry; cvesConfirmed?: typeof fuzzCves };
       setFuzzAnomalies(out.anomalies ?? []);
       setFwTelemetry(out.firmwareTelemetry ?? null);
+      setFuzzCves(out.cvesConfirmed ?? []);
       await refresh();
     } finally {
       setFuzzBusy(false);
@@ -338,6 +340,7 @@ export default function EmulatorPanel() {
           <>
             <a className="sf-btn" href={`/attacks?deviceId=${encodeURIComponent(deviceId)}`} style={{ fontSize: 12 }}>Attack Sim →</a>
             <a className="sf-btn" href={`/lab?deviceId=${encodeURIComponent(deviceId)}`} style={{ fontSize: 12 }}>Device Lab →</a>
+            <a className="sf-btn" href={`/reports?deviceId=${encodeURIComponent(deviceId)}`} style={{ fontSize: 12 }}>Device Report →</a>
           </>
         )}
       </div>
@@ -429,7 +432,15 @@ export default function EmulatorPanel() {
                 {label}
               </button>
             ))}
-            {fuzzAnomalies.length > 0 && (
+            {fuzzCves.length > 0 && (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8, alignItems: 'center' }}>
+              <span style={{ fontSize: 11, color: '#94a3b8' }}>CVE / CWE Confirmations:</span>
+              {fuzzCves.map((c) => (
+                <Badge key={c.cveId} tone="cyan">{c.cveId} ({c.cwe})</Badge>
+              ))}
+            </div>
+          )}
+          {fuzzAnomalies.length > 0 && (
               <button
                 type="button"
                 className="sf-btn"
@@ -493,6 +504,14 @@ export default function EmulatorPanel() {
               {huntBanner}{' '}
               <a href="/dashboard" style={{ color: '#67e8f9' }}>Inspect Findings →</a>
             </p>
+          )}
+          {fuzzCves.length > 0 && (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8, alignItems: 'center' }}>
+              <span style={{ fontSize: 11, color: '#94a3b8' }}>CVE / CWE Confirmations:</span>
+              {fuzzCves.map((c) => (
+                <Badge key={c.cveId} tone="cyan">{c.cveId} ({c.cwe})</Badge>
+              ))}
+            </div>
           )}
           {fuzzAnomalies.length > 0 && (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 8, marginTop: 10 }}>
