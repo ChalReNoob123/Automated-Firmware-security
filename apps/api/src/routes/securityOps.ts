@@ -15,6 +15,7 @@ import {
   auditKernelAndServices,
   BLE_GATT,
   buggyGattTarget,
+  classifyKeyStorage,
   detectContainers,
   extractStrings,
   fuzzProtocol,
@@ -23,6 +24,7 @@ import {
   MODBUS,
   MQTT,
   parseElf,
+  probeDebugInterfaces,
   scanSecrets,
   scanSinks,
   strictTarget,
@@ -236,6 +238,8 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
     attackSurfaceScore: number;
   } | null = null;
   let taintPaths: { source: string; sink: string; path: string[]; sanitized: boolean }[] = [];
+  let debugIndicators: ReturnType<typeof probeDebugInterfaces> = [];
+  let keyStorage: ReturnType<typeof classifyKeyStorage> | null = null;
 
   const probeExtra = p.data.probeText?.trim() ?? '';
   if (fw || probeExtra.length > 0) {
@@ -251,6 +255,8 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
     binaryProfile = analyzeBinaryIntelligence({ text: textSample, elf, hardening: elfHard, entropy, sinks });
     const cg = inferCallGraphFromStrings(textSample);
     taintPaths = traceTaint(cg).slice(0, 16);
+    debugIndicators = probeDebugInterfaces(textSample);
+    keyStorage = classifyKeyStorage(textSample);
     const sym = verifySymbolicConstraints(textSample);
     const crypto = auditFirmwareCrypto(textSample);
     const kern = auditKernelAndServices(textSample);
@@ -477,6 +483,20 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
 
   await audit('zero_day_hunt_completed', { userId: u.sub, orgId: u.org, targetId: dev.id, ip: req.ip });
 
+  const stageMap: Record<ZeroDayCategory, string> = {
+    'protocol-fuzz': 'Initial Access · Wireless / Bus Protocol',
+    'auth-bypass': 'Privilege Escalation · Auth & Debug Boundary',
+    'memory-corruption': 'Execution · Unsafe Memory Sink',
+    'crypto-entropy': 'Credential Access · Secrets & Crypto',
+  };
+  const killChainStages = filtered.map((c) => ({
+    stage: stageMap[c.category],
+    vector: c.title,
+    confidence: c.confidence,
+    severity: c.severity,
+    cvssV4: c.cvssV4,
+  }));
+
   res.json({
     huntId: `hunt-${randomUUID().slice(0, 8)}`,
     scannedAt: new Date().toISOString(),
@@ -488,7 +508,47 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
     binaryMatrix,
     taintPaths,
     protocolHits,
+    debugIndicators,
+    keyStorage,
+    killChainStages,
     candidates: filtered,
+  });
+});
+
+// Fleet-wide Org Attack Surface & Zero-Day Readiness Matrix
+router.get('/zero-day/fleet', requireAuth, requirePerm('scan:run'), async (req, res) => {
+  const u = userOf(req);
+  const [devices, orgFirmware, orgFindings] = await Promise.all([
+    listDevices(u.org),
+    listFirmware(u.org),
+    listFindings(u.org, { limit: 250 }),
+  ]);
+
+  const rows = devices.map((d) => {
+    const linkedFw = orgFirmware.filter((f) => f.device_id === d.id);
+    const fwIds = new Set(linkedFw.map((f) => f.id));
+    const relatedFindings = orgFindings.filter((f) => (f.firmware_id && fwIds.has(f.firmware_id)) || f.title.toLowerCase().includes(d.name.toLowerCase()));
+    const isWireless = ['wifi', 'ble', 'zigbee', 'zwave'].includes(d.transport);
+    const baseSurface = (isWireless ? 58 : 44) + (linkedFw.length > 0 ? 12 : 0) + Math.min(28, relatedFindings.length * 7);
+    return {
+      deviceId: d.id,
+      name: d.name,
+      transport: d.transport,
+      fingerprint: d.fingerprint ?? null,
+      firmwareCount: linkedFw.length,
+      latestFirmware: linkedFw[0] ? { id: linkedFw[0].id, version: linkedFw[0].version, bytes: linkedFw[0].bytes } : null,
+      openFindingsCount: relatedFindings.length,
+      criticalFindingsCount: relatedFindings.filter((f) => (f.cvss_v4 ?? 0) >= 9).length,
+      attackSurfaceScore: Math.min(100, baseSurface),
+    };
+  });
+
+  res.json({
+    orgId: u.org,
+    generatedAt: new Date().toISOString(),
+    totalDevices: rows.length,
+    totalFindings: orgFindings.length,
+    devices: rows.sort((a, b) => b.attackSurfaceScore - a.attackSurfaceScore),
   });
 });
 

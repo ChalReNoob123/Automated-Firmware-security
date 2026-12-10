@@ -129,8 +129,16 @@ describe('Advanced+ security hardening controls', () => {
     expect(Array.isArray(huntRes.body.protocolHits)).toBe(true);
     expect(huntRes.body.protocolHits.length).toBeGreaterThanOrEqual(2);
     expect(huntRes.body.binaryMatrix?.overallEntropy).toBeGreaterThan(0);
+    expect(Array.isArray(huntRes.body.killChainStages)).toBe(true);
+    expect(huntRes.body.killChainStages.length).toBeGreaterThanOrEqual(1);
+    expect(huntRes.body.keyStorage?.storage).toBeTruthy();
 
-    // Emulator twin boot + zero-day boundary fuzzing
+    await api.get('/v1/ops/zero-day/fleet').expect(401);
+    const fleetRes = await api.get('/v1/ops/zero-day/fleet').set('Authorization', `Bearer ${token}`).expect(200);
+    expect(fleetRes.body.totalDevices).toBeGreaterThanOrEqual(1);
+    expect(fleetRes.body.devices[0]?.deviceId).toBe(devRes.body.id);
+
+    // Emulator twin boot + zero-day boundary fuzzing + custom probe payload
     const emuRes = await api
       .post('/v1/emulator/sessions')
       .set('Authorization', `Bearer ${token}`)
@@ -141,9 +149,9 @@ describe('Advanced+ security hardening controls', () => {
       .post(`/v1/emulator/sessions/${emuRes.body.id}/fuzz-zero-day`)
       .set('Authorization', `Bearer ${token}`)
       .set('x-attestation-id', attRes.body.id)
-      .send({ vector: 'all' })
+      .send({ vector: 'all', customPayload: 'TLV_CUSTOM LEN=8192' })
       .expect(200);
-    expect(fuzzRes.body.testedPayloads).toBe(4);
-    expect(fuzzRes.body.crashesCount).toBeGreaterThanOrEqual(4);
+    expect(fuzzRes.body.testedPayloads).toBe(5);
+    expect(fuzzRes.body.crashesCount).toBeGreaterThanOrEqual(5);
   }, 20_000);
 });

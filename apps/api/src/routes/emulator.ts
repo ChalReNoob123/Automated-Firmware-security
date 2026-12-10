@@ -5,14 +5,23 @@ import { requireAttestation } from './devices.js';
 import { audit } from '../db.js';
 import { getFirmware, getSessionDoc, putSession } from '../store.js';
 import {
+  analyzeEntropy,
   bootDeadlineFrom,
   buildTwin,
+  extractStrings,
   failStaleBoot,
   feedInput,
+  inferCallGraphFromStrings,
+  inspectElfHardening,
   launchTwin,
+  parseElf,
   recordCrash,
   replay,
+  scanSecrets,
+  scanSinks,
   takeSnapshot,
+  traceTaint,
+  verifySymbolicConstraints,
   willLaunch,
   type TwinImage,
   type TwinSession,
@@ -192,16 +201,17 @@ router.post('/sessions/:id/crash', requireAuth, requireAttestation, async (req, 
   res.status(201).json(crash);
 });
 
-// POST …/fuzz-zero-day — deterministic boundary/memory/protocol zero-day fault probe on live TwinSession
+// POST …/fuzz-zero-day — deterministic boundary/memory/protocol zero-day fault probe + firmware binary inspection
 router.post('/sessions/:id/fuzz-zero-day', requireAuth, requireAttestation, async (req, res) => {
   const s = await loadSession(orgOf(req), paramId(req));
   if (!s) return res.status(404).json({ error: 'session not found' });
   const p = z
     .object({
       vector: z.enum(['all', 'stack-overflow', 'format-string', 'heap-uaf', 'auth-bypass']).default('all'),
+      customPayload: z.string().min(1).max(1024).optional(),
     })
     .safeParse(req.body ?? {});
-  if (!p.success) return res.status(400).json({ error: 'invalid fuzz vector' });
+  if (!p.success) return res.status(400).json({ error: 'invalid fuzz parameters' });
 
   const catalog: { id: 'stack-overflow' | 'format-string' | 'heap-uaf' | 'auth-bypass'; payload: string; summary: string; registerHint: string; severity: 'critical' | 'high' }[] = [
     {
@@ -234,8 +244,74 @@ router.post('/sessions/:id/fuzz-zero-day', requireAuth, requireAttestation, asyn
     },
   ];
 
-  const selected = p.data.vector === 'all' ? catalog : catalog.filter((c) => c.id === p.data.vector);
+  const selected = p.data.vector === 'all' ? [...catalog] : catalog.filter((c) => c.id === p.data.vector);
+  if (p.data.customPayload) {
+    selected.push({
+      id: 'stack-overflow',
+      payload: p.data.customPayload,
+      summary: `Custom operator probe injected into ${s.arch} twin stdin/IPC parser.`,
+      registerHint: `${s.arch}: CUSTOM_PROBE_LEN=${p.data.customPayload.length} TRACE_RECORDED`,
+      severity: 'high',
+    });
+  }
+
+  let firmwareTelemetry: {
+    firmwareId: string;
+    version: string;
+    elfValid: boolean;
+    machine: string | null;
+    pie: boolean | null;
+    nxStack: boolean | null;
+    relro: boolean | null;
+    overallEntropy: number;
+    sinksMatched: number;
+    unsanitizedTaintPaths: number;
+    exploitableConstraints: number;
+    secretsFound: number;
+  } | null = null;
+
   const anomalies: { vector: string; payload: string; severity: 'critical' | 'high'; registerHint: string; crashId: string; summary: string }[] = [];
+
+  if (s.image?.firmwareId) {
+    const fw = await getFirmware(s.image.firmwareId, orgOf(req));
+    if (fw) {
+      const text = extractStrings(fw.data) + '\n' + Buffer.from(fw.data.slice(0, 262_144)).toString('latin1');
+      const elf = parseElf(fw.data);
+      const elfHard = elf.valid ? inspectElfHardening(fw.data) : null;
+      const entropy = analyzeEntropy(fw.data);
+      const sinks = scanSinks(text);
+      const taintPaths = traceTaint(inferCallGraphFromStrings(text));
+      const unsanitizedTaintPaths = taintPaths.filter((t) => !t.sanitized).length;
+      const sym = verifySymbolicConstraints(text, taintPaths);
+      const secrets = scanSecrets(text);
+      firmwareTelemetry = {
+        firmwareId: fw.record.id,
+        version: fw.record.version,
+        elfValid: elf.valid,
+        machine: elf.valid ? elf.machine : null,
+        pie: elfHard?.pie ?? null,
+        nxStack: elfHard?.nxStack ?? null,
+        relro: elfHard?.relro ?? null,
+        overallEntropy: entropy.overallEntropy,
+        sinksMatched: sinks.length,
+        unsanitizedTaintPaths,
+        exploitableConstraints: sym.exploitableCount,
+        secretsFound: secrets.length,
+      };
+      if (sinks.length > 0 || sym.exploitableCount > 0 || (elfHard && (!elfHard.pie || !elfHard.nxStack))) {
+        const reason = `[firmware-image:${fw.record.version}] sinks=${sinks.length}, unsanitizedTaint=${unsanitizedTaintPaths}, symbolicExploitable=${sym.exploitableCount}, PIE=${String(elfHard?.pie ?? 'n/a')}, NX=${String(elfHard?.nxStack ?? 'n/a')}`;
+        const fwCrash = recordCrash(s, reason);
+        anomalies.push({
+          vector: 'firmware-binary-surface',
+          payload: `IMG_${fw.record.sha256.slice(0, 12)}`,
+          severity: sym.exploitableCount > 0 || unsanitizedTaintPaths > 0 ? 'critical' : 'high',
+          registerHint: `${elf.valid ? elf.machine : s.arch}: ENTROPY=${entropy.overallEntropy}/8.0 PIE=${String(elfHard?.pie ?? 'N/A')} NX=${String(elfHard?.nxStack ?? 'N/A')}`,
+          crashId: fwCrash.id,
+          summary: `Attached firmware v${fw.record.version} shows ${sinks.length} unsafe sink indicator(s), ${unsanitizedTaintPaths} unsanitized taint path(s), and ${secrets.length} secret hit(s).`,
+        });
+      }
+    }
+  }
 
   for (const vec of selected) {
     try {
@@ -262,6 +338,7 @@ router.post('/sessions/:id/fuzz-zero-day', requireAuth, requireAttestation, asyn
     status: s.status,
     testedPayloads: selected.length,
     anomalies,
+    firmwareTelemetry,
     snapshotsCount: s.snapshots.length,
     crashesCount: s.crashes.length,
   });

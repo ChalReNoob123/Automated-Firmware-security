@@ -42,8 +42,22 @@ export default function EmulatorPanel() {
   const [firmwares, setFirmwares] = useState<{ id: string; version: string; bytes: number; sha256: string; deviceId?: string | null }[]>([]);
   const [firmwareId, setFirmwareId] = useState('');
   const [input, setInput] = useState('');
+  const [customPayload, setCustomPayload] = useState('');
   const [replayOut, setReplayOut] = useState('');
   const [fuzzAnomalies, setFuzzAnomalies] = useState<{ vector: string; payload: string; severity: string; registerHint: string; crashId: string; summary: string }[]>([]);
+  const [fwTelemetry, setFwTelemetry] = useState<{
+    version: string;
+    elfValid: boolean;
+    machine: string | null;
+    pie: boolean | null;
+    nxStack: boolean | null;
+    relro: boolean | null;
+    overallEntropy: number;
+    sinksMatched: number;
+    unsanitizedTaintPaths: number;
+    exploitableConstraints: number;
+    secretsFound: number;
+  } | null>(null);
   const [huntBanner, setHuntBanner] = useState('');
   const [fuzzBusy, setFuzzBusy] = useState(false);
   const [origin, setOrigin] = useState(''); // finding id when the replay was deep-linked
@@ -231,17 +245,18 @@ export default function EmulatorPanel() {
     const r = (await call(`/v1/emulator/sessions/${session.id}/replay`, 'POST', { snapshotId })) as { match: boolean; detail: string };
     setReplayOut(`${snapshotId}: ${r.match ? 'MATCH ✓' : 'DIVERGED ✗'} — ${r.detail}`);
   };
-  const fuzzZeroDay = async (vector: 'all' | 'stack-overflow' | 'format-string' | 'heap-uaf' | 'auth-bypass') => {
+  const fuzzZeroDay = async (vector: 'all' | 'stack-overflow' | 'format-string' | 'heap-uaf' | 'auth-bypass', custom?: string) => {
     if (!session) return;
     setFuzzBusy(true);
     try {
       const out = (await call(
         `/v1/emulator/sessions/${session.id}/fuzz-zero-day`,
         'POST',
-        { vector },
+        { vector, ...(custom?.trim() ? { customPayload: custom.trim() } : {}) },
         true,
-      )) as { anomalies?: typeof fuzzAnomalies };
+      )) as { anomalies?: typeof fuzzAnomalies; firmwareTelemetry?: typeof fwTelemetry };
       setFuzzAnomalies(out.anomalies ?? []);
+      setFwTelemetry(out.firmwareTelemetry ?? null);
       await refresh();
     } finally {
       setFuzzBusy(false);
@@ -278,7 +293,18 @@ export default function EmulatorPanel() {
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14, alignItems: 'center' }}>
         <SessionChip signedIn={signedIn} cta="Sign in to boot twins" />
         <AttestField att={att} onChange={setAtt} />
-        <select className="sf-input" value={deviceId} onChange={(e) => setDeviceId(e.target.value)} aria-label="target device" style={{ maxWidth: 220 }}>
+        <select
+          className="sf-input"
+          value={deviceId}
+          onChange={(e) => {
+            const id = e.target.value;
+            setDeviceId(id);
+            const matchedFw = firmwares.find((f) => f.deviceId === id)?.id;
+            if (matchedFw) setFirmwareId(matchedFw);
+          }}
+          aria-label="target device"
+          style={{ maxWidth: 220 }}
+        >
           <option value="">{devices.length ? 'Select target device…' : 'No org devices yet'}</option>
           {devices.map((d) => (
             <option key={d.id} value={d.id}>{d.name} ({d.transport})</option>
@@ -308,6 +334,12 @@ export default function EmulatorPanel() {
           Boot twin
         </button>
         <button className="sf-btn" onClick={refresh} disabled={!session}>Refresh</button>
+        {deviceId && (
+          <>
+            <a className="sf-btn" href={`/attacks?deviceId=${encodeURIComponent(deviceId)}`} style={{ fontSize: 12 }}>Attack Sim →</a>
+            <a className="sf-btn" href={`/lab?deviceId=${encodeURIComponent(deviceId)}`} style={{ fontSize: 12 }}>Device Lab →</a>
+          </>
+        )}
       </div>
       {err && <p role="alert" style={{ color: '#f87171', fontSize: 13 }}>{err}</p>}
       {!session && signedIn === false && (
@@ -426,6 +458,36 @@ export default function EmulatorPanel() {
               {fuzzBusy ? 'Scanning…' : 'Promote to Zero-Day Hunter →'}
             </button>
           </div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <input
+              className="sf-input"
+              placeholder="Custom zero-day boundary fuzz input (e.g. IPC_MSG LEN=9999)"
+              value={customPayload}
+              onChange={(e) => setCustomPayload(e.target.value)}
+              style={{ flex: '1 1 260px', fontSize: 12 }}
+            />
+            <button
+              type="button"
+              className="sf-btn"
+              disabled={fuzzBusy || !customPayload.trim()}
+              style={{ fontSize: 11.5 }}
+              onClick={() => void fuzzZeroDay('stack-overflow', customPayload)}
+            >
+              Inject Custom Probe
+            </button>
+          </div>
+          {fwTelemetry && (
+            <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 12, padding: 12, marginTop: 10, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <strong style={{ color: '#67e8f9', fontSize: 11.5 }}>ATTACHED IMAGE v{fwTelemetry.version}</strong>
+              <Badge tone={fwTelemetry.pie ? 'green' : 'rose'}>PIE: {fwTelemetry.pie === null ? 'N/A' : fwTelemetry.pie ? 'ON' : 'OFF'}</Badge>
+              <Badge tone={fwTelemetry.nxStack ? 'green' : 'rose'}>NX: {fwTelemetry.nxStack === null ? 'N/A' : fwTelemetry.nxStack ? 'ON' : 'OFF'}</Badge>
+              <Badge tone={fwTelemetry.relro ? 'green' : 'amber'}>RELRO: {fwTelemetry.relro === null ? 'N/A' : fwTelemetry.relro ? 'FULL' : 'OFF'}</Badge>
+              <Badge tone="cyan">Entropy {fwTelemetry.overallEntropy}/8.0</Badge>
+              <Badge tone={fwTelemetry.sinksMatched > 0 ? 'rose' : 'gray'}>Sinks {fwTelemetry.sinksMatched}</Badge>
+              <Badge tone={fwTelemetry.unsanitizedTaintPaths > 0 ? 'rose' : 'gray'}>Unsanitized Taint {fwTelemetry.unsanitizedTaintPaths}</Badge>
+              <Badge tone={fwTelemetry.exploitableConstraints > 0 ? 'rose' : 'gray'}>Symbolic Hits {fwTelemetry.exploitableConstraints}</Badge>
+            </div>
+          )}
           {huntBanner && (
             <p style={{ color: '#6ee7b7', fontSize: 12.5, margin: '8px 0 0' }}>
               {huntBanner}{' '}
