@@ -247,6 +247,15 @@ test('crash boundaries, zero-alloc fluid baking, and clean 2D backdrops are acti
   assert.match(atkScenarios, /jtag-debug-unlock/);
   assert.match(usbSrc, /\/v1\/ops\/zero-day\/fleet/);
   assert.match(usbSrc, /Sweep Fleet/);
+  assert.match(usbSrc, /\/reports\?deviceId=/);
+
+  const reportsSrc = readFileSync(join(appRoot, 'reports', 'Reports.tsx'), 'utf8');
+  assert.match(reportsSrc, /\/v1\/ops\/reports\/dossier/);
+  assert.match(reportsSrc, /CONFIRMED CVEs/);
+  assert.match(reportsSrc, /EXECUTED TESTS/);
+  assert.match(reportsSrc, /CycloneDX VEX 1\.5/);
+  assert.match(atkRunner, /\/v1\/ops\/device-tests\/record/);
+  assert.match(labFullSrc, /\/v1\/ops\/device-tests\/record/);
 
   const twin3d = readFileSync(join(appRoot, 'components', 'HardwareTwin3DCanvas.tsx'), 'utf8');
   assert.match(twin3d, /\{!hybridOverlay && renderedModel\}/);

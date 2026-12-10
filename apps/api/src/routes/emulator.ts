@@ -4,6 +4,7 @@ import { requireAuth } from '../middleware/rbac.js';
 import { requireAttestation } from './devices.js';
 import { audit } from '../db.js';
 import { getFirmware, getSessionDoc, putSession } from '../store.js';
+import { correlateCveSignals, recordDeviceTestEvent } from '../services/deviceAssurance.js';
 import {
   analyzeEntropy,
   bootDeadlineFrom,
@@ -61,6 +62,21 @@ const loadSession = async (orgId: string, id: string) => {
 // sessions are addressed by id from pipeline runs, never enumerated.
 const orgOf = (req: Request) => (req as unknown as { user?: { org?: string } }).user?.org ?? '';
 const subOf = (req: Request) => (req as unknown as { user?: { sub?: string } }).user?.sub ?? '';
+const sessionDeviceMap = new Map<string, string>();
+const bindSessionDevice = (orgId: string, sessionId: string, deviceId?: string) => {
+  if (!deviceId) return;
+  if (sessionDeviceMap.size > 1000) sessionDeviceMap.clear();
+  sessionDeviceMap.set(`${orgId}:${sessionId}`, deviceId);
+};
+const resolveSessionDevice = async (orgId: string, s: Session): Promise<string | null> => {
+  const mapped = sessionDeviceMap.get(`${orgId}:${s.id}`);
+  if (mapped) return mapped;
+  if (s.image?.firmwareId) {
+    const fw = await getFirmware(s.image.firmwareId, orgId);
+    if (fw?.record.device_id) return fw.record.device_id;
+  }
+  return null;
+};
 const paramId = (req: Request) => {
   const id = req.params.id as string | string[] | undefined;
   return Array.isArray(id) ? id[0] : (id ?? '');
@@ -75,6 +91,7 @@ const createSchema = z.object({
   memoryMb: z.number().int().min(64).max(8192).default(256),
   kernelArgs: z.string().max(512).optional(),
   firmwareId: z.string().min(1).max(64).optional(),
+  deviceId: z.string().min(1).max(64).optional(),
 });
 
 // POST /v1/emulator/sessions — boot a twin. Gated: testing needs logged authorization.
@@ -110,6 +127,7 @@ router.post('/sessions', requireAuth, requireAttestation, async (req, res) => {
   });
 
   const org = orgOf(req);
+  bindSessionDevice(org, s.id, p.data.deviceId ?? (p.data.firmwareId ? (await getFirmware(p.data.firmwareId, org))?.record.device_id ?? undefined : undefined));
   const launching = !!image && willLaunch(s);
 
   if (launching && image) {
@@ -332,6 +350,30 @@ router.post('/sessions/:id/fuzz-zero-day', requireAuth, requireAttestation, asyn
 
   await sessions.set(orgOf(req), s);
   await auditEmu(req, 'emulator_zero_day_fuzz');
+
+  const combinedText = [
+    ...anomalies.map((a) => `${a.vector} ${a.summary} ${a.payload} ${a.registerHint}`),
+    firmwareTelemetry ? `sinks=${firmwareTelemetry.sinksMatched} pie=${String(firmwareTelemetry.pie)} nx=${String(firmwareTelemetry.nxStack)} relro=${String(firmwareTelemetry.relro)}` : '',
+  ].join('\n');
+  const cvesConfirmed = correlateCveSignals({ signalsText: combinedText });
+  const attachedDevId = await resolveSessionDevice(orgOf(req), s);
+  if (attachedDevId) {
+    await recordDeviceTestEvent({
+      orgId: orgOf(req),
+      deviceId: attachedDevId,
+      firmwareId: s.image?.firmwareId ?? null,
+      sessionId: s.id,
+      kind: 'emulator-fuzz',
+      name: `Emulator Zero-Day Boundary Fuzzer (${p.data.vector})`,
+      verdict: `${anomalies.length} anomaly trace(s) across ${selected.length} fuzz vector(s)`,
+      severity: anomalies.some((a) => a.severity === 'critical') ? 'critical' : 'high',
+      cvss: cvesConfirmed[0]?.cvss ?? 8.4,
+      steps: selected.map((v) => `${v.id}: ${v.payload}`),
+      cvesConfirmed,
+      metrics: { testedPayloads: selected.length, crashesCount: s.crashes.length, ...(firmwareTelemetry ? { firmwareTelemetry } : {}) },
+    });
+  }
+
   res.json({
     sessionId: s.id,
     arch: s.arch,
@@ -339,6 +381,7 @@ router.post('/sessions/:id/fuzz-zero-day', requireAuth, requireAttestation, asyn
     testedPayloads: selected.length,
     anomalies,
     firmwareTelemetry,
+    cvesConfirmed,
     snapshotsCount: s.snapshots.length,
     crashesCount: s.crashes.length,
   });

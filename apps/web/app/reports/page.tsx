@@ -8,9 +8,9 @@ export default function ReportsPage() {
       <ReportsCanvas />
       <main className="sf-page" style={{ maxWidth: 1100 }}>
         <PageHeader
-          eyebrow="SENTINELFORGE v3 · EVIDENCE OUT"
+          eyebrow="SENTINELFORGE v3 · EVIDENCE & CVE ASSURANCE"
           title="Export the verdict."
-          sub="Markdown narrative for humans, JSON for pipelines, CycloneDX VEX for your vulnerability management — every finding with its confidence and repro ref."
+          sub="Confirmed CVEs, zero-day validation tests, attack simulator kill-chains, Markdown narratives, JSON, and CycloneDX VEX 1.5 — scoped per device or full fleet."
         />
         <div style={{ marginTop: 8 }}>
           <Reports />

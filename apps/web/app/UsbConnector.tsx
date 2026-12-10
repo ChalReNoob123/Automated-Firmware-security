@@ -70,6 +70,7 @@ type QuickHuntHit = {
   taintPaths?: { source: string; sink: string; path: string[]; sanitized: boolean }[];
   protocolHits?: { protocol: string; execs: number; findings: number }[];
   killChainStages?: { stage: string; vector: string; confidence: string; severity: string; cvssV4: number }[];
+  confirmedCves?: { cveId: string; cwe: string; matchKind: string; confirmedZeroDay: boolean }[];
   keyStorage?: { storage: string; detail: string } | null;
   candidates: { id: string; findingId?: string; title: string; severity: string; cvssV4: number }[];
 };
@@ -764,6 +765,9 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
                       <a href={`/attacks?deviceId=${encodeURIComponent(d.id)}`} className="sf-btn" style={{ padding: '4px 9px', fontSize: 11 }}>
                         Attack Sim →
                       </a>
+                      <a href={`/reports?deviceId=${encodeURIComponent(d.id)}`} className="sf-btn" style={{ padding: '4px 9px', fontSize: 11 }}>
+                        Report →
+                      </a>
                     </div>
                   </div>
                   {hunt && (
@@ -773,6 +777,9 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
                           {hunt.candidates.length} Zero-Day Hit(s)
                         </Badge>
                         <span style={{ color: '#cbd5e1' }}>Risk {hunt.riskScore}/100</span>
+                        {hunt.confirmedCves && hunt.confirmedCves.slice(0, 2).map((c) => (
+                          <Badge key={c.cveId} tone="cyan">{c.cveId}</Badge>
+                        ))}
                         {hunt.taintPaths && hunt.taintPaths.length > 0 && (
                           <Badge tone={hunt.taintPaths.some((t) => !t.sanitized) ? 'rose' : 'cyan'}>
                             {hunt.taintPaths.filter((t) => !t.sanitized).length} Unsanitized Taint

@@ -94,6 +94,7 @@ type ZeroDayReport = {
   debugIndicators?: { label: string; detail: string }[];
   keyStorage?: { storage: string; detail: string } | null;
   killChainStages?: { stage: string; vector: string; confidence: string; severity: string; cvssV4: number }[];
+  confirmedCves?: { cveId: string; cwe: string; matchKind: string; confirmedZeroDay: boolean; cvss: number; title: string; verificationTest: string }[];
   candidates: ZeroDayCandidate[];
 };
 
@@ -390,6 +391,23 @@ export default function AndroidLab() {
     setBehaviors((prev) => [{ at: ts, op, transport: tr.toUpperCase(), verdict, detail }, ...prev.slice(0, 11)]);
     await runAdb(cmd);
     setLogs((prev) => [...prev.slice(-280), `${ts} behavior_lab: I: [${op}] ${detail}`]);
+    if (deviceId) {
+      void apiFetch('/v1/ops/device-tests/record', {
+        method: 'POST',
+        body: JSON.stringify({
+          deviceId,
+          ...(firmwareId ? { firmwareId } : {}),
+          ...(twin ? { sessionId: twin.id } : {}),
+          kind: 'device-lab',
+          name: `Device Lab Behavior Probe (${op})`,
+          verdict: `${verdict} — ${detail}`,
+          severity: verdict === 'HARDENED' || verdict === 'ENCRYPTED-LINK' || verdict === 'BOUND-CHECKED' ? 'info' : 'high',
+          cvss: verdict === 'PRIV-ESCALATION-RISK' || verdict === 'EXPOSURE-FLAG' ? 8.1 : 3.2,
+          steps: [`Command: ${cmd}`, `Transport: ${tr.toUpperCase()}`, detail],
+          signalsText: `${op} ${cmd} ${verdict} ${detail}`,
+        }),
+      }).catch(() => {});
+    }
   };
 
   const powerOn = () => {
@@ -416,6 +434,7 @@ export default function AndroidLab() {
         memoryMb: profile.memoryMb,
       };
       if (firmwareId) payload.firmwareId = firmwareId;
+      if (deviceId) payload.deviceId = deviceId;
       const r = await apiFetch('/v1/emulator/sessions', {
         method: 'POST',
         headers: { 'x-attestation-id': attId },
@@ -1210,6 +1229,11 @@ export default function AndroidLab() {
                   Attack Simulator →
                 </a>
               )}
+              {deviceId && (
+                <a className="sf-btn" href={`/reports?deviceId=${encodeURIComponent(deviceId)}`}>
+                  CVE &amp; Dossier Report →
+                </a>
+              )}
             </div>
 
             {behaviors.length > 0 && (
@@ -1388,6 +1412,21 @@ export default function AndroidLab() {
                           Key Storage: <Code>{zdReport.keyStorage.storage}</Code> ({zdReport.keyStorage.detail})
                         </div>
                       )}
+                    </div>
+                  )}
+                  {zdReport.confirmedCves && zdReport.confirmedCves.length > 0 && (
+                    <div className="sf-hw-card">
+                      <b style={{ color: '#67e8f9', fontSize: 12 }}>Confirmed CVE &amp; CWE Benchmarks</b>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                        {zdReport.confirmedCves.map((c) => (
+                          <Badge key={c.cveId} tone={c.matchKind === 'sbom-direct' ? 'rose' : 'cyan'}>
+                            {c.cveId} · {c.cwe}
+                          </Badge>
+                        ))}
+                      </div>
+                      <a href={deviceId ? `/reports?deviceId=${encodeURIComponent(deviceId)}` : '/reports'} style={{ fontSize: 11, color: '#a5f3fc', marginTop: 5 }}>
+                        Open Full CVE Confirmation Report →
+                      </a>
                     </div>
                   )}
                 </div>

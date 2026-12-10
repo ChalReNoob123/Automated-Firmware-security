@@ -38,6 +38,7 @@ import { getSecurityTelemetry } from '../middleware/security.js';
 import { requireAttestation } from './devices.js';
 import { createFinding, getFirmware, listDevices, listFindings, listFirmware } from '../store.js';
 import { getWatchdogIncidentsAsync, runWatchdogCheck } from '../services/watchdog.js';
+import { correlateCveSignals, listDeviceTestEvents, recordDeviceTestEvent } from '../services/deviceAssurance.js';
 
 const router = Router();
 
@@ -166,13 +167,30 @@ router.post('/pentest/run', requireAuth, requirePerm('scan:run'), requireAttesta
     secureBootEnabled: p.data.secureBootEnabled,
     flows: p.data.flows as NetworkFlowSample[] | undefined,
   });
+  const pentestCves = correlateCveSignals({
+    signalsText: report.checks.filter((c) => c.status !== 'pass').map((c) => `${c.vector} ${c.detail}`).join('\n'),
+  });
+  await recordDeviceTestEvent({
+    orgId: u.org,
+    deviceId: dev.id,
+    firmwareId: null,
+    sessionId: null,
+    kind: 'endpoint-audit',
+    name: `Endpoint Security Audit (${dev.transport.toUpperCase()})`,
+    verdict: `${report.overallPosture} · ${report.checks.filter((c) => c.status === 'fail').length} failed checks`,
+    severity: report.overallPosture === 'critical-exposure' ? 'critical' : report.overallPosture === 'needs-remediation' ? 'high' : 'info',
+    cvss: pentestCves[0]?.cvss ?? (report.overallPosture === 'critical-exposure' ? 8.6 : 5.4),
+    steps: report.checks.map((c) => `[${c.status.toUpperCase()}] ${c.vector}: ${c.detail}`),
+    cvesConfirmed: pentestCves,
+    metrics: { trafficRiskScore: report.trafficRiskScore, protocolFindingsCount: report.protocolFindingsCount },
+  });
   await audit(report.overallPosture === 'critical-exposure' ? 'pentest_exposure_critical' : 'pentest_audit_completed', {
     userId: u.sub,
     orgId: u.org,
     targetId: dev.id,
     ip: req.ip,
   });
-  res.json(report);
+  res.json({ ...report, confirmedCves: pentestCves });
 });
 
 type ZeroDayCategory = 'memory-corruption' | 'auth-bypass' | 'crypto-entropy' | 'protocol-fuzz';
@@ -240,6 +258,8 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
   let taintPaths: { source: string; sink: string; path: string[]; sanitized: boolean }[] = [];
   let debugIndicators: ReturnType<typeof probeDebugInterfaces> = [];
   let keyStorage: ReturnType<typeof classifyKeyStorage> | null = null;
+  let sbomText = '';
+  let carvedContainers: ReturnType<typeof detectContainers> = [];
 
   const probeExtra = p.data.probeText?.trim() ?? '';
   if (fw || probeExtra.length > 0) {
@@ -247,10 +267,12 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
     const textSample =
       (fw ? extractStrings(data) + '\n' + Buffer.from(data.slice(0, 262_144)).toString('latin1') : '') +
       (probeExtra ? '\n' + probeExtra : '');
+    sbomText = textSample;
     const elf = fw ? parseElf(data) : ({ valid: false, reason: 'probe-only' } as const);
     const elfHard = elf.valid ? inspectElfHardening(data) : null;
     const entropy = analyzeEntropy(data);
     const containers = fw ? detectContainers(data) : [];
+    carvedContainers = containers;
     const sinks = scanSinks(textSample);
     binaryProfile = analyzeBinaryIntelligence({ text: textSample, elf, hardening: elfHard, entropy, sinks });
     const cg = inferCallGraphFromStrings(textSample);
@@ -483,6 +505,16 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
 
   await audit('zero_day_hunt_completed', { userId: u.sub, orgId: u.org, targetId: dev.id, ip: req.ip });
 
+  const confirmedCves = correlateCveSignals({
+    sbomText,
+    containers: carvedContainers,
+    signalsText: [
+      ...filtered.map((c) => `${c.title} ${c.emb3d} ${c.evidence}`),
+      ...taintPaths.map((t) => `${t.source} ${t.sink}`),
+      probeExtra,
+    ].join('\n'),
+  });
+
   const stageMap: Record<ZeroDayCategory, string> = {
     'protocol-fuzz': 'Initial Access · Wireless / Bus Protocol',
     'auth-bypass': 'Privilege Escalation · Auth & Debug Boundary',
@@ -497,13 +529,31 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
     cvssV4: c.cvssV4,
   }));
 
+  const huntId = `hunt-${randomUUID().slice(0, 8)}`;
+  const riskScore = Math.min(100, Math.max(endpoint.trafficRiskScore, binaryProfile?.attackSurfaceScore ?? 0, filtered.length ? 54 : 18));
+
+  await recordDeviceTestEvent({
+    orgId: u.org,
+    deviceId: dev.id,
+    firmwareId: fw?.record.id ?? null,
+    sessionId: null,
+    kind: 'zero-day-hunt',
+    name: `Zero-Day Multi-Engine Hunt (${p.data.focus})`,
+    verdict: `${filtered.length} zero-day candidate(s) · ${confirmedCves.length} CVE confirmation(s) · risk ${riskScore}/100`,
+    severity: filtered.some((c) => c.severity === 'critical') ? 'critical' : filtered.length > 0 ? 'high' : 'info',
+    cvss: Math.max(...filtered.map((c) => c.cvssV4), confirmedCves[0]?.cvss ?? 0, 0),
+    steps: filtered.map((c) => `[${c.severity.toUpperCase()}] ${c.title} — ${c.evidence}`),
+    cvesConfirmed: confirmedCves,
+    metrics: { huntId, posture: endpoint.overallPosture, riskScore, taintCount: taintPaths.length, protocolHitsCount: protocolHits.length },
+  });
+
   res.json({
-    huntId: `hunt-${randomUUID().slice(0, 8)}`,
+    huntId,
     scannedAt: new Date().toISOString(),
     device: { id: dev.id, name: dev.name, transport: dev.transport, fingerprint: dev.fingerprint ?? null },
     firmware: fw ? { id: fw.record.id, version: fw.record.version, sha256: fw.record.sha256, bytes: fw.record.bytes } : null,
     posture: endpoint.overallPosture,
-    riskScore: Math.min(100, Math.max(endpoint.trafficRiskScore, binaryProfile?.attackSurfaceScore ?? 0, filtered.length ? 54 : 18)),
+    riskScore,
     persistedFindingsCount: persistedCount,
     binaryMatrix,
     taintPaths,
@@ -511,7 +561,159 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
     debugIndicators,
     keyStorage,
     killChainStages,
+    confirmedCves,
     candidates: filtered,
+  });
+});
+
+// Record an executed Attack Simulator scenario or Device Lab hardware behavior test on an org device
+router.post('/device-tests/record', requireAuth, requirePerm('scan:run'), async (req, res) => {
+  const p = z
+    .object({
+      deviceId: z.string().min(1).max(64),
+      firmwareId: z.string().max(64).optional(),
+      sessionId: z.string().max(64).optional(),
+      kind: z.enum(['attack-sim', 'device-lab', 'emulator-fuzz']),
+      name: z.string().min(2).max(180),
+      verdict: z.string().min(2).max(400),
+      severity: z.enum(['critical', 'high', 'medium', 'info']).default('high'),
+      cvss: z.number().min(0).max(10).default(7.5),
+      steps: z.array(z.string().max(400)).max(50).default([]),
+      signalsText: z.string().max(8000).optional(),
+    })
+    .safeParse(req.body);
+  if (!p.success) return res.status(400).json({ error: p.error.issues[0]?.message ?? 'invalid test event' });
+
+  const u = userOf(req);
+  const devices = await listDevices(u.org);
+  const dev = devices.find((d) => d.id === p.data.deviceId);
+  if (!dev) return res.status(404).json({ error: 'device not found in your org' });
+
+  const cvesConfirmed = correlateCveSignals({
+    signalsText: [p.data.name, p.data.verdict, ...p.data.steps, p.data.signalsText ?? ''].join('\n'),
+  });
+
+  const saved = await recordDeviceTestEvent({
+    orgId: u.org,
+    deviceId: dev.id,
+    firmwareId: p.data.firmwareId ?? null,
+    sessionId: p.data.sessionId ?? null,
+    kind: p.data.kind,
+    name: p.data.name,
+    verdict: p.data.verdict,
+    severity: p.data.severity,
+    cvss: p.data.cvss,
+    steps: p.data.steps,
+    cvesConfirmed,
+    metrics: {},
+  });
+
+  await audit('device_test_recorded', { userId: u.sub, orgId: u.org, targetId: dev.id, ip: req.ip });
+  res.status(201).json(saved);
+});
+
+// Unified Assurance & CVE Confirmation Dossier for Reports (/reports)
+router.get('/reports/dossier', requireAuth, async (req, res) => {
+  const u = userOf(req);
+  const deviceId = typeof req.query.deviceId === 'string' && req.query.deviceId.trim() ? req.query.deviceId.trim() : undefined;
+
+  const [devices, orgFirmware, orgFindings, testEvents, siemChain, watchdogIncidents] = await Promise.all([
+    listDevices(u.org),
+    listFirmware(u.org),
+    listFindings(u.org, { limit: 500 }),
+    listDeviceTestEvents(u.org, deviceId, 150),
+    verifyAuditChainAsync(),
+    getWatchdogIncidentsAsync(20),
+  ]);
+
+  const selectedDevice = deviceId ? devices.find((d) => d.id === deviceId) ?? null : null;
+  if (deviceId && !selectedDevice) return res.status(404).json({ error: 'device not found in your org' });
+
+  const deviceFwIds = selectedDevice
+    ? new Set(orgFirmware.filter((f) => f.device_id === selectedDevice.id).map((f) => f.id))
+    : null;
+
+  const scopedFindings = selectedDevice
+    ? orgFindings.filter(
+        (f) =>
+          (f.firmware_id && deviceFwIds?.has(f.firmware_id)) ||
+          f.title.toLowerCase().includes(selectedDevice.name.toLowerCase()),
+      )
+    : orgFindings;
+
+  // Correlate CVE benchmarks across every finding + executed test/attack
+  const cveIndex = new Map<
+    string,
+    {
+      cveId: string;
+      cwe: string;
+      matchKind: 'sbom-direct' | 'cwe-precedent';
+      confirmedZeroDay: boolean;
+      cvss: number;
+      title: string;
+      verificationTest: string;
+      summary: string;
+      linkedFindingIds: string[];
+      linkedTestIds: string[];
+    }
+  >();
+
+  const registerCve = (
+    c: ReturnType<typeof correlateCveSignals>[number],
+    opts: { findingId?: string; testId?: string },
+  ) => {
+    const existing = cveIndex.get(c.cveId);
+    if (!existing) {
+      cveIndex.set(c.cveId, {
+        ...c,
+        linkedFindingIds: opts.findingId ? [opts.findingId] : [],
+        linkedTestIds: opts.testId ? [opts.testId] : [],
+      });
+    } else {
+      if (opts.findingId && !existing.linkedFindingIds.includes(opts.findingId)) existing.linkedFindingIds.push(opts.findingId);
+      if (opts.testId && !existing.linkedTestIds.includes(opts.testId)) existing.linkedTestIds.push(opts.testId);
+      if (c.matchKind === 'sbom-direct') existing.matchKind = 'sbom-direct';
+    }
+  };
+
+  const annotatedFindings = scopedFindings.map((f) => {
+    const correlated = correlateCveSignals({
+      signalsText: `${f.title}\n${f.emb3d ?? ''}\n${f.why_flagged ?? ''}`,
+    });
+    for (const c of correlated) registerCve(c, { findingId: f.id });
+    return {
+      ...f,
+      cves: correlated.map((c) => ({ cveId: c.cveId, cwe: c.cwe, matchKind: c.matchKind, confirmedZeroDay: c.confirmedZeroDay })),
+    };
+  });
+
+  for (const evt of testEvents) {
+    for (const c of evt.cvesConfirmed) registerCve(c, { testId: evt.id });
+  }
+
+  const confirmedCves = [...cveIndex.values()].sort((a, b) => b.cvss - a.cvss);
+  const attacksExecuted = testEvents.filter((e) => e.kind === 'attack-sim' || e.kind === 'emulator-fuzz').length;
+
+  res.json({
+    generatedAt: new Date().toISOString(),
+    orgId: u.org,
+    devices: devices.map((d) => ({ id: d.id, name: d.name, transport: d.transport, fingerprint: d.fingerprint })),
+    selectedDevice,
+    summary: {
+      totalFindings: annotatedFindings.length,
+      confirmedZeroDays: annotatedFindings.filter((f) => f.confidence === 'Confirmed').length,
+      totalConfirmedCves: confirmedCves.length,
+      sbomDirectCves: confirmedCves.filter((c) => c.matchKind === 'sbom-direct').length,
+      precedentZeroDayCves: confirmedCves.filter((c) => c.matchKind === 'cwe-precedent').length,
+      testsAndAttacksExecuted: testEvents.length,
+      attacksExecuted,
+      siemChainIntact: siemChain.intact,
+      siemChecked: siemChain.checked,
+      watchdogIncidents: watchdogIncidents.length,
+    },
+    confirmedCves,
+    testsAndAttacks: testEvents,
+    findings: annotatedFindings,
   });
 });
 

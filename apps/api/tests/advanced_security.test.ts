@@ -132,18 +132,20 @@ describe('Advanced+ security hardening controls', () => {
     expect(Array.isArray(huntRes.body.killChainStages)).toBe(true);
     expect(huntRes.body.killChainStages.length).toBeGreaterThanOrEqual(1);
     expect(huntRes.body.keyStorage?.storage).toBeTruthy();
+    expect(Array.isArray(huntRes.body.confirmedCves)).toBe(true);
+    expect(huntRes.body.confirmedCves.length).toBeGreaterThanOrEqual(1);
 
     await api.get('/v1/ops/zero-day/fleet').expect(401);
     const fleetRes = await api.get('/v1/ops/zero-day/fleet').set('Authorization', `Bearer ${token}`).expect(200);
     expect(fleetRes.body.totalDevices).toBeGreaterThanOrEqual(1);
     expect(fleetRes.body.devices[0]?.deviceId).toBe(devRes.body.id);
 
-    // Emulator twin boot + zero-day boundary fuzzing + custom probe payload
+    // Emulator twin boot bound to deviceId + zero-day boundary fuzzing + custom probe payload
     const emuRes = await api
       .post('/v1/emulator/sessions')
       .set('Authorization', `Bearer ${token}`)
       .set('x-attestation-id', attRes.body.id)
-      .send({ arch: 'arm', memoryMb: 256 })
+      .send({ arch: 'arm', memoryMb: 256, deviceId: devRes.body.id })
       .expect(201);
     const fuzzRes = await api
       .post(`/v1/emulator/sessions/${emuRes.body.id}/fuzz-zero-day`)
@@ -153,5 +155,36 @@ describe('Advanced+ security hardening controls', () => {
       .expect(200);
     expect(fuzzRes.body.testedPayloads).toBe(5);
     expect(fuzzRes.body.crashesCount).toBeGreaterThanOrEqual(5);
+    expect(Array.isArray(fuzzRes.body.cvesConfirmed)).toBe(true);
+    expect(fuzzRes.body.cvesConfirmed.length).toBeGreaterThanOrEqual(1);
+
+    // Attack Simulator test ledger recording + Enterprise CVE & Device Report Dossier
+    await api.post('/v1/ops/device-tests/record').send({ deviceId: devRes.body.id, kind: 'attack-sim', name: 'unauth', verdict: 'fail' }).expect(401);
+    const atkRec = await api
+      .post('/v1/ops/device-tests/record')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        deviceId: devRes.body.id,
+        sessionId: emuRes.body.id,
+        kind: 'attack-sim',
+        name: 'BLE GATT auth bypass',
+        verdict: 'Protected GATT write accepted pre-pairing',
+        severity: 'critical',
+        cvss: 8.6,
+        steps: ['gatt list', 'gatt write 0x2a 41414141'],
+      })
+      .expect(201);
+    expect(atkRec.body.cvesConfirmed.length).toBeGreaterThanOrEqual(1);
+
+    await api.get('/v1/ops/reports/dossier').expect(401);
+    const dossierRes = await api
+      .get(`/v1/ops/reports/dossier?deviceId=${encodeURIComponent(devRes.body.id)}`)
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+    expect(dossierRes.body.selectedDevice?.id).toBe(devRes.body.id);
+    expect(dossierRes.body.summary.totalConfirmedCves).toBeGreaterThanOrEqual(1);
+    expect(dossierRes.body.summary.testsAndAttacksExecuted).toBeGreaterThanOrEqual(3);
+    expect(dossierRes.body.testsAndAttacks.some((t: { kind: string }) => t.kind === 'attack-sim')).toBe(true);
+    expect(dossierRes.body.testsAndAttacks.some((t: { kind: string }) => t.kind === 'emulator-fuzz')).toBe(true);
   }, 20_000);
 });
