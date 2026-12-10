@@ -261,9 +261,9 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
   let sbomText = '';
   let carvedContainers: ReturnType<typeof detectContainers> = [];
 
-  const probeExtra = p.data.probeText?.trim() ?? '';
+  const probeExtra = p.data.probeText?.trim().slice(0, 32768) ?? '';
   if (fw || probeExtra.length > 0) {
-    const data = fw?.data ?? Buffer.from(probeExtra, 'utf8');
+    const data = fw?.data ?? Buffer.from(probeExtra.slice(0, 32768), 'utf8');
     const textSample =
       (fw ? extractStrings(data) + '\n' + Buffer.from(data.slice(0, 262_144)).toString('latin1') : '') +
       (probeExtra ? '\n' + probeExtra : '');
