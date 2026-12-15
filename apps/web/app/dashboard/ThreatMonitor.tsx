@@ -2,8 +2,12 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Badge, Card, Empty, glassGlow } from '../components/ui';
+import { SessionChip } from '../components/Gate';
+import SelfScanAndBalancerPanel from '../components/SelfScanAndBalancerPanel';
 import { API_URL, apiFetch, getAccess } from '../lib/auth';
 import { triggerHaptic } from '../lib/xrControls';
+
+export const MAX_SIEM_EVENTS = 60;
 
 type SiemEvent = {
   seq: number;
@@ -38,6 +42,7 @@ const SEV_WEIGHT: Record<SiemEvent['severity'], number> = {
 
 export default function ThreatMonitor() {
   const gradId = `sf-siem-${useId().replace(/:/g, '')}`;
+  const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [events, setEvents] = useState<SiemEvent[]>([]);
   const [chain, setChain] = useState<{ intact: boolean; checked: number } | null>(null);
   const [watchdog, setWatchdog] = useState<WatchdogData | null>(null);
@@ -45,12 +50,18 @@ export default function ThreatMonitor() {
   const [busy, setBusy] = useState(false);
 
   const poll = useCallback(async () => {
+    const tok = await getAccess();
+    if (!tok) {
+      setSignedIn(false);
+      return;
+    }
+    setSignedIn(true);
     const [sr, wr] = await Promise.all([
-      apiFetch('/v1/ops/siem/stream?limit=24').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      apiFetch(`/v1/ops/siem/stream?limit=${MAX_SIEM_EVENTS}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       apiFetch('/v1/ops/watchdog/status').then((r) => (r.ok ? r.json() : null)).catch(() => null),
     ]);
     if (sr) {
-      setEvents((sr.events ?? []) as SiemEvent[]);
+      setEvents(((sr.events ?? []) as SiemEvent[]).slice(0, MAX_SIEM_EVENTS));
       setChain(sr.chain ?? null);
     }
     if (wr) setWatchdog(wr as WatchdogData);
@@ -64,7 +75,13 @@ export default function ThreatMonitor() {
     let ws: WebSocket | null = null;
     let alive = true;
     void getAccess().then((tok) => {
-      if (!alive || !tok || typeof WebSocket === 'undefined' || /vercel\.app/i.test(API_URL)) return;
+      if (!alive) return;
+      if (!tok) {
+        setSignedIn(false);
+        return;
+      }
+      setSignedIn(true);
+      if (typeof WebSocket === 'undefined' || /vercel\.app/i.test(API_URL)) return;
       try {
         const wsBase = API_URL.replace(/^http/i, 'ws');
         ws = new WebSocket(`${wsBase}/v1/ops/ws?token=${encodeURIComponent(tok)}`);
@@ -75,7 +92,7 @@ export default function ThreatMonitor() {
           try {
             const msg = JSON.parse(String(ev.data)) as { type?: string; event?: SiemEvent };
             if (msg.type === 'siem.event' && msg.event) {
-              setEvents((prev) => [msg.event!, ...prev.filter((e) => e.seq !== msg.event!.seq)].slice(0, 24));
+              setEvents((prev) => [msg.event!, ...prev.filter((e) => e.seq !== msg.event!.seq)].slice(0, MAX_SIEM_EVENTS));
               if (msg.event.severity === 'critical') triggerHaptic('alert');
             }
           } catch {
@@ -159,7 +176,7 @@ export default function ThreatMonitor() {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
         <Card style={{ marginTop: 0 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
-            <h3 style={{ margin: 0, fontSize: 13, letterSpacing: 2, color: '#22d3ee' }}>REAL-TIME THREAT STREAM</h3>
+            <h2 style={{ margin: 0, fontSize: 13, letterSpacing: 2, color: '#22d3ee' }}>REAL-TIME THREAT STREAM</h2>
             <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
               <Badge tone={wsLive ? 'cyan' : 'gray'}>{wsLive ? 'WS LIVE' : 'POLLING'}</Badge>
               {chain && (
@@ -195,7 +212,12 @@ export default function ThreatMonitor() {
               )}
             </svg>
           </div>
-          {events.length === 0 ? (
+          {signedIn === false ? (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '12px 4px' }}>
+              <span style={{ fontSize: 12.5, color: '#94a3b8' }}>Sign in to stream live SIEM hash-chain events.</span>
+              <SessionChip signedIn={false} cta="Sign in for SIEM" />
+            </div>
+          ) : events.length === 0 ? (
             <Empty title="No SIEM events yet" hint="Auth, firmware uploads, update verification, and audits stream here automatically." />
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 160, overflowY: 'auto', fontFamily: 'monospace', fontSize: 11.5 }}>
@@ -212,15 +234,20 @@ export default function ThreatMonitor() {
 
         <Card style={{ marginTop: 0 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-            <h3 style={{ margin: 0, fontSize: 13, letterSpacing: 2, color: '#a855f7' }}>24/7 WORKFLOW WATCHDOG</h3>
+            <h2 style={{ margin: 0, fontSize: 13, letterSpacing: 2, color: '#a855f7' }}>24/7 WORKFLOW WATCHDOG</h2>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               {watchdog && <Badge tone={watchdog.healthy ? 'green' : 'rose'}>{watchdog.healthy ? 'HEALTHY' : 'INCIDENT'}</Badge>}
-              <button type="button" className="sf-btn" style={{ fontSize: 11, padding: '5px 10px' }} onClick={() => void runCheck()} disabled={busy}>
+              <button type="button" className="sf-btn" style={{ fontSize: 11, padding: '5px 10px' }} onClick={() => void runCheck()} disabled={busy || signedIn !== true}>
                 {busy ? 'Checking…' : 'Run Diagnostic'}
               </button>
             </div>
           </div>
-          {!watchdog ? (
+          {signedIn === false ? (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '12px 4px' }}>
+              <span style={{ fontSize: 12.5, color: '#94a3b8' }}>Sign in to inspect 24/7 workflow watchdog diagnostics.</span>
+              <SessionChip signedIn={false} cta="Sign in for Watchdog" />
+            </div>
+          ) : !watchdog ? (
             <Empty title="Probing watchdog…" hint="24/7 workflow telemetry loads here." />
           ) : (
             <>
@@ -239,6 +266,8 @@ export default function ThreatMonitor() {
           )}
         </Card>
       </div>
+
+      <SelfScanAndBalancerPanel />
     </div>
   );
 }

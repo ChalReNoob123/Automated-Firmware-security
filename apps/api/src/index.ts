@@ -2,6 +2,7 @@ import dotenv from 'dotenv';
 import { app } from './app.js';
 import { pool } from './db.js';
 import { startWatchdogLoop, stopWatchdogLoop } from './services/watchdog.js';
+import { startSelfScannerLoop, stopSelfScannerLoop } from './services/selfScanner.js';
 import { attachOpsWebSocket } from './ws.js';
 
 dotenv.config();
@@ -10,6 +11,7 @@ const port = Number(process.env.API_PORT ?? 4000);
 const server = app.listen(port, () => {
   console.log(`[sentinelforge-api] listening on :${port}`);
   startWatchdogLoop();
+  startSelfScannerLoop();
 });
 const closeWs = attachOpsWebSocket(server);
 
@@ -21,6 +23,7 @@ const shutdown = async (signal: string) => {
   closing = true;
   console.log(`[sentinelforge-api] ${signal} — draining…`);
   stopWatchdogLoop();
+  stopSelfScannerLoop();
   closeWs();
   server.closeIdleConnections?.();
   server.closeAllConnections?.();

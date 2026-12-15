@@ -1,0 +1,169 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const webRoot = path.resolve(__dirname, '..');
+const appDir = path.join(webRoot, 'app');
+
+const readAppFile = (rel) => fs.readFileSync(path.join(appDir, rel), 'utf8');
+
+const EXPECTED_ROUTES = [
+  '/',
+  '/dashboard',
+  '/intake',
+  '/telemetry',
+  '/devices',
+  '/lab',
+  '/emulator',
+  '/attacks',
+  '/audit',
+  '/radar',
+  '/reports',
+  '/copilot',
+  '/account',
+];
+
+test('helpGuides covers all 13 routes with complete SectionHelpEntry fields and path matching', async () => {
+  const { HELP_GUIDES, getHelpGuideForPath } = await import('../app/lib/helpGuides.ts');
+  assert.equal(HELP_GUIDES.length, 13);
+  const paths = HELP_GUIDES.map((g) => g.path);
+  assert.deepEqual(paths, EXPECTED_ROUTES);
+
+  for (const entry of HELP_GUIDES) {
+    assert.ok(entry.title && entry.title.length >= 3, `Missing title for ${entry.path}`);
+    assert.ok(entry.badge && entry.badge.length >= 2, `Missing badge for ${entry.path}`);
+    assert.ok(entry.purpose && entry.purpose.length >= 20, `Missing purpose for ${entry.path}`);
+    assert.ok(Array.isArray(entry.efficientWorkflow) && entry.efficientWorkflow.length >= 3, `Missing workflow steps for ${entry.path}`);
+    assert.ok(entry.keyInputs && entry.keyInputs.length >= 10, `Missing keyInputs for ${entry.path}`);
+    assert.ok(entry.outputsAndNextStep && entry.outputsAndNextStep.length >= 10, `Missing outputsAndNextStep for ${entry.path}`);
+  }
+
+  assert.equal(getHelpGuideForPath('/telemetry').path, '/telemetry');
+  assert.equal(getHelpGuideForPath('/radar/').path, '/radar');
+  assert.equal(getHelpGuideForPath('/findings/abc-123').path, '/dashboard');
+  assert.equal(getHelpGuideForPath('/unknown-route').path, '/');
+});
+
+test('useFrameTelemetry enforces fixed 120-sample circular buffer, 4Hz updates, visibility reset & null heap fallback', () => {
+  const src = readAppFile('lib/useFrameTelemetry.ts');
+  assert.match(src, /export const MAX_SAMPLES = 120/);
+  assert.match(src, /export const TELEMETRY_CADENCE_MS = 250/);
+  assert.match(src, /new Float64Array\(/);
+  assert.match(src, /getAllCacheStats\(\)/);
+  assert.match(src, /Math\.min\(240,\s*Math\.max\(0,/);
+  assert.match(src, /document\.visibilityState !== 'visible'/);
+  assert.match(src, /lastTs = null/);
+  assert.match(src, /heapUsedMb:\s*null/);
+  assert.match(src, /p50/);
+  assert.match(src, /p95/);
+  assert.match(src, /droppedFrames/);
+  assert.match(src, /9\.5\s*:\s*16\.7/);
+});
+
+test('PerfHud & HelpDrawer meet WCAG 2.2 AA dialog, focus management, and cache flush requirements', () => {
+  const perfHud = readAppFile('components/PerfHud.tsx');
+  assert.match(perfHud, /useFrameTelemetry\(open\)/);
+  assert.match(perfHud, /Browser N\/A/);
+  assert.match(perfHud, /Flush UI Cache/);
+  assert.match(perfHud, /apiCache\.clear\(\)/);
+  assert.match(perfHud, /canvasBakeCache\.clear\(\)/);
+  assert.match(perfHud, /e\.key === 'Escape'/);
+
+  const helpDrawer = readAppFile('components/HelpDrawer.tsx');
+  assert.match(helpDrawer, /role="dialog"/);
+  assert.match(helpDrawer, /aria-modal="true"/);
+  assert.match(helpDrawer, /e\.key === 'Escape'/);
+  assert.match(helpDrawer, /usePathname\(\)/);
+  assert.match(helpDrawer, /startTransition/);
+  assert.match(helpDrawer, /prevFocusRef\.current/);
+  assert.match(helpDrawer, /opener\.focus\(\)/);
+  assert.match(helpDrawer, /Jump to Copilot for Guided Automation/);
+
+  const menuOverlay = readAppFile('MenuOverlay.tsx');
+  assert.match(menuOverlay, /role="dialog"/);
+  assert.match(menuOverlay, /aria-modal="true"/);
+  assert.match(menuOverlay, /e\.key === 'Escape'/);
+  assert.match(menuOverlay, /prevFocusRef\.current/);
+  for (const r of EXPECTED_ROUTES) {
+    assert.ok(menuOverlay.includes(`'${r}'`), `MenuOverlay missing route ${r}`);
+  }
+});
+
+test('Nav, MenuOverlay & RouteCurtain align across all 13 routes and gate /v1/ops/* polling strictly on signedIn + visible', () => {
+  const nav = readAppFile('Nav.tsx');
+  const curtain = readAppFile('RouteCurtain.tsx');
+
+  for (const r of EXPECTED_ROUTES) {
+    assert.ok(nav.includes(`'${r}'`), `Nav missing route ${r}`);
+    assert.ok(curtain.includes(`'${r}'`), `RouteCurtain missing route ${r}`);
+  }
+
+  assert.match(nav, /sf-nav-spine/);
+  assert.match(nav, /sf-nav-module-badge/);
+  assert.match(nav, /HelpDrawer/);
+  assert.match(nav, /PerfHud/);
+  assert.match(nav, /e\.key === '\?'/);
+  assert.match(nav, /e\.key === 'F1'/);
+  assert.match(nav, /if \(!signedIn\)/);
+  assert.match(nav, /document\.visibilityState !== 'visible'/);
+  assert.match(nav, /\/v1\/ops\/load-balancer\/status/);
+  assert.match(nav, /\/v1\/ops\/self-scan\/status/);
+});
+
+test('ProcessBanner supports optional inputsLabel/outputsLabel and is mounted across all 7 newly instrumented views', () => {
+  const banner = readAppFile('components/ProcessBanner.tsx');
+  assert.match(banner, /inputsLabel\?: string/);
+  assert.match(banner, /outputsLabel\?: string/);
+  assert.match(banner, /aria-expanded=\{expanded\}/);
+  assert.match(banner, /aria-controls=\{detailsId\}/);
+
+  const views = [
+    'ProveSection.tsx',
+    'dashboard/Dashboard.tsx',
+    'FirmwareIntake.tsx',
+    'telemetry/page.tsx',
+    'audit/AuditConsole.tsx',
+    'account/AccountClient.tsx',
+    'findings/[id]/FindingDetail.tsx',
+  ];
+
+  for (const view of views) {
+    const src = readAppFile(view);
+    assert.match(src, /import ProcessBanner from/, `${view} must import ProcessBanner`);
+    assert.match(src, /<ProcessBanner|accountProcessBanner|findingBanner/, `${view} must mount ProcessBanner`);
+  }
+
+  const intake = readAppFile('FirmwareIntake.tsx');
+  assert.match(intake, /zeroDayHeuristics/);
+  assert.match(intake, /processTrace/);
+
+  const dash = readAppFile('dashboard/Dashboard.tsx');
+  assert.match(dash, /\/telemetry/);
+  assert.match(dash, /Self-Scanner/);
+});
+
+test('GPU-composited animations, 120fps PageCanvas dt physics, accessibility & print CSS rules are present', () => {
+  const dash = readAppFile('dashboard/Dashboard.tsx');
+  assert.match(dash, /scaleX:\s*0/);
+  assert.match(dash, /scaleX:\s*it\.value\s*\/\s*max/);
+  assert.match(dash, /transformOrigin:\s*'left'/);
+  assert.doesNotMatch(dash, /animate=\{\{\s*width:/);
+
+  const canvas = readAppFile('canvases/PageCanvas.tsx');
+  assert.match(canvas, /useQuality\(\)/);
+  assert.match(canvas, /dtFactor/);
+  assert.match(canvas, /IntersectionObserver/);
+  assert.match(canvas, /visibilitychange/);
+  assert.match(canvas, /quality\.tier === 'ultra' \|\| quality\.tier === 'high'/);
+
+  const css = readAppFile('cinematic.css');
+  assert.match(css, /@media print\s*\{/);
+  assert.match(css, /\.sf-perf-hud/);
+  assert.match(css, /\.sf-help-drawer/);
+  assert.match(css, /content-visibility:\s*auto/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
+  assert.match(css, /\.sf-skip-link/);
+});

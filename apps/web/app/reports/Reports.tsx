@@ -4,13 +4,11 @@ import { motion } from 'framer-motion';
 import { Badge, Card, Code, Empty, glassGlow } from '../components/ui';
 import ProcessBanner from '../components/ProcessBanner';
 import CveVerifyPanel from '../components/CveVerifyPanel';
+import type { LbStatusResponse, SelfScanReport, SelfScanStatusResponse } from '../components/SelfScanAndBalancerPanel';
 import { apiFetch, getAccess } from '../lib/auth';
 import { priority } from '../lib/scoring';
+import { clearSimRuns, getSimRuns, subscribeSimRuns, type SimSessionRun } from '../lib/simSessionStore';
 import { fmtUtcDateTime } from '../lib/time';
-
-// Enterprise Assurance Reports: correlates SBOM N-day CVEs & CWE-precedent
-// zero-day confirmations with full per-device test & attack execution logs,
-// exporting Markdown narrative, raw JSON, CycloneDX VEX 1.5, and Enterprise Audit.
 
 type CveBadgeRef = {
   cveId: string;
@@ -46,6 +44,8 @@ type CveConfirmationRow = {
   summary: string;
   exploitationMechanics?: string;
   remediation?: string;
+  conceptualExploitationSteps?: string[];
+  remediationSteps?: string[];
   existsOnInternet?: boolean | null;
   verificationSource?: string;
   publishedScore?: number | null;
@@ -90,6 +90,10 @@ type DossierResponse = {
   confirmedCves: CveConfirmationRow[];
   testsAndAttacks: DeviceTestRecord[];
   findings: Finding[];
+  platformSecurity?: {
+    selfScan: SelfScanReport | null;
+    loadBalancer: LbStatusResponse | null;
+  };
 };
 
 const KIND_LABEL: Record<DeviceTestRecord['kind'], string> = {
@@ -117,20 +121,43 @@ function escapeMdCell(value: string | null | undefined): string {
     .replace(/\r?\n/g, ' ');
 }
 
-function toMarkdown(
-  findings: Finding[],
-  cves: CveConfirmationRow[],
-  tests: DeviceTestRecord[],
-  selectedDevice: DossierDevice | null,
-): string {
+function toMarkdown(opts: {
+  findings: Finding[];
+  cves: CveConfirmationRow[];
+  tests: DeviceTestRecord[];
+  simRuns: SimSessionRun[];
+  selectedDevice: DossierDevice | null;
+  selfScan: SelfScanReport | null;
+  loadBalancer: LbStatusResponse | null;
+}): string {
+  const { findings, cves, tests, simRuns, selectedDevice, selfScan, loadBalancer } = opts;
   const header = selectedDevice
     ? `# SentinelForge Device Assurance Report — ${selectedDevice.name} (${selectedDevice.transport.toUpperCase()})`
-    : '# SentinelForge Fleet Findings & Zero-Day Assurance Report';
+    : '# SentinelForge Security Findings, Attack Simulation & Assurance Report';
   const lines = [
     header,
-    `_Generated ${fmtUtcDateTime(Date.now())} — ${findings.length} finding(s), ${cves.length} confirmed CVE reference(s), ${tests.length} test/attack run(s)_`,
+    `_Generated ${fmtUtcDateTime(Date.now())} — ${findings.length} finding(s), ${cves.length} confirmed CVE reference(s), ${simRuns.length} terminal simulation batch(es), ${tests.length} backend test/attack run(s)_`,
     '',
   ];
+
+  if (simRuns.length > 0) {
+    lines.push(
+      '## Simulated Attack Findings & Remediations',
+      '| Time | Mode | Scenario | Severity | CWE / CVE | CVSS | Verdict |',
+      '|---|---|---|---|---|---|---|',
+    );
+    for (const run of simRuns) {
+      for (const sc of run.scenarios) {
+        lines.push(
+          `| ${escapeMdCell(fmtUtcDateTime(run.timestamp))} | ${escapeMdCell(run.mode)} | ${escapeMdCell(sc.name)} | ${sc.severity.toUpperCase()} | ${escapeMdCell(`${sc.cwe} / ${sc.cvePrecedent}`)} | ${sc.cvss} | ${escapeMdCell(sc.verdict)} |`,
+        );
+        if (sc.remediationSteps.length > 0) {
+          lines.push(`> **Remediations (${sc.cwe}):** ${sc.remediationSteps.map((r) => r.replace(/\r?\n/g, ' ')).join(' · ')}`);
+        }
+      }
+    }
+    lines.push('');
+  }
 
   if (cves.length > 0) {
     lines.push('## Confirmed CVEs & Zero-Day Benchmarks', '| CVE | CWE | Internet Check | Classification | CVSS | Verified By | Finding / Class |', '|---|---|---|---|---|---|---|');
@@ -147,7 +174,7 @@ function toMarkdown(
   }
 
   if (tests.length > 0) {
-    lines.push('## Executed Tests & Simulated Attacks', '| Time | Module | Test / Scenario | Severity | Verdict | Confirmed CVEs |', '|---|---|---|---|---|---|');
+    lines.push('## Executed Backend Tests & Attested Attacks', '| Time | Module | Test / Scenario | Severity | Verdict | Confirmed CVEs |', '|---|---|---|---|---|---|');
     for (const t of tests) {
       const cvList = t.cvesConfirmed.map((x) => x.cveId).join(', ') || '—';
       lines.push(
@@ -157,18 +184,49 @@ function toMarkdown(
     lines.push('');
   }
 
-  lines.push('## Findings Queue', '| Priority | Confidence | Title | CVEs | Engines | EPSS | Snapshot |', '|---|---|---|---|---|---|---|');
-  for (const f of [...findings].sort((a, b) => priority(b) - priority(a))) {
-    const cv = (f.cves ?? []).map((c) => `${c.cveId} (${c.cwe})`).join(', ') || '—';
-    lines.push(
-      `| ${priority(f)} | ${escapeMdCell(f.confidence)} | ${escapeMdCell(f.title)} | ${escapeMdCell(cv)} | ${escapeMdCell((f.corroborating_engines ?? []).join(', '))} | ${f.epss ?? '—'} | ${escapeMdCell(f.snapshot_ref)} |`,
-    );
-    if (f.why_flagged) lines.push(`> ${String(f.why_flagged).replace(/\r?\n/g, '\n> ')}`);
+  if (selfScan || loadBalancer) {
+    lines.push('## Platform Self-Audit & Load Balancer Summary');
+    if (selfScan) {
+      lines.push(`- **24/7 Self-Scanner Score:** ${selfScan.score}/100 (${selfScan.status.toUpperCase()}) — ${selfScan.checksPassed}/${selfScan.checksRun} checks passed`);
+      lines.push(`- **Self-Audit Process:** ${selfScan.processSummary}`);
+      for (const f of selfScan.findings.slice(0, 8)) {
+        lines.push(`  - [${f.severity.toUpperCase()} / ${f.status.toUpperCase()}] ${f.title}: ${f.evidence} → *Remediation:* ${f.remediation}`);
+      }
+    }
+    if (loadBalancer) {
+      const healthyCount = loadBalancer.nodes.filter((n) => n.status === 'healthy').length;
+      lines.push(`- **Load Balancer:** strategy=\`${loadBalancer.strategy}\`, ${healthyCount}/${loadBalancer.nodes.length} nodes healthy`);
+    }
+    lines.push('');
+  }
+
+  if (findings.length > 0) {
+    lines.push('## Findings Queue', '| Priority | Confidence | Title | CVEs | Engines | EPSS | Snapshot |', '|---|---|---|---|---|---|---|');
+    for (const f of [...findings].sort((a, b) => priority(b) - priority(a))) {
+      const cv = (f.cves ?? []).map((c) => `${c.cveId} (${c.cwe})`).join(', ') || '—';
+      lines.push(
+        `| ${priority(f)} | ${escapeMdCell(f.confidence)} | ${escapeMdCell(f.title)} | ${escapeMdCell(cv)} | ${escapeMdCell((f.corroborating_engines ?? []).join(', '))} | ${f.epss ?? '—'} | ${escapeMdCell(f.snapshot_ref)} |`,
+      );
+      if (f.why_flagged) lines.push(`> ${String(f.why_flagged).replace(/\r?\n/g, '\n> ')}`);
+    }
   }
   return lines.join('\n');
 }
 
-function toVex(findings: Finding[], cves: CveConfirmationRow[], selectedDevice: DossierDevice | null) {
+function toVex(findings: Finding[], cves: CveConfirmationRow[], simRuns: SimSessionRun[], selectedDevice: DossierDevice | null) {
+  const simVulns = simRuns.flatMap((run) =>
+    run.scenarios.map((sc) => ({
+      'bom-ref': `sim-${run.id}-${sc.id}`,
+      id: sc.cvePrecedent,
+      description: `${sc.name} (${sc.cwe}) — ${sc.verdict}`,
+      analysis: {
+        state: 'exploitable',
+        detail: `${run.mode} on ${sc.fixtureTarget} · Remediations: ${sc.remediationSteps.join(' ')}`,
+      },
+      ratings: [{ score: sc.cvss, method: 'CVSSv31' }],
+    })),
+  );
+
   return {
     bomFormat: 'CycloneDX',
     specVersion: '1.5',
@@ -205,6 +263,7 @@ function toVex(findings: Finding[], cves: CveConfirmationRow[], selectedDevice: 
           ...(f.epss !== null && f.epss !== undefined ? [{ score: Math.round(f.epss * 10 * 10) / 10, method: 'EPSS' }] : []),
         ],
       })),
+      ...simVulns,
     ],
   };
 }
@@ -212,6 +271,9 @@ function toVex(findings: Finding[], cves: CveConfirmationRow[], selectedDevice: 
 export default function Reports() {
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [dossier, setDossier] = useState<DossierResponse | null>(null);
+  const [selfScan, setSelfScan] = useState<SelfScanReport | null>(null);
+  const [loadBalancer, setLoadBalancer] = useState<LbStatusResponse | null>(null);
+  const [simRuns, setSimRuns] = useState<SimSessionRun[]>([]);
   const [deviceId, setDeviceId] = useState('');
   const [fallbackFindings, setFallbackFindings] = useState<Finding[]>([]);
   const [loading, setLoading] = useState(false);
@@ -222,8 +284,13 @@ export default function Reports() {
 
   useEffect(() => {
     aliveRef.current = true;
+    setSimRuns(getSimRuns());
+    const unsub = subscribeSimRuns(() => {
+      if (aliveRef.current) setSimRuns(getSimRuns());
+    });
     return () => {
       aliveRef.current = false;
+      unsub();
     };
   }, []);
 
@@ -233,11 +300,29 @@ export default function Reports() {
     setErr('');
     try {
       const q = targetDevId ? `?deviceId=${encodeURIComponent(targetDevId)}` : '';
-      const r = await apiFetch(`/v1/ops/reports/dossier${q}`);
+      const [r, ssRes, lbRes] = await Promise.all([
+        apiFetch(`/v1/ops/reports/dossier${q}`),
+        apiFetch('/v1/ops/self-scan/status').catch(() => null),
+        apiFetch('/v1/ops/load-balancer/status').catch(() => null),
+      ]);
       if (!aliveRef.current || seq !== dossierSeqRef.current) return;
+
+      if (ssRes && ssRes.ok) {
+        const ssJson = (await ssRes.json()) as SelfScanStatusResponse;
+        if (aliveRef.current) setSelfScan(ssJson.lastScan ?? null);
+      }
+      if (lbRes && lbRes.ok) {
+        const lbJson = (await lbRes.json()) as LbStatusResponse;
+        if (aliveRef.current) setLoadBalancer(lbJson);
+      }
+
       if (r.ok) {
         const j = (await r.json()) as DossierResponse;
-        if (aliveRef.current && seq === dossierSeqRef.current) setDossier(j);
+        if (aliveRef.current && seq === dossierSeqRef.current) {
+          setDossier(j);
+          if (j.platformSecurity?.selfScan) setSelfScan(j.platformSecurity.selfScan);
+          if (j.platformSecurity?.loadBalancer) setLoadBalancer(j.platformSecurity.loadBalancer);
+        }
         return;
       }
       const fr = await apiFetch('/v1/findings?limit=500');
@@ -255,6 +340,7 @@ export default function Reports() {
   useEffect(() => {
     (async () => {
       const tok = await getAccess();
+      if (!aliveRef.current) return;
       if (!tok) {
         setSignedIn(false);
         return;
@@ -274,41 +360,71 @@ export default function Reports() {
   const devices = dossier?.devices ?? [];
   const selectedDevice = dossier?.selectedDevice ?? null;
 
-  const suggestedVerifyCves = useMemo(
-    () => cves.map((c) => ({ cveId: c.cveId, cwe: c.cwe, cvss: c.publishedScore ?? c.cvss })),
-    [cves],
-  );
+  const totalSimScenarios = useMemo(() => simRuns.reduce((n, r) => n + r.scenarios.length, 0), [simRuns]);
+  const totalSimulationsCount = (dossier?.summary.testsAndAttacksExecuted ?? 0) + simRuns.length;
 
-  // Filename stamp computed on download click so SSR render never depends on clock date.
+  const suggestedVerifyCves = useMemo(() => {
+    const combined = [
+      ...cves.map((c) => ({ cveId: c.cveId, cwe: c.cwe, cvss: c.publishedScore ?? c.cvss })),
+      ...simRuns.flatMap((r) => r.cves.map((c) => ({ cveId: c.cveId, cwe: c.cwe, cvss: c.cvss }))),
+    ];
+    return combined.filter((c, i, arr) => arr.findIndex((x) => x.cveId === c.cveId) === i);
+  }, [cves, simRuns]);
+
   const stamp = () => new Date().toISOString().slice(0, 10);
+  const hasAnyExportData = findings.length > 0 || cves.length > 0 || tests.length > 0 || simRuns.length > 0;
 
   return (
     <motion.div initial={false} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45 }}>
       <ProcessBanner
         moduleTag="ASSURANCE & CVE REPORT ENGINE"
-        title="Live Internet CVE Verification, Zero-Day Evidence & Audit Exports"
-        summary="Aggregates every finding, firmware SBOM banner match, attack-simulator kill chain, emulator fuzz crash, and device lab probe into one tamper-evident compliance dossier checked online against NVD 2.0 & CIRCL."
-        engines={['NVD 2.0 + CIRCL Live', 'CycloneDX VEX 1.5', 'SIEM Hash Chain', 'Markdown / PDF']}
+        title="Simulated Attack Remediations, Live CVE Verification & Audit Exports"
+        summary="Unites local & attested terminal attack simulations with Postgres findings, online NVD/MITRE/CIRCL CVE verification, SIEM integrity, and 24/7 Self-Scanner posture into portable compliance exports."
+        engines={['Attack Sim Bridge', 'NVD/MITRE/CIRCL', 'CycloneDX VEX 1.5', '24/7 Self-Audit']}
+        inputsLabel="simSessionStore terminal batches, org findings, NVD/CIRCL CVE lookups & self-scan state"
+        outputsLabel="Markdown (.md), Full JSON, CycloneDX VEX 1.5, Enterprise Audit & Print/PDF"
         steps={[
-          { label: 'Device Aggregation', detail: 'Scopes findings, linked firmware artifacts, and attack/fuzz sessions to one device or full fleet.' },
-          { label: 'Internet CVE Check', detail: 'Confirms whether generated CVE/CVSS IDs exist in NVD 2.0 / CIRCL or are novel zero-days.' },
-          { label: 'Threat & Remediation', detail: 'Provides exact CWE exploitation mechanics and compile/protocol patches for every issue.' },
-          { label: 'Portable Export', detail: 'Outputs CycloneDX VEX 1.5, Enterprise Audit Markdown, full JSON dossiers, or print-ready PDFs.' },
+          { label: 'Simulation Continuity', detail: 'Loads recorded terminal simulations immediately from simSessionStore, even before sign-in.' },
+          { label: 'Dossier Enrichment', detail: 'When authenticated, merges Postgres findings, device test records, and 24/7 self-scan telemetry.' },
+          { label: 'Online CVE Check', detail: 'Verifies CVE/CVSS IDs online or supplies conceptual exploitation & remediation for novel zero-days.' },
+          { label: 'Portable Export', detail: 'Outputs Markdown, JSON, CycloneDX VEX 1.5, Enterprise Audit, and print-formatted PDF.' },
         ]}
       />
+
       <Card style={{ marginTop: 0 }}>
-        {signedIn === false ? (
-          <div style={{ textAlign: 'center' }}>
-            <p style={{ color: '#94a3b8' }}>Sign in to export device CVE confirmations, test logs, and findings.</p>
-            <a className="sf-btn sf-btn-accent" href="/login">Sign in</a>
+        {/* Non-blocking sign-in CTA banner when signed out */}
+        {signedIn === false && (
+          <div
+            role="status"
+            className="sf-glass"
+            style={{
+              borderRadius: 12,
+              padding: '12px 14px',
+              marginBottom: 14,
+              borderColor: 'rgba(34,211,238,0.32)',
+              display: 'flex',
+              gap: 12,
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+            }}
+          >
+            <div style={{ fontSize: 12.5, color: '#cbd5e1', lineHeight: 1.5 }}>
+              <strong style={{ color: '#67e8f9' }}>Local Simulation Report Active:</strong> Simulated attack findings and remediations below are ready for Markdown, JSON, and Print/PDF export. Sign in to merge Postgres findings, online NVD/CIRCL CVE checks, and 24/7 Self-Scanner posture.
+            </div>
+            <a className="sf-btn sf-btn-accent" href="/login">
+              Sign in for Full Dossier →
+            </a>
           </div>
-        ) : (
-          <>
-            {/* Device Scope & Export Action Bar */}
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
+        )}
+
+        {/* Scope & Export Action Bar */}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
+          {signedIn === true && (
+            <>
               <select
                 className="sf-input"
-                aria-label="filter report by device"
+                aria-label="Filter report by device"
                 value={deviceId}
                 onChange={(e) => {
                   const next = e.target.value;
@@ -324,228 +440,402 @@ export default function Reports() {
                   </option>
                 ))}
               </select>
-              <button className="sf-btn" disabled={loading} onClick={() => void loadDossier(deviceId)}>
+              <button type="button" className="sf-btn" disabled={loading} onClick={() => void loadDossier(deviceId)}>
                 {loading ? 'Refreshing…' : '⟳ Refresh Dossier'}
               </button>
-              <button
-                className="sf-btn sf-btn-accent"
-                disabled={findings.length === 0 && cves.length === 0 && tests.length === 0}
-                onClick={() => download(`sentinelforge-report-${stamp()}.md`, toMarkdown(findings, cves, tests, selectedDevice), 'text/markdown')}
-              >
-                Markdown (.md)
-              </button>
-              <button
-                className="sf-btn"
-                onClick={() =>
-                  download(
-                    `sentinelforge-dossier-${stamp()}.json`,
-                    JSON.stringify(dossier ?? { findings }, null, 2),
-                    'application/json',
-                  )
+            </>
+          )}
+          <button
+            type="button"
+            className="sf-btn sf-btn-accent"
+            disabled={!hasAnyExportData}
+            onClick={() =>
+              download(
+                `sentinelforge-report-${stamp()}.md`,
+                toMarkdown({ findings, cves, tests, simRuns, selectedDevice, selfScan, loadBalancer }),
+                'text/markdown',
+              )
+            }
+          >
+            Markdown (.md)
+          </button>
+          <button
+            type="button"
+            className="sf-btn"
+            disabled={!hasAnyExportData}
+            onClick={() =>
+              download(
+                `sentinelforge-dossier-${stamp()}.json`,
+                JSON.stringify({ dossier, simRuns, findings, selfScan, loadBalancer }, null, 2),
+                'application/json',
+              )
+            }
+          >
+            Full JSON
+          </button>
+          <button
+            type="button"
+            className="sf-btn"
+            disabled={!hasAnyExportData}
+            onClick={() =>
+              download(
+                `sentinelforge-vex-${stamp()}.json`,
+                JSON.stringify(toVex(findings, cves, simRuns, selectedDevice), null, 2),
+                'application/json',
+              )
+            }
+          >
+            CycloneDX VEX 1.5
+          </button>
+          {signedIn === true && (
+            <button
+              type="button"
+              className="sf-btn"
+              disabled={auditBusy}
+              onClick={async () => {
+                if (auditBusy) return;
+                setAuditBusy(true);
+                setErr('');
+                try {
+                  const [siem, wd] = await Promise.all([
+                    apiFetch('/v1/ops/siem/stream?limit=50').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+                    apiFetch('/v1/ops/watchdog/status').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+                  ]);
+                  if (!aliveRef.current) return;
+                  const summary = [
+                    toMarkdown({ findings, cves, tests, simRuns, selectedDevice, selfScan, loadBalancer }),
+                    '',
+                    '## Enterprise Security & Compliance Telemetry',
+                    `- SIEM Audit Hash Chain: ${siem?.chain?.intact ? `INTACT (${siem.chain.checked} entries)` : 'UNVERIFIED'}`,
+                    `- Watchdog Health: ${wd ? `${wd.healthy ? 'HEALTHY' : 'INCIDENT'} (p95 ${wd.metrics?.p95LatencyMs ?? 0}ms, loop p99 ${wd.metrics?.eventLoopLagP99Ms ?? 0}ms)` : 'N/A'}`,
+                  ].join('\n');
+                  download(`sentinelforge-enterprise-audit-${stamp()}.md`, summary, 'text/markdown');
+                } catch (e) {
+                  if (aliveRef.current) setErr(e instanceof Error ? e.message : String(e));
+                } finally {
+                  if (aliveRef.current) setAuditBusy(false);
                 }
-              >
-                Full JSON
-              </button>
-              <button
-                className="sf-btn"
-                onClick={() =>
-                  download(
-                    `sentinelforge-vex-${stamp()}.json`,
-                    JSON.stringify(toVex(findings, cves, selectedDevice), null, 2),
-                    'application/json',
-                  )
-                }
-              >
-                CycloneDX VEX 1.5
-              </button>
-              <button
-                className="sf-btn"
-                disabled={auditBusy}
-                onClick={async () => {
-                  if (auditBusy) return;
-                  setAuditBusy(true);
-                  setErr('');
-                  try {
-                    const [siem, wd] = await Promise.all([
-                      apiFetch('/v1/ops/siem/stream?limit=50').then((r) => (r.ok ? r.json() : null)).catch(() => null),
-                      apiFetch('/v1/ops/watchdog/status').then((r) => (r.ok ? r.json() : null)).catch(() => null),
-                    ]);
-                    if (!aliveRef.current) return;
-                    const summary = [
-                      toMarkdown(findings, cves, tests, selectedDevice),
-                      '',
-                      '## Enterprise Security & Compliance Telemetry',
-                      `- SIEM Audit Hash Chain: ${siem?.chain?.intact ? `INTACT (${siem.chain.checked} entries)` : 'UNVERIFIED'}`,
-                      `- Watchdog Health: ${wd ? `${wd.healthy ? 'HEALTHY' : 'INCIDENT'} (p95 ${wd.metrics?.p95LatencyMs ?? 0}ms, loop p99 ${wd.metrics?.eventLoopLagP99Ms ?? 0}ms)` : 'N/A'}`,
-                    ].join('\n');
-                    download(`sentinelforge-enterprise-audit-${stamp()}.md`, summary, 'text/markdown');
-                  } catch (e) {
-                    if (aliveRef.current) setErr(e instanceof Error ? e.message : String(e));
-                  } finally {
-                    if (aliveRef.current) setAuditBusy(false);
-                  }
-                }}
-              >
-                {auditBusy ? 'Exporting Audit…' : 'Enterprise Audit (.md)'}
-              </button>
-              <button className="sf-btn" onClick={() => window.print()}>Print / PDF</button>
+              }}
+            >
+              {auditBusy ? 'Exporting Audit…' : 'Enterprise Audit (.md)'}
+            </button>
+          )}
+          <button type="button" className="sf-btn" onClick={() => window.print()}>
+            Print / PDF
+          </button>
+        </div>
+
+        {err && (
+          <p role="alert" style={{ color: '#f87171', fontSize: 13 }}>
+            {err}
+          </p>
+        )}
+
+        {/* Executive Summary KPI Strip */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))', gap: 10, marginBottom: 18 }}>
+          <div className="sf-hw-card">
+            <span style={{ fontSize: 10.5, color: '#94a3b8', letterSpacing: 1 }}>ATTACK SIMULATIONS</span>
+            <strong style={{ fontSize: 20, color: '#c4b5fd' }}>{totalSimulationsCount}</strong>
+            <span style={{ fontSize: 11, color: '#64748b' }}>
+              {simRuns.length} terminal batch(es) · {totalSimScenarios} scenario(s)
+            </span>
+          </div>
+          <div className="sf-hw-card">
+            <span style={{ fontSize: 10.5, color: '#94a3b8', letterSpacing: 1 }}>CONFIRMED ZERO-DAYS</span>
+            <strong style={{ fontSize: 20, color: '#fda4af' }}>{dossier?.summary.confirmedZeroDays ?? 0}</strong>
+            <span style={{ fontSize: 11, color: '#64748b' }}>of {dossier?.summary.totalFindings ?? findings.length} finding(s)</span>
+          </div>
+          <div className="sf-hw-card">
+            <span style={{ fontSize: 10.5, color: '#94a3b8', letterSpacing: 1 }}>CONFIRMED CVEs</span>
+            <strong style={{ fontSize: 20, color: '#67e8f9' }}>
+              {dossier ? dossier.summary.totalConfirmedCves : suggestedVerifyCves.length}
+            </strong>
+            <span style={{ fontSize: 11, color: '#64748b' }}>
+              {dossier
+                ? `${dossier.summary.sbomDirectCves} SBOM · ${dossier.summary.precedentZeroDayCves} CWE Precedent`
+                : 'CWE/CVE simulation precedents'}
+            </span>
+          </div>
+          <div className="sf-hw-card">
+            <span style={{ fontSize: 10.5, color: '#94a3b8', letterSpacing: 1 }}>SELF-SCAN POSTURE</span>
+            <strong
+              style={{
+                fontSize: 20,
+                color: selfScan ? (selfScan.status === 'secure' ? '#6ee7b7' : selfScan.status === 'warnings' ? '#fcd34d' : '#fda4af') : '#94a3b8',
+              }}
+            >
+              {selfScan ? `${selfScan.score}/100` : signedIn ? 'PENDING' : 'SIGN IN'}
+            </strong>
+            <span style={{ fontSize: 11, color: '#64748b' }}>
+              {selfScan ? `${selfScan.status.toUpperCase()} · ${selfScan.checksPassed}/${selfScan.checksRun} passed` : '24/7 platform self-audit'}
+            </span>
+          </div>
+          <div className="sf-hw-card">
+            <span style={{ fontSize: 10.5, color: '#94a3b8', letterSpacing: 1 }}>SIEM HASH CHAIN</span>
+            <strong style={{ fontSize: 20, color: dossier?.summary.siemChainIntact ? '#6ee7b7' : '#94a3b8' }}>
+              {dossier ? (dossier.summary.siemChainIntact ? 'INTACT' : 'ALERT') : 'STANDBY'}
+            </strong>
+            <span style={{ fontSize: 11, color: '#64748b' }}>
+              {dossier ? `${dossier.summary.siemChecked} entries verified` : 'Authenticated telemetry'}
+            </span>
+          </div>
+        </div>
+
+        {/* Section 1: Simulated Attack Findings & Remediations (Always Rendered) */}
+        <section aria-label="Simulated Attack Findings and Remediations" style={{ marginBottom: 20 }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
+            <h2 style={{ margin: 0, fontSize: 14, letterSpacing: 1.3, color: '#c4b5fd' }}>
+              SIMULATED ATTACK FINDINGS &amp; REMEDIATIONS · EXECUTED TESTS ({simRuns.length + tests.length})
+            </h2>
+            <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <a href="/attacks" className="sf-btn" style={{ padding: '4px 10px', fontSize: 11.5 }}>
+                Run Attack Simulator →
+              </a>
+              {simRuns.length > 0 && (
+                <button type="button" className="sf-btn" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => clearSimRuns()}>
+                  Clear Local Simulations
+                </button>
+              )}
             </div>
+          </div>
 
-            {err && <p style={{ color: '#f87171', fontSize: 13 }}>{err}</p>}
+          {simRuns.length === 0 && tests.length === 0 ? (
+            <Empty
+              title="No attack simulations recorded yet"
+              hint="Open the Safe Terminal Attack Simulator (/attacks) and run any fixture or twin scenario to generate findings and remediations here."
+            />
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {simRuns.map((run) => (
+                <div key={run.id} className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 12, padding: '12px 14px', fontSize: 12.5 }}>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <Badge tone={run.severity === 'critical' ? 'rose' : run.severity === 'high' ? 'amber' : 'cyan'}>
+                      {run.severity.toUpperCase()}
+                    </Badge>
+                    <Badge tone={run.mode === 'sandboxed-fixture' ? 'green' : 'violet'}>
+                      {run.mode === 'sandboxed-fixture' ? 'SAFE INTERNAL FIXTURE' : 'ATTESTED DIGITAL TWIN'}
+                    </Badge>
+                    <strong style={{ color: '#f8fafc' }}>{run.targetLabel}</strong>
+                    <span style={{ marginLeft: 'auto', fontSize: 11, color: '#94a3b8' }}>{fmtUtcDateTime(run.timestamp)}</span>
+                  </div>
+                  <div style={{ color: '#fda4af', marginTop: 6 }}>{run.verdict}</div>
 
-            {/* Executive Summary KPI Strip */}
-            {dossier && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))', gap: 10, marginBottom: 16 }}>
-                <div className="sf-hw-card">
-                  <span style={{ fontSize: 10.5, color: '#94a3b8', letterSpacing: 1 }}>CONFIRMED ZERO-DAYS</span>
-                  <strong style={{ fontSize: 20, color: '#fda4af' }}>{dossier.summary.confirmedZeroDays}</strong>
-                  <span style={{ fontSize: 11, color: '#64748b' }}>of {dossier.summary.totalFindings} finding(s)</span>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 8, marginTop: 10 }}>
+                    {run.scenarios.map((sc) => (
+                      <div key={sc.id} className="sf-hw-card" style={{ padding: '10px 12px' }}>
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 4 }}>
+                          <Badge tone={sc.severity === 'critical' ? 'rose' : sc.severity === 'high' ? 'amber' : 'gray'}>
+                            {sc.severity.toUpperCase()}
+                          </Badge>
+                          <Badge tone="violet">{sc.cwe}</Badge>
+                          <Badge tone="cyan">{sc.cvePrecedent}</Badge>
+                          <span style={{ marginLeft: 'auto', fontSize: 11, color: '#fda4af', fontWeight: 700 }}>CVSS {sc.cvss}</span>
+                        </div>
+                        <strong style={{ color: '#f8fafc', fontSize: 12.5 }}>{sc.name}</strong>
+                        <div style={{ fontSize: 11, color: '#67e8f9', marginTop: 2 }}>
+                          Target: <Code>{sc.fixtureTarget}</Code>
+                        </div>
+                        <div style={{ fontSize: 11.5, color: '#cbd5e1', marginTop: 4 }}>{sc.verdict}</div>
+                        {sc.stepsExecuted.length > 0 && (
+                          <details style={{ marginTop: 6 }}>
+                            <summary style={{ cursor: 'pointer', fontSize: 11, color: '#94a3b8' }}>
+                              Terminal trace ({sc.stepsExecuted.length} lines)
+                            </summary>
+                            <ul style={{ margin: '4px 0 0', paddingLeft: 16, fontSize: 11, color: '#94a3b8', fontFamily: 'monospace' }}>
+                              {sc.stepsExecuted.slice(0, 8).map((line, i) => (
+                                <li key={i}>{line}</li>
+                              ))}
+                            </ul>
+                          </details>
+                        )}
+                        <div style={{ marginTop: 6, fontSize: 11.5, color: '#6ee7b7' }}>
+                          <strong>Remediations:</strong>
+                          <ul style={{ margin: '3px 0 0', paddingLeft: 16, color: '#a7f3d0', lineHeight: 1.45 }}>
+                            {sc.remediationSteps.map((step) => (
+                              <li key={step}>{step}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-                <div className="sf-hw-card">
-                  <span style={{ fontSize: 10.5, color: '#94a3b8', letterSpacing: 1 }}>CONFIRMED CVEs</span>
-                  <strong style={{ fontSize: 20, color: '#67e8f9' }}>{dossier.summary.totalConfirmedCves}</strong>
-                  <span style={{ fontSize: 11, color: '#64748b' }}>
-                    {dossier.summary.sbomDirectCves} SBOM · {dossier.summary.precedentZeroDayCves} CWE Precedent
-                  </span>
+              ))}
+
+              {tests.map((t) => (
+                <div key={t.id} className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 10, padding: '10px 14px', fontSize: 12.5 }}>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <Badge tone={t.severity === 'critical' ? 'rose' : t.severity === 'high' ? 'amber' : 'cyan'}>
+                      {t.severity.toUpperCase()}
+                    </Badge>
+                    <Badge tone="violet">{KIND_LABEL[t.kind]}</Badge>
+                    <b style={{ color: '#f8fafc' }}>{t.name}</b>
+                    <span style={{ marginLeft: 'auto', fontSize: 11, color: '#94a3b8' }}>{fmtUtcDateTime(t.createdAt)}</span>
+                  </div>
+                  <div style={{ color: '#6ee7b7', marginTop: 4 }}>Verdict: {t.verdict}</div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 5, alignItems: 'center' }}>
+                    {t.cvesConfirmed.map((c) => (
+                      <Badge key={c.cveId} tone="cyan">
+                        {c.cveId} ({c.cwe})
+                      </Badge>
+                    ))}
+                    {t.sessionId && (
+                      <a href={`/emulator?session=${encodeURIComponent(t.sessionId)}`} style={{ fontSize: 11, color: '#a5f3fc' }}>
+                        Twin <Code>{t.sessionId.slice(0, 10)}</Code> →
+                      </a>
+                    )}
+                  </div>
+                  {t.steps.length > 0 && (
+                    <ul style={{ margin: '6px 0 0', paddingLeft: 18, color: '#94a3b8', fontSize: 11.5, lineHeight: 1.5 }}>
+                      {t.steps.slice(0, 5).map((st, idx) => (
+                        <li key={idx}>{st}</li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
-                <div className="sf-hw-card">
-                  <span style={{ fontSize: 10.5, color: '#94a3b8', letterSpacing: 1 }}>TESTS &amp; ATTACKS</span>
-                  <strong style={{ fontSize: 20, color: '#c4b5fd' }}>{dossier.summary.testsAndAttacksExecuted}</strong>
-                  <span style={{ fontSize: 11, color: '#64748b' }}>{dossier.summary.attacksExecuted} attack/fuzz runs</span>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Section 2: Platform Self-Audit & Load Balancer Summary (Authenticated) */}
+        {signedIn === true && (
+          <section aria-label="Platform Self-Audit and Load Balancer Summary" style={{ marginBottom: 20 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
+              <h2 style={{ margin: 0, fontSize: 14, letterSpacing: 1.3, color: '#a855f7' }}>
+                PLATFORM SELF-AUDIT &amp; LOAD BALANCER SUMMARY
+              </h2>
+              <a href="/telemetry" className="sf-btn" style={{ marginLeft: 'auto', padding: '4px 10px', fontSize: 11.5 }}>
+                Open Live Ops Telemetry →
+              </a>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 10 }}>
+              <div className="sf-hw-card">
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 4 }}>
+                  <strong style={{ color: '#f8fafc', fontSize: 12.5 }}>24/7 Security Self-Scanner</strong>
+                  {selfScan && (
+                    <Badge tone={selfScan.status === 'secure' ? 'green' : selfScan.status === 'warnings' ? 'amber' : 'rose'}>
+                      {selfScan.status.toUpperCase()} · {selfScan.score}/100
+                    </Badge>
+                  )}
                 </div>
-                <div className="sf-hw-card">
-                  <span style={{ fontSize: 10.5, color: '#94a3b8', letterSpacing: 1 }}>SIEM HASH CHAIN</span>
-                  <strong style={{ fontSize: 20, color: dossier.summary.siemChainIntact ? '#6ee7b7' : '#f87171' }}>
-                    {dossier.summary.siemChainIntact ? 'INTACT' : 'ALERT'}
-                  </strong>
-                  <span style={{ fontSize: 11, color: '#64748b' }}>{dossier.summary.siemChecked} entries verified</span>
+                {selfScan ? (
+                  <>
+                    <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.45 }}>{selfScan.processSummary}</div>
+                    <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
+                      {selfScan.checksPassed}/{selfScan.checksRun} checks passed · {selfScan.findings.filter((f) => f.status === 'open').length} open finding(s)
+                    </div>
+                  </>
+                ) : (
+                  <div style={{ fontSize: 12, color: '#94a3b8' }}>No self-scan snapshot yet — trigger one in /telemetry.</div>
+                )}
+              </div>
+
+              <div className="sf-hw-card">
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 4 }}>
+                  <strong style={{ color: '#f8fafc', fontSize: 12.5 }}>Application Load Balancer</strong>
+                  {loadBalancer && <Badge tone="cyan">{loadBalancer.strategy}</Badge>}
                 </div>
+                {loadBalancer ? (
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                    {loadBalancer.nodes.map((n) => (
+                      <Badge key={n.id} tone={n.status === 'healthy' ? 'green' : n.status === 'degraded' ? 'amber' : 'rose'}>
+                        {n.id}: {n.status} ({n.totalRequests} reqs)
+                      </Badge>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 12, color: '#94a3b8' }}>Load balancer telemetry loads when authenticated.</div>
+                )}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Section 3: Confirmed CVEs & Zero-Day Benchmarks */}
+        {signedIn === true && (
+          <section aria-label="Confirmed CVEs and Zero-Day Benchmarks" style={{ marginBottom: 18 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+              <h2 style={{ margin: 0, fontSize: 14, letterSpacing: 1.3, color: '#67e8f9' }}>
+                CONFIRMED CVEs &amp; ZERO-DAY CWE VALIDATION ({cves.length})
+              </h2>
+              <a href="/radar" className="sf-btn" style={{ marginLeft: 'auto', padding: '3px 9px', fontSize: 11 }}>
+                Open NVD CVE Radar →
+              </a>
+            </div>
+            {cves.length === 0 ? (
+              <Empty
+                title="No CVE confirmations linked to this scope yet"
+                hint="Run Zero-Day Hunter (/devices or /lab), Boundary Fuzzer (/emulator), or Attack Simulator (/attacks) to correlate SBOM CVEs and CWE zero-day precedents."
+              />
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 10 }}>
+                {cves.map((c) => (
+                  <div
+                    key={`${c.matchKind}-${c.cveId}`}
+                    className="sf-glass"
+                    onPointerMove={glassGlow}
+                    style={{ borderRadius: 12, padding: 12, borderColor: c.matchKind === 'sbom-direct' ? 'rgba(244,63,94,0.45)' : 'rgba(56,189,248,0.3)' }}
+                  >
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 4 }}>
+                      <Badge tone={c.matchKind === 'sbom-direct' ? 'rose' : 'cyan'}>{c.cveId}</Badge>
+                      <Badge tone="violet">{c.cwe}</Badge>
+                      <Badge tone={c.confirmedZeroDay ? 'amber' : 'rose'}>
+                        {c.confirmedZeroDay ? 'ZERO-DAY PRECEDENT' : 'N-DAY SBOM'}
+                      </Badge>
+                      {c.existsOnInternet === true && <Badge tone="green">VERIFIED ONLINE ✓</Badge>}
+                      {c.existsOnInternet === false && <Badge tone="rose">NOT IN NVD · NOVEL 0-DAY</Badge>}
+                      <span style={{ marginLeft: 'auto', fontSize: 11, color: '#fda4af', fontWeight: 700 }}>CVSS {c.publishedScore ?? c.cvss}</span>
+                    </div>
+                    <strong style={{ color: '#f8fafc', fontSize: 12.5 }}>{c.title}</strong>
+                    <div style={{ fontSize: 11, color: '#67e8f9', marginTop: 3 }}>Verified by: {c.verificationTest}</div>
+                    <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 4, lineHeight: 1.45 }}>{c.summary}</div>
+                    {c.exploitationMechanics && (
+                      <div style={{ fontSize: 11.5, color: '#fda4af', marginTop: 4, lineHeight: 1.45 }}>
+                        <b>How Exploited:</b> {c.exploitationMechanics}
+                      </div>
+                    )}
+                    {c.remediation && (
+                      <div style={{ fontSize: 11.5, color: '#6ee7b7', marginTop: 3, lineHeight: 1.45 }}>
+                        <b>Remediation:</b> {c.remediation}
+                      </div>
+                    )}
+                    <div style={{ fontSize: 10.5, color: '#64748b', marginTop: 5 }}>
+                      Linked: {c.linkedFindingIds.length} finding(s) · {c.linkedTestIds.length} test/attack run(s)
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
+          </section>
+        )}
 
-            {/* Section 1: Confirmed CVEs & Zero-Day Benchmarks */}
-            <div style={{ marginBottom: 18 }}>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
-                <h3 style={{ margin: 0, fontSize: 13.5, letterSpacing: 1.4, color: '#67e8f9' }}>
-                  CONFIRMED CVEs &amp; ZERO-DAY CWE VALIDATION ({cves.length})
-                </h3>
-                <a href="/radar" className="sf-btn" style={{ marginLeft: 'auto', padding: '3px 9px', fontSize: 11 }}>
-                  Open NVD CVE Radar →
-                </a>
-              </div>
-              {cves.length === 0 ? (
-                <Empty
-                  title="No CVE confirmations linked to this scope yet"
-                  hint="Run Zero-Day Hunter (/devices or /lab), Boundary Fuzzer (/emulator), or Attack Simulator (/attacks) to correlate SBOM CVEs and CWE zero-day precedents."
-                />
-              ) : (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 10 }}>
-                  {cves.map((c) => (
-                    <div
-                      key={`${c.matchKind}-${c.cveId}`}
-                      className="sf-glass"
-                      onPointerMove={glassGlow}
-                      style={{ borderRadius: 12, padding: 12, borderColor: c.matchKind === 'sbom-direct' ? 'rgba(244,63,94,0.45)' : 'rgba(56,189,248,0.3)' }}
-                    >
-                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 4 }}>
-                        <Badge tone={c.matchKind === 'sbom-direct' ? 'rose' : 'cyan'}>{c.cveId}</Badge>
-                        <Badge tone="violet">{c.cwe}</Badge>
-                        <Badge tone={c.confirmedZeroDay ? 'amber' : 'rose'}>
-                          {c.confirmedZeroDay ? 'ZERO-DAY PRECEDENT' : 'N-DAY SBOM'}
-                        </Badge>
-                        {c.existsOnInternet === true && <Badge tone="green">NVD ONLINE ✓</Badge>}
-                        {c.existsOnInternet === false && <Badge tone="rose">NOT IN NVD · NOVEL 0-DAY</Badge>}
-                        <span style={{ marginLeft: 'auto', fontSize: 11, color: '#fda4af', fontWeight: 700 }}>CVSS {c.publishedScore ?? c.cvss}</span>
-                      </div>
-                      <strong style={{ color: '#f8fafc', fontSize: 12.5 }}>{c.title}</strong>
-                      <div style={{ fontSize: 11, color: '#67e8f9', marginTop: 3 }}>Verified by: {c.verificationTest}</div>
-                      <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 4, lineHeight: 1.45 }}>{c.summary}</div>
-                      {c.exploitationMechanics && (
-                        <div style={{ fontSize: 11.5, color: '#fda4af', marginTop: 4, lineHeight: 1.45 }}>
-                          <b>How Exploited:</b> {c.exploitationMechanics}
-                        </div>
-                      )}
-                      {c.remediation && (
-                        <div style={{ fontSize: 11.5, color: '#6ee7b7', marginTop: 3, lineHeight: 1.45 }}>
-                          <b>Remediation:</b> {c.remediation}
-                        </div>
-                      )}
-                      <div style={{ fontSize: 10.5, color: '#64748b', marginTop: 5 }}>
-                        Linked: {c.linkedFindingIds.length} finding(s) · {c.linkedTestIds.length} test/attack run(s)
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+        {/* Interactive On-Demand Internet CVE & CVSS Verifier */}
+        {signedIn === true && (
+          <CveVerifyPanel suggestedCves={suggestedVerifyCves} title="VERIFY ANY CVE / ZERO-DAY FINDING ONLINE (NVD 2.0 + MITRE + CIRCL)" />
+        )}
 
-            {/* Section 2: Executed Tests & Simulated Attacks Ledger */}
-            <div style={{ marginBottom: 18 }}>
-              <h3 style={{ margin: '0 0 8px', fontSize: 13.5, letterSpacing: 1.4, color: '#c4b5fd' }}>
-                EXECUTED TESTS &amp; SIMULATED ATTACKS ON DEVICE ({tests.length})
-              </h3>
-              {tests.length === 0 ? (
-                <Empty
-                  title="No device test or attack runs recorded in this scope"
-                  hint="Execute scenarios in /attacks, fuzz a twin in /emulator, or run a Zero-Day Hunt / Lab Probe to populate the chronological audit trail."
-                />
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {tests.map((t) => (
-                    <div key={t.id} className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 10, padding: '10px 14px', fontSize: 12.5 }}>
-                      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                        <Badge tone={t.severity === 'critical' ? 'rose' : t.severity === 'high' ? 'amber' : 'cyan'}>
-                          {t.severity.toUpperCase()}
-                        </Badge>
-                        <Badge tone="violet">{KIND_LABEL[t.kind]}</Badge>
-                        <b style={{ color: '#f8fafc' }}>{t.name}</b>
-                        <span style={{ marginLeft: 'auto', fontSize: 11, color: '#64748b' }}>{fmtUtcDateTime(t.createdAt)}</span>
-                      </div>
-                      <div style={{ color: '#6ee7b7', marginTop: 4 }}>Verdict: {t.verdict}</div>
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 5, alignItems: 'center' }}>
-                        {t.cvesConfirmed.map((c) => (
-                          <Badge key={c.cveId} tone="cyan">{c.cveId} ({c.cwe})</Badge>
-                        ))}
-                        {t.sessionId && (
-                          <a href={`/emulator?session=${encodeURIComponent(t.sessionId)}`} style={{ fontSize: 11, color: '#a5f3fc' }}>
-                            Twin <Code>{t.sessionId.slice(0, 10)}</Code> →
-                          </a>
-                        )}
-                      </div>
-                      {t.steps.length > 0 && (
-                        <ul style={{ margin: '6px 0 0', paddingLeft: 18, color: '#94a3b8', fontSize: 11.5, lineHeight: 1.5 }}>
-                          {t.steps.slice(0, 5).map((st, idx) => (
-                            <li key={idx}>{st}</li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Interactive On-Demand Internet CVE & CVSS Verifier */}
-            <CveVerifyPanel
-              suggestedCves={suggestedVerifyCves}
-              title="VERIFY ANY CVE / ZERO-DAY FINDING ONLINE (NVD 2.0 + CIRCL)"
-            />
-
-            {/* Section 3: Findings Queue */}
-            <h3 style={{ margin: '0 0 8px', fontSize: 13.5, letterSpacing: 1.4, color: '#e2e8f0' }}>
+        {/* Section 4: Findings Queue (Authenticated) */}
+        {signedIn === true && (
+          <section aria-label="Evidence-Backed Findings Queue" style={{ marginTop: 18 }}>
+            <h2 style={{ margin: '0 0 8px', fontSize: 14, letterSpacing: 1.3, color: '#e2e8f0' }}>
               EVIDENCE-BACKED FINDINGS QUEUE ({findings.length})
-            </h3>
+            </h2>
             {findings.length === 0 ? (
               <Empty title="No persisted findings in this device filter yet" hint="Upload a firmware image on /intake or click ⚡ Zero-Day on /devices to populate findings." />
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {findings.map((f) => (
                   <div key={f.id} className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 10, padding: '10px 14px', fontSize: 13 }}>
-                    <a href={`/findings/${f.id}`} style={{ color: '#fff', fontWeight: 700, textDecoration: 'none' }}>{f.title}</a>
+                    <a href={`/findings/${f.id}`} style={{ color: '#fff', fontWeight: 700, textDecoration: 'none' }}>
+                      {f.title}
+                    </a>
                     <div style={{ marginTop: 4, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                       <Badge tone={f.confidence === 'Confirmed' ? 'green' : f.confidence === 'Likely' ? 'amber' : 'gray'}>{f.confidence.toUpperCase()}</Badge>
                       {(f.cves ?? []).map((c) => (
-                        <Badge key={c.cveId} tone="cyan">{c.cveId}</Badge>
+                        <Badge key={c.cveId} tone="cyan">
+                          {c.cveId}
+                        </Badge>
                       ))}
                       <span style={{ color: '#64748b', fontSize: 11.5 }}>{(f.corroborating_engines ?? []).join(' + ')}</span>
                       {f.snapshot_ref && <span style={{ color: '#22d3ee', fontSize: 11.5 }}>⎋ {f.snapshot_ref}</span>}
@@ -555,7 +845,7 @@ export default function Reports() {
                 ))}
               </div>
             )}
-          </>
+          </section>
         )}
       </Card>
     </motion.div>

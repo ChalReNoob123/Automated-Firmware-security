@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { useSafeReducedMotion } from '../../lib/useSafeReducedMotion';
 import { Badge, Card, Code, Empty, glassGlow } from '../../components/ui';
+import ProcessBanner from '../../components/ProcessBanner';
 import { apiFetch, getAccess } from '../../lib/auth';
 import { confidenceOf, confidenceRule, familiesOf, familyLabel, priorityBand, priorityBreakdown, type Confidence } from '../../lib/engines';
 import { fmtUtcDateTime } from '../../lib/time';
@@ -92,44 +93,73 @@ export default function FindingDetail({ id }: { id: string }) {
     };
   }, [id]);
 
+  const findingBanner = (
+    <ProcessBanner
+      moduleTag="CORROBORATION & PRIORITY"
+      title="Multi-Engine Corroboration & Priority Arithmetic Pipeline"
+      summary="Reconstructs every verdict from its independent engine family detections, applies the consensus confidence rule, decomposes EPSS + SSVC priority math, and links directly to twin replay snapshots."
+      engines={['Technique Families', 'Confidence Gate', 'EPSS × 25 + SSVC', 'Twin Snapshot']}
+      inputsLabel="Stored finding verdict, corroborating engine trace, EPSS & SSVC signals"
+      outputsLabel="Transparent priority score breakdown, integrity check & replay link"
+      steps={[
+        { label: 'Map Families', detail: 'Group corroborating engines into independent static, taint, symbolic, or dynamic families.' },
+        { label: 'Gate Verdict', detail: 'Verify whether independent technique count satisfies Confirmed, Likely, or Unconfirmed rules.' },
+        { label: 'Compute Score', detail: 'Decompose priority = min(100, confidence base + EPSS×25 + SSVC weight).' },
+        { label: 'Replay Repro', detail: 'Launch the attached snapshot_ref inside /emulator to deterministically reproduce the fault.' },
+      ]}
+    />
+  );
+
   if (state === 'loading') {
     return (
-      <Card style={{ marginTop: 0 }}>
-        <p style={{ color: '#64748b', fontSize: 13, letterSpacing: 2, fontFamily: MONO }}>RECONSTRUCTING EVIDENCE CHAIN…</p>
-      </Card>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {findingBanner}
+        <Card style={{ marginTop: 0 }}>
+          <p role="status" style={{ color: '#64748b', fontSize: 13, letterSpacing: 2, fontFamily: MONO }}>RECONSTRUCTING EVIDENCE CHAIN…</p>
+        </Card>
+      </div>
     );
   }
   if (state === 'signed-out') {
     return (
-      <Card style={{ marginTop: 0 }}>
-        <Empty title="Sign in to open the evidence" hint="Every verdict is attributed; the reasoning is scoped to your org." />
-        <div style={{ marginTop: 14 }}>
-          <a className="sf-btn sf-btn-accent" href="/login">Sign in</a>
-        </div>
-      </Card>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {findingBanner}
+        <Card style={{ marginTop: 0 }}>
+          <Empty title="Sign in to open the evidence" hint="Every verdict is attributed; the reasoning is scoped to your org." />
+          <div style={{ marginTop: 14 }}>
+            <a className="sf-btn sf-btn-accent" href="/login">Sign in</a>
+          </div>
+        </Card>
+      </div>
     );
   }
   if (state === 'missing') {
     return (
-      <Card style={{ marginTop: 0 }}>
-        <Empty
-          title="No such finding in this workspace"
-          hint="It may belong to another org, or the row was deleted. The queue is authoritative."
-        />
-        <div style={{ marginTop: 14 }}>
-          <a className="sf-btn" href="/dashboard">Back to the queue</a>
-        </div>
-      </Card>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {findingBanner}
+        <Card style={{ marginTop: 0 }}>
+          <Empty
+            title="No such finding in this workspace"
+            hint="It may belong to another org, or the row was deleted. The queue is authoritative."
+          />
+          <div style={{ marginTop: 14 }}>
+            <a className="sf-btn" href="/dashboard">Back to the queue</a>
+          </div>
+        </Card>
+      </div>
     );
   }
   if (state === 'error' || !finding) {
     return (
-      <Card style={{ marginTop: 0 }}>
-        <Empty title="Could not load the evidence" hint={err || 'The API answered with an error.'} />
-        <div style={{ marginTop: 14 }}>
-          <a className="sf-btn" href="/dashboard">Back to the queue</a>
-        </div>
-      </Card>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {findingBanner}
+        <Card style={{ marginTop: 0 }}>
+          <Empty title="Could not load the evidence" hint={err || 'The API answered with an error.'} />
+          <div style={{ marginTop: 14 }}>
+            <a className="sf-btn" href="/dashboard">Back to the queue</a>
+          </div>
+        </Card>
+      </div>
     );
   }
 
@@ -149,6 +179,7 @@ export default function FindingDetail({ id }: { id: string }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {findingBanner}
       {/* verdict header */}
       <Card style={{ marginTop: 0 }}>
         <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', alignItems: 'flex-start' }}>

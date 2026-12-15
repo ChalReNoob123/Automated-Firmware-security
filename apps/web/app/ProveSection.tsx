@@ -2,6 +2,7 @@
 import { useEffect, useRef } from 'react';
 import { useSafeReducedMotion } from './lib/useSafeReducedMotion';
 import { GhostNum } from './motionKit';
+import ProcessBanner from './components/ProcessBanner';
 import DeviceWizard from './DeviceWizard';
 
 // Round-17 closing act: the "Is your fleet ready to be proven?" headline is
@@ -78,6 +79,22 @@ export default function ProveSection() {
         USB, Wi-Fi, BLE, Zigbee, Z-Wave, UART or JTAG — every test begins with a logged authorization attestation. No
         attestation, no pipeline.
       </p>
+      <div style={{ marginTop: 18 }}>
+        <ProcessBanner
+          moduleTag="SENTINELFORGE PLATFORM"
+          title="Attestation-Gated Firmware, Hardware & Twin Verification Pipeline"
+          summary="Unifies raw binary dissection, zero-day heuristic & symbolic analysis, QEMU digital twin replay, safe terminal adversary simulation, online CVE/CVSS verification, and 24/7 platform self-scanning under cryptographic attestation."
+          engines={['Binary & Zero-Day', 'QEMU Twin', 'Online CVE Verify', '24/7 Self-Scan']}
+          inputsLabel="Signed device attestation (sf_att), firmware binary or target interface"
+          outputsLabel="Corroborated findings, VEX/Markdown reports & continuous posture proof"
+          steps={[
+            { label: 'Attest Target', detail: 'Register USB/RF/UART hardware in /devices and mint a signed authorization scope.' },
+            { label: 'Dissect & Hunt', detail: 'Run SHA-256 intake, ELF/entropy checks, zero-day heuristics, and symbolic validation.' },
+            { label: 'Twin & Simulate', detail: 'Boot the QEMU digital twin and execute safe internal-fixture attack scenarios.' },
+            { label: 'Verify & Report', detail: 'Confirm CVEs online (NVD/MITRE/CIRCL) and export executive VEX/PDF dossiers.' },
+          ]}
+        />
+      </div>
       <DeviceWizard />
     </section>
   );

@@ -293,34 +293,245 @@ const PRECEDENT_RULES: PrecedentRule[] = [
   },
 ];
 
+export type ZeroDayExplanation = {
+  exploitationMechanics: string;
+  remediation: string;
+  verificationStatus: 'verified-online' | 'not-found-online' | 'offline-fallback';
+  inferredSeverity: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+  inferredCvssScore: number;
+  conceptualExploitationSteps: string[];
+  remediationSteps: string[];
+  processExplanation: string;
+};
+
+function estimateCvssFromVector(vec?: string | null): number | null {
+  if (!vec) return null;
+  const upper = vec.toUpperCase();
+  if (!upper.includes('AV:') && !upper.includes('C:')) return null;
+  let score = 5.0;
+  if (upper.includes('AV:N')) score += 2.2;
+  else if (upper.includes('AV:A')) score += 1.4;
+  else if (upper.includes('AV:L')) score += 0.6;
+  else if (upper.includes('AV:P')) score -= 0.4;
+
+  if (upper.includes('AC:L')) score += 0.7;
+  else if (upper.includes('AC:H')) score -= 0.6;
+
+  if (upper.includes('PR:N')) score += 0.8;
+  else if (upper.includes('PR:L')) score += 0.2;
+  else if (upper.includes('PR:H')) score -= 0.7;
+
+  if (upper.includes('UI:N')) score += 0.5;
+  else if (upper.includes('UI:R')) score -= 0.4;
+
+  if (upper.includes('S:C')) score += 0.5;
+
+  const impacts = ['C:H', 'I:H', 'A:H'].filter((m) => upper.includes(m)).length;
+  const lows = ['C:L', 'I:L', 'A:L'].filter((m) => upper.includes(m)).length;
+  score += impacts * 0.45 + lows * 0.15 - (impacts === 0 && lows === 0 ? 1.5 : 0);
+
+  return Math.max(1.0, Math.min(10.0, Number(score.toFixed(1))));
+}
+
+function severityFromCvss(score: number): ZeroDayExplanation['inferredSeverity'] {
+  if (score >= 9.0) return 'CRITICAL';
+  if (score >= 7.0) return 'HIGH';
+  if (score >= 4.0) return 'MEDIUM';
+  return 'LOW';
+}
+
+type ExtraGuidanceTemplate = {
+  matches: (haystack: string) => boolean;
+  cwe: string;
+  cvss: number;
+  preconditions: string;
+  attackVector: string;
+  primitive: string;
+  impact: string;
+  remediationSteps: string[];
+  exploitationMechanics: string;
+  remediation: string;
+};
+
+const EXTRA_GUIDANCE_TEMPLATES: ExtraGuidanceTemplate[] = [
+  {
+    matches: (s) => /cwe-338|cwe-330|prng|srand|math\.random|static[-_ ]iv|predictable/.test(s),
+    cwe: 'CWE-338',
+    cvss: 7.5,
+    preconditions: 'Target firmware initializes session tokens, nonces, or cryptographic IVs using a deterministic or low-entropy PRNG.',
+    attackVector: 'Remote observer collects sample outputs or timing windows from the authentication or encrypted transport interface.',
+    primitive: 'Seed-space enumeration or state reconstruction narrows candidate token/IV values to a tractable set without brute-forcing full keyspace.',
+    impact: 'Enables session/token prediction or cryptographic replay against unhardened firmware endpoints.',
+    exploitationMechanics:
+      'Predictable PRNG seeding (e.g., srand(time()) or Math.random()) or static IV reuse collapses token/nonce entropy, allowing offline reconstruction of future secrets or plaintext leakage.',
+    remediation:
+      'Replace non-cryptographic PRNGs with hardware TRNG / CSPRNG (getrandom(), RAND_bytes(), crypto.randomBytes()) and generate unique random nonces per operation.',
+    remediationSteps: [
+      'Code: Replace rand()/srand(time()) and Math.random() with CSPRNG APIs (getrandom(), RAND_bytes(), crypto.randomBytes()).',
+      'Crypto/Build: Enforce authenticated encryption (AES-GCM / ChaCha20-Poly1305) with fresh 96-bit nonces per message.',
+      'Runtime: Bind session tokens to device-unique secret keys and enforce short expiration + rotation.',
+      'Verification: Run statistical randomness checks and static crypto audit (auditFirmwareCrypto) to confirm zero weak PRNG calls.',
+    ],
+  },
+  {
+    matches: (s) => /cwe-502|cwe-611|deserial|pickle|yaml\.load|unserialize|xxe|entity/.test(s),
+    cwe: 'CWE-502',
+    cvss: 8.8,
+    preconditions: 'Firmware management or telemetry parser accepts serialized object graphs or XML payloads with external entity resolution.',
+    attackVector: 'Authenticated or unauthenticated peer submits structured configuration or API data over HTTP/IPC.',
+    primitive: 'Parser instantiates unexpected object gadgets or resolves external file/network entities during decoding.',
+    impact: 'Leads to local configuration/secret file disclosure or arbitrary code execution in the parser service.',
+    exploitationMechanics:
+      'Unsafe deserialization or XXE processing allows untrusted input structures to control instantiated types or external entity resolution before schema validation.',
+    remediation:
+      'Use strict schema-validated JSON parsers, enforce yaml.safe_load(), and disable DTD/external entity resolution in all XML parsers.',
+    remediationSteps: [
+      'Code: Replace pickle/unserialize/yaml.load with strict JSON schema validation or SafeLoader.',
+      'Parser Config: Disable DTDs and external entity expansion (disallow XML_PARSE_NOENT).',
+      'Runtime: Run configuration parsers inside a sandboxed non-root process with read-only filesystem mounts.',
+      'Verification: Add negative unit fixtures verifying rejected external entities and disallowed object tags.',
+    ],
+  },
+  {
+    matches: (s) => /cwe-367|toctou|race[-_ ]condition|access\s*\(|lstat/.test(s),
+    cwe: 'CWE-367',
+    cvss: 7.4,
+    preconditions: 'Privileged daemon performs path-based permission/existence checks prior to opening or modifying a shared filesystem path.',
+    attackVector: 'Local unprivileged process or concurrent worker manipulates directory entries or symlinks in the shared staging path.',
+    primitive: 'Time-of-check to time-of-use race swaps the validated path target before the subsequent file descriptor operation.',
+    impact: 'Allows unauthorized file overwrite, permission escalation, or disclosure of protected configuration files.',
+    exploitationMechanics:
+      'Separating access()/stat() checks from open()/chmod()/unlink() creates a filesystem race window where symlink swapping redirects the privileged operation.',
+    remediation:
+      'Open files once with O_NOFOLLOW inside a private root-owned directory and perform fstat()/fchmod() directly on the file descriptor.',
+    remediationSteps: [
+      'Code: Eliminate path-based access()/stat() pre-checks; open with O_NOFOLLOW | O_CLOEXEC and inspect fstat(fd).',
+      'Filesystem: Store staging/temp files in mode-0700 directories owned by the service UID.',
+      'Compiler/Build: Enable strict static taint checks for check-then-use filesystem sequences.',
+      'Verification: Exercise concurrent symlink/rename stress tests against file-handling endpoints.',
+    ],
+  },
+];
+
 export function explainZeroDayVector(input: {
   cveId?: string;
   cwe?: string;
   vector?: string;
   existsOnInternet: boolean | null;
   officialSummary?: string | null;
-}): { exploitationMechanics: string; remediation: string } {
-  const haystack = `${input.cveId ?? ''} ${input.cwe ?? ''} ${input.vector ?? ''}`.toLowerCase();
+  cvss?: number | null;
+  cvssVector?: string | null;
+  description?: string | null;
+  source?: string | null;
+  sourcesChecked?: string[];
+}): ZeroDayExplanation {
+  const verificationStatus: ZeroDayExplanation['verificationStatus'] =
+    input.existsOnInternet === true
+      ? 'verified-online'
+      : input.existsOnInternet === false
+        ? 'not-found-online'
+        : 'offline-fallback';
+
+  const haystack = `${input.cveId ?? ''} ${input.cwe ?? ''} ${input.vector ?? ''} ${input.cvssVector ?? ''} ${input.description ?? ''} ${input.officialSummary ?? ''}`.toLowerCase();
   const matched = PRECEDENT_RULES.find((r) => {
-    if (r.cveId.toLowerCase() === (input.cveId ?? '').toLowerCase() || r.cwe.toLowerCase() === (input.cwe ?? '').toLowerCase()) {
+    if (
+      (input.cveId && r.cveId.toLowerCase() === input.cveId.toLowerCase()) ||
+      (input.cwe && r.cwe.toLowerCase() === input.cwe.toLowerCase())
+    ) {
       return true;
     }
     return r.matchesSignal(haystack);
   });
+  const extraMatched = !matched ? EXTRA_GUIDANCE_TEMPLATES.find((t) => t.matches(haystack)) : undefined;
+
+  const vectorEstimatedScore = estimateCvssFromVector(input.cvssVector ?? input.vector);
+  const inferredCvssScore =
+    typeof input.cvss === 'number' && Number.isFinite(input.cvss) && input.cvss > 0
+      ? Number(input.cvss.toFixed(1))
+      : vectorEstimatedScore ?? matched?.cvss ?? extraMatched?.cvss ?? 7.5;
+  const inferredSeverity = severityFromCvss(inferredCvssScore);
+
+  const sourcesList = input.sourcesChecked?.length ? input.sourcesChecked.join(', ') : 'NVD 2.0, MITRE CVE v5, CIRCL';
+  const processExplanation =
+    verificationStatus === 'verified-online'
+      ? `Checked ${input.cveId ?? 'CVE'} against online registries (${sourcesList}); confirmed published record via ${input.source ?? 'live feed'} and correlated CWE/CVSS metrics with local firmware rule base.`
+      : verificationStatus === 'not-found-online'
+        ? `Queried online registries (${sourcesList}) for ${input.cveId ?? 'identifier'} and confirmed no published entry exists (404 / 0 results). Treated as an unassigned or novel zero-day candidate and synthesized conceptual exploitation mechanics and remediation from CWE/CVSS heuristics.`
+        : `Upstream CVE registries (${sourcesList}) were unreachable or offline-guarded; preserved graceful offline fallback and synthesized conceptual risk modeling from supplied CWE, CVSS vector, and local precedent rules.`;
+
   if (matched) {
+    const surfaceLabel = input.cwe ?? matched.cwe;
+    const conceptualExploitationSteps = [
+      `1. Preconditions: Target firmware exposes ${matched.title.toLowerCase()} (${surfaceLabel}) across an untrusted input or hardware interface without defensive validation.`,
+      `2. Attack Vector: Input reaches the vulnerable parser, daemon, or protocol handler (${input.cvssVector ?? input.vector ?? matched.verificationTest}).`,
+      `3. Exploitation Primitive: ${matched.exploitationMechanics}`,
+      `4. Post-Exploitation Impact: Successful abuse yields ${inferredSeverity} impact (estimated CVSS ${inferredCvssScore.toFixed(1)}), enabling privilege escalation, unauthorized control, or persistent firmware compromise.`,
+    ];
+    const remediationSteps = [
+      `Code Fix: ${matched.remediation}`,
+      'Compiler & Build Hardening: Enforce -fPIE -pie, -fstack-protector-strong, -D_FORTIFY_SOURCE=2, and Full RELRO (-Wl,-z,relro,-z,now).',
+      'Runtime Isolation: Drop root privileges, apply seccomp/AppArmor profiles, and disable unused debug ports/daemons.',
+      `Verification: Re-run ${matched.verificationTest} and SentinelForge Binary Diff / Twin Replay to confirm elimination.`,
+    ];
     return {
       exploitationMechanics: matched.exploitationMechanics,
       remediation: matched.remediation,
+      verificationStatus,
+      inferredSeverity,
+      inferredCvssScore,
+      conceptualExploitationSteps,
+      remediationSteps,
+      processExplanation,
     };
   }
+
+  if (extraMatched) {
+    const conceptualExploitationSteps = [
+      `1. Preconditions: ${extraMatched.preconditions}`,
+      `2. Attack Vector: ${extraMatched.attackVector}`,
+      `3. Exploitation Primitive: ${extraMatched.primitive}`,
+      `4. Post-Exploitation Impact: ${extraMatched.impact} (Estimated CVSS ${inferredCvssScore.toFixed(1)}, ${inferredSeverity}).`,
+    ];
+    return {
+      exploitationMechanics: extraMatched.exploitationMechanics,
+      remediation: extraMatched.remediation,
+      verificationStatus,
+      inferredSeverity,
+      inferredCvssScore,
+      conceptualExploitationSteps,
+      remediationSteps: extraMatched.remediationSteps,
+      processExplanation,
+    };
+  }
+
   const notInNvdNote =
     input.existsOnInternet === false
-      ? `No public record exists for ${input.cveId ?? 'this identifier'} in NVD 2.0 or CIRCL — treating as an unassigned/novel zero-day class. `
+      ? `No public record exists for ${input.cveId ?? 'this identifier'} in NVD 2.0, MITRE CVE v5, or CIRCL — treating as an unassigned/novel zero-day class. `
       : '';
+  const surfaceContext = input.cwe ?? input.vector ?? input.description ?? 'firmware surface';
+  const genericMechanics = `${notInNvdNote}Untrusted external input or unauthenticated interface reaches a security-sensitive state transition (${surfaceContext}) without strict schema/bounds enforcement.`;
+  const genericRemediation =
+    'Isolate the affected subsystem behind strict authentication, enforce compile-time memory safety (PIE, NX, Full RELRO, FORTIFY_SOURCE=2), canonicalize untrusted inputs at boundaries, and validate patch elimination via SentinelForge Binary Diff & Twin Replay.';
+
   return {
-    exploitationMechanics: `${notInNvdNote}Untrusted external input or unauthenticated interface reaches a security-sensitive state transition (${input.cwe ?? input.vector ?? 'firmware surface'}) without strict schema/bounds enforcement.`,
-    remediation:
-      'Isolate the affected subsystem behind strict authentication, enforce compile-time memory safety (PIE, NX, Full RELRO, FORTIFY_SOURCE=2), canonicalize untrusted inputs at boundaries, and validate patch elimination via SentinelForge Binary Diff & Twin Replay.',
+    exploitationMechanics: genericMechanics,
+    remediation: genericRemediation,
+    verificationStatus,
+    inferredSeverity,
+    inferredCvssScore,
+    conceptualExploitationSteps: [
+      `1. Preconditions: Firmware component exposes ${surfaceContext} without boundary validation or authentication gating.`,
+      `2. Attack Vector: Untrusted data or state transitions traverse ${input.cvssVector ?? input.vector ?? 'network/IPC/hardware ingress'} into the affected handler.`,
+      '3. Exploitation Primitive: Missing bounds, authorization, or canonicalization checks allow the input to alter control flow, state invariants, or privileged resources.',
+      `4. Post-Exploitation Impact: Compromises firmware confidentiality, integrity, or availability (estimated CVSS ${inferredCvssScore.toFixed(1)}, ${inferredSeverity}).`,
+    ],
+    remediationSteps: [
+      'Code Fix: Validate all external inputs against strict schemas/allowlists and canonicalize paths/lengths at the ingress boundary.',
+      'Compiler & Build Hardening: Enable -fPIE -pie, NX stack, Full RELRO, -fstack-protector-strong, and -D_FORTIFY_SOURCE=2.',
+      'Runtime Isolation: Enforce least-privilege service accounts, mTLS/authenticated sessions, and locked production debug fuses.',
+      'Verification: Validate the fix with static heuristic scans, symbolic constraint verification, and Twin Replay regression tests.',
+    ],
+    processExplanation,
   };
 }
 

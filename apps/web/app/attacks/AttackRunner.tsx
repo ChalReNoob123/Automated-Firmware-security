@@ -1,19 +1,33 @@
 'use client';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Badge, Card, Code, Empty, glassGlow } from '../components/ui';
+import { Badge, Card, Code, glassGlow } from '../components/ui';
 import ProcessBanner from '../components/ProcessBanner';
 import CveVerifyPanel from '../components/CveVerifyPanel';
 import { AttestField, SessionChip } from '../components/Gate';
 import { apiFetch, getAccess } from '../lib/auth';
+import { recordSimRun, type SimCvePrecedent, type SimExecutionMode, type SimScenarioOutcome } from '../lib/simSessionStore';
 import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { sfxComplete, sfxDeny, sfxSelect } from '../audio/sfx';
 import { triggerHaptic } from '../lib/xrControls';
 import { SCENARIOS, type Scenario } from './scenarios';
 
-const SEV: Record<Scenario['severity'], 'rose' | 'amber' | 'gray'> = { critical: 'rose', high: 'amber', medium: 'gray' };
+export const MAX_TERM_LINES = 250;
 
-type TermLine = { ts: string; kind: 'sys' | 'cmd' | 'ok' | 'hit' | 'err'; text: string };
+type PlaybackSpeed = '1x' | '2x' | 'instant';
+const SPEED_DELAY_MS: Record<PlaybackSpeed, number> = {
+  '1x': 180,
+  '2x': 80,
+  instant: 0,
+};
+
+const SEV: Record<Scenario['severity'], 'rose' | 'amber' | 'gray'> = {
+  critical: 'rose',
+  high: 'amber',
+  medium: 'gray',
+};
+
+type TermLine = { id: number; ts: string; kind: 'sys' | 'cmd' | 'ok' | 'hit' | 'err'; text: string };
 type DeviceItem = { id: string; name: string; transport: string };
 type FirmwareItem = { id: string; version: string; bytes: number; sha256: string; deviceId?: string | null };
 type ConfirmedCve = {
@@ -44,34 +58,83 @@ const COLOR_FOR: Record<TermLine['kind'], string> = {
   err: '#f87171',
 };
 
+const TermRow = memo(function TermRow({ line }: { line: TermLine }) {
+  return (
+    <div style={{ color: COLOR_FOR[line.kind], whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>
+      <span style={{ color: '#475569', marginRight: 8 }}>[{line.ts}]</span>
+      {line.text}
+    </div>
+  );
+});
+
 export default function AttackRunner() {
   const reduced = useSafeReducedMotion();
   const termRef = useRef<HTMLDivElement>(null);
+  const aliveRef = useRef(true);
+  const lineSeqRef = useRef(0);
+  const speedRef = useRef<PlaybackSpeed>('1x');
+  const pausedRef = useRef(false);
+  const cancelRunRef = useRef(false);
+  const pauseResolversRef = useRef<(() => void)[]>([]);
+  const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [att, setAtt] = useState('');
+  const [execMode, setExecMode] = useState<SimExecutionMode>('sandboxed-fixture');
+  const [speed, setSpeed] = useState<PlaybackSpeed>('1x');
+  const [paused, setPaused] = useState(false);
   const [devices, setDevices] = useState<DeviceItem[]>([]);
   const [deviceId, setDeviceId] = useState('');
   const [firmwares, setFirmwares] = useState<FirmwareItem[]>([]);
   const [firmwareId, setFirmwareId] = useState('');
   const [sel, setSel] = useState<Scenario>(SCENARIOS[0]);
-  const [multiIds, setMultiIds] = useState<string[]>([SCENARIOS[0].id, SCENARIOS[4]?.id ?? SCENARIOS[1].id, SCENARIOS[5]?.id ?? SCENARIOS[2].id]);
+  const [multiIds, setMultiIds] = useState<string[]>([SCENARIOS[0].id, SCENARIOS[5].id, SCENARIOS[8].id]);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number; current: string } | null>(null);
   const [term, setTerm] = useState<TermLine[]>([]);
   const [verdict, setVerdict] = useState<string | null>(null);
+  const [verdictTone, setVerdictTone] = useState<'vulnerable' | 'blocked' | 'ok'>('ok');
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [lastSimRunId, setLastSimRunId] = useState<string | null>(null);
   const [huntResult, setHuntResult] = useState<HuntOutcome | null>(null);
   const [recordedCves, setRecordedCves] = useState<ConfirmedCve[]>([]);
 
   useEffect(() => {
-    setAtt(localStorage.getItem('sf_att') ?? '');
+    speedRef.current = speed;
+  }, [speed]);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    const timers = timersRef.current;
+    return () => {
+      aliveRef.current = false;
+      cancelRunRef.current = true;
+      pausedRef.current = false;
+      for (const resolve of pauseResolversRef.current) resolve();
+      pauseResolversRef.current = [];
+      for (const t of timers) clearTimeout(t);
+      timers.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    const storedAtt = localStorage.getItem('sf_att') ?? '';
+    setAtt(storedAtt);
     const qs = new URLSearchParams(window.location.search);
     const qDev = qs.get('deviceId') ?? '';
-    getAccess().then(async (t) => {
+    void getAccess().then(async (t) => {
+      if (!aliveRef.current) return;
       setSignedIn(!!t);
-      if (!t) return;
+      if (!t) {
+        setExecMode('sandboxed-fixture');
+        return;
+      }
+      if (storedAtt.trim()) {
+        setExecMode('attested-twin');
+      }
       try {
         const [dr, fr] = await Promise.all([apiFetch('/v1/devices'), apiFetch('/v1/firmware')]);
+        if (!aliveRef.current) return;
         const dj = dr.ok ? ((await dr.json()) as { devices?: DeviceItem[] }) : {};
         const fj = fr.ok ? ((await fr.json()) as { firmware?: FirmwareItem[] }) : {};
         const dList = dj.devices ?? [];
@@ -83,7 +146,7 @@ export default function AttackRunner() {
         const matchedFw = fList.find((f) => f.deviceId === pickedDev)?.id ?? fList[0]?.id ?? '';
         setFirmwareId(matchedFw);
       } catch {
-        /* empty org still executes sandboxed scenario twins */
+        /* empty org still executes sandboxed scenario fixtures */
       }
     });
   }, []);
@@ -92,9 +155,63 @@ export default function AttackRunner() {
     termRef.current?.scrollTo({ top: termRef.current.scrollHeight });
   }, [term.length]);
 
-  const append = (kind: TermLine['kind'], text: string) => {
+  const append = useCallback((kind: TermLine['kind'], text: string) => {
+    if (!aliveRef.current) return;
+    lineSeqRef.current += 1;
+    const id = lineSeqRef.current;
     const ts = new Date().toTimeString().slice(0, 8);
-    setTerm((prev) => [...prev.slice(-260), { ts, kind, text }]);
+    setTerm((prev) => [...prev.slice(-(MAX_TERM_LINES - 1)), { id, ts, kind, text }]);
+  }, []);
+
+  const waitStep = useCallback(async () => {
+    while (pausedRef.current && !cancelRunRef.current && aliveRef.current) {
+      await new Promise<void>((resolve) => {
+        pauseResolversRef.current.push(resolve);
+      });
+    }
+    if (cancelRunRef.current || !aliveRef.current) return false;
+    const ms = SPEED_DELAY_MS[speedRef.current];
+    if (ms > 0) {
+      await new Promise<void>((resolve) => {
+        const t = setTimeout(() => {
+          timersRef.current.delete(t);
+          resolve();
+        }, ms);
+        timersRef.current.add(t);
+      });
+    }
+    while (pausedRef.current && !cancelRunRef.current && aliveRef.current) {
+      await new Promise<void>((resolve) => {
+        pauseResolversRef.current.push(resolve);
+      });
+    }
+    return !cancelRunRef.current && aliveRef.current;
+  }, []);
+
+  const togglePause = () => {
+    if (!running) return;
+    const next = !paused;
+    pausedRef.current = next;
+    setPaused(next);
+    if (!next) {
+      for (const resolve of pauseResolversRef.current) resolve();
+      pauseResolversRef.current = [];
+    }
+  };
+
+  const clearTerminal = () => {
+    if (running) {
+      cancelRunRef.current = true;
+      pausedRef.current = false;
+      setPaused(false);
+      for (const resolve of pauseResolversRef.current) resolve();
+      pauseResolversRef.current = [];
+    }
+    setTerm([]);
+    setVerdict(null);
+    setProgress(null);
+    setHuntResult(null);
+    setRecordedCves([]);
   };
 
   const H = () => {
@@ -109,46 +226,179 @@ export default function AttackRunner() {
     const j = await r.json().catch(() => ({}));
     if (r.status === 401) {
       setSignedIn(false);
-      throw new Error('Session expired — sign in at /login, then retry.');
+      throw new Error('Session expired — switch to Sandboxed Fixture Mode or sign in at /login.');
     }
     if (!r.ok) throw new Error((j as { error?: string }).error ?? `HTTP ${r.status}`);
     return j;
   };
 
+  const runSandboxedFixtureBatch = async (scenarios: Scenario[]) => {
+    const targetName = devices.find((d) => d.id === deviceId)?.name ?? 'internal-fixture-sandbox';
+    append('sys', `$ sentinelforge-sim --mode sandboxed-fixture --target "${targetName}" --batch ${scenarios.length}`);
+    append('sys', '  [SAFE INTERNAL FIXTURE · NO EXTERNAL TRAFFIC · ZERO OFFENSIVE PACKETS]');
+
+    const scenarioOutcomes: SimScenarioOutcome[] = [];
+    const collectedCves: ConfirmedCve[] = [];
+    const summaryLog: string[] = [];
+
+    for (let idx = 0; idx < scenarios.length; idx++) {
+      const sc = scenarios[idx];
+      if (!aliveRef.current || cancelRunRef.current) break;
+      setSel(sc);
+      setProgress({ done: idx, total: scenarios.length, current: sc.name });
+      append('sys', `\n══ [${idx + 1}/${scenarios.length}] ${sc.name} (${sc.cwe} · ${sc.cvePrecedent} · CVSS ${sc.cvss}) ══`);
+      append('sys', `  fixture=${sc.fixtureTarget} arch=${sc.arch.toUpperCase()}`);
+
+      const stepsExecuted: string[] = [];
+      for (const frame of sc.terminalFrames) {
+        if (!(await waitStep())) return;
+        append(frame.kind, frame.text);
+        stepsExecuted.push(frame.text);
+      }
+
+      for (const step of sc.steps) {
+        if (!(await waitStep())) return;
+        if (step.kind === 'crash') {
+          append('hit', `  ✖ SIMULATED FAULT VERIFIED: ${step.label} -> ${step.reason}`);
+          stepsExecuted.push(`[FAULT] ${step.label}: ${step.reason}`);
+        } else if (step.kind === 'snapshot') {
+          append('ok', `  ◈ snapshot [${step.note ?? step.label}] hashed against fixture baseline`);
+          stepsExecuted.push(`[SNAPSHOT] ${step.label}`);
+        }
+      }
+
+      const simVerdict = `Simulated fault reproduced on ${sc.fixtureTarget} (${sc.cwe} / ${sc.cvePrecedent})`;
+      scenarioOutcomes.push({
+        id: sc.id,
+        name: sc.name,
+        severity: sc.severity,
+        arch: sc.arch,
+        cwe: sc.cwe,
+        cvePrecedent: sc.cvePrecedent,
+        cvss: sc.cvss,
+        fixtureTarget: sc.fixtureTarget,
+        verdict: simVerdict,
+        stepsExecuted,
+        remediationSteps: sc.remediationSteps,
+      });
+      collectedCves.push({
+        cveId: sc.cvePrecedent,
+        cwe: sc.cwe,
+        matchKind: 'cwe-precedent',
+        confirmedZeroDay: sc.severity === 'critical',
+        cvss: sc.cvss,
+        remediation: sc.remediationSteps[0],
+      });
+      summaryLog.push(`[${sc.severity.toUpperCase()}] ${sc.name} (${sc.cwe} / ${sc.cvePrecedent}) -> ${simVerdict}`);
+    }
+
+    if (cancelRunRef.current || !aliveRef.current) return;
+
+    const dedupedCves = collectedCves.filter((c, i, arr) => arr.findIndex((x) => x.cveId === c.cveId) === i);
+    const highestSeverity: Scenario['severity'] = scenarios.some((s) => s.severity === 'critical')
+      ? 'critical'
+      : scenarios.some((s) => s.severity === 'high')
+        ? 'high'
+        : 'medium';
+    const finalVerdict = `VULNERABLE — ${scenarioOutcomes.length} sandboxed fixture scenario(s) verified with zero external traffic. ${dedupedCves.length} CWE/CVE precedent(s) & ${scenarioOutcomes.reduce((n, s) => n + s.remediationSteps.length, 0)} remediation steps logged to /reports.`;
+
+    const simCves: SimCvePrecedent[] = dedupedCves.map((c) => ({
+      cveId: c.cveId,
+      cwe: c.cwe,
+      cvss: c.cvss ?? 7.5,
+      matchKind: c.matchKind,
+      confirmedZeroDay: c.confirmedZeroDay,
+    }));
+
+    const stored = recordSimRun({
+      mode: 'sandboxed-fixture',
+      targetLabel: targetName,
+      deviceId: deviceId || null,
+      firmwareId: firmwareId || null,
+      sessionId: null,
+      severity: highestSeverity,
+      verdict: finalVerdict,
+      scenarios: scenarioOutcomes,
+      cves: simCves,
+      terminalSummary: summaryLog,
+    });
+
+    setLastSimRunId(stored.id);
+    setRecordedCves(dedupedCves);
+    setProgress({ done: scenarios.length, total: scenarios.length, current: 'Sandboxed fixture batch complete' });
+    setVerdictTone('vulnerable');
+    setVerdict(finalVerdict);
+    sfxComplete();
+    triggerHaptic('success');
+  };
+
   const executeScenarioBatch = async (scenarios: Scenario[], withDeepHunt: boolean) => {
     if (running || scenarios.length === 0) return;
+    cancelRunRef.current = false;
+    pausedRef.current = false;
+    setPaused(false);
     setRunning(true);
     setTerm([]);
     setVerdict(null);
     setHuntResult(null);
     setRecordedCves([]);
     setSessionId(null);
-    localStorage.setItem('sf_att', att);
+    setLastSimRunId(null);
+    try {
+      if (att.trim()) localStorage.setItem('sf_att', att);
+    } catch {
+      /* ignore storage errors */
+    }
     sfxSelect();
     triggerHaptic('select');
 
+    const canUseAttestedTwin = execMode === 'attested-twin' && signedIn === true && att.trim().length > 0;
+    if (!canUseAttestedTwin) {
+      try {
+        if (execMode === 'attested-twin' && (!signedIn || !att.trim())) {
+          append('sys', 'ⓘ Attested Digital Twin unavailable (sign-in + attestation required) — executing safely in Sandboxed Internal Fixture Mode.');
+        }
+        await runSandboxedFixtureBatch(scenarios);
+      } catch (e) {
+        if (aliveRef.current) {
+          sfxDeny();
+          triggerHaptic('alert');
+          append('err', `✖ ABORTED: ${(e as Error).message}`);
+          setVerdictTone('blocked');
+          setVerdict('RUN BLOCKED — ' + (e as Error).message);
+        }
+      } finally {
+        if (aliveRef.current) setRunning(false);
+      }
+      return;
+    }
+
     const collectedCves: ConfirmedCve[] = [];
+    const scenarioOutcomes: SimScenarioOutcome[] = [];
+    const summaryLog: string[] = [];
     let lastSid = '';
 
     try {
       const tok = await getAccess();
       if (!tok) {
         setSignedIn(false);
-        throw new Error('Sign in at /login first.');
+        throw new Error('Sign in at /login or switch to Sandboxed Internal Fixture Mode.');
       }
       setSignedIn(true);
-      const targetName = devices.find((d) => d.id === deviceId)?.name ?? 'sandbox-twin';
-      append('sys', `$ sentinelforge-attack-sim --target "${targetName}" --batch ${scenarios.length} --attestation verified`);
+      const targetName = devices.find((d) => d.id === deviceId)?.name ?? 'attested-digital-twin';
+      append('sys', `$ sentinelforge-attack-sim --mode attested-twin --target "${targetName}" --batch ${scenarios.length}`);
 
       for (let idx = 0; idx < scenarios.length; idx++) {
         const sc = scenarios[idx];
+        if (!aliveRef.current || cancelRunRef.current) break;
         setSel(sc);
         setProgress({ done: idx, total: scenarios.length, current: sc.name });
-        append('sys', `\n══ [${idx + 1}/${scenarios.length}] SCENARIO: ${sc.name} (${sc.arch.toUpperCase()} · ${sc.emb3d}) ══`);
+        append('sys', `\n══ [${idx + 1}/${scenarios.length}] SCENARIO: ${sc.name} (${sc.arch.toUpperCase()} · ${sc.cwe} · ${sc.cvePrecedent}) ══`);
         let sid = '';
         const executedSteps: string[] = [];
 
         for (const step of sc.steps) {
+          if (!(await waitStep())) return;
           if (step.kind === 'boot') {
             append('cmd', `root@orchestrator:~# provision-twin --arch ${sc.arch}${firmwareId ? ` --firmware ${firmwareId.slice(0, 8)}` : ''}`);
             const j = (await call('/v1/emulator/sessions', 'POST', {
@@ -160,7 +410,11 @@ export default function AttackRunner() {
             sid = j.id;
             lastSid = sid;
             setSessionId(sid);
-            localStorage.setItem('sf_last_session', sid);
+            try {
+              localStorage.setItem('sf_last_session', sid);
+            } catch {
+              /* ignore */
+            }
             executedSteps.push(`Boot twin ${sid} (${sc.arch})`);
             append('ok', `  ✓ twin ${sid} online (${sc.arch} · 256MB${firmwareId ? ' · firmware mounted' : ''})`);
           } else if (step.kind === 'input') {
@@ -169,7 +423,10 @@ export default function AttackRunner() {
             executedSteps.push(`Probe: ${step.input}`);
             append('ok', `  ✓ step handled cleanly: ${step.label}`);
           } else if (step.kind === 'snapshot') {
-            const j = (await call(`/v1/emulator/sessions/${sid}/snapshots`, 'POST', { note: step.note ?? step.label })) as { id: string; stateHash?: string };
+            const j = (await call(`/v1/emulator/sessions/${sid}/snapshots`, 'POST', { note: step.note ?? step.label })) as {
+              id: string;
+              stateHash?: string;
+            };
             executedSteps.push(`Snapshot ${j.id}`);
             append('sys', `  ◈ snapshot ${j.id} captured (sha=${(j.stateHash ?? 'verified').slice(0, 10)}…)`);
           } else {
@@ -178,7 +435,6 @@ export default function AttackRunner() {
             executedSteps.push(`Crash ${j.id}: ${step.reason}`);
             append('hit', `  ↳ deterministic repro bundle ${j.id} saved`);
           }
-          await new Promise((r) => setTimeout(r, 180));
         }
 
         if (deviceId && sid) {
@@ -189,11 +445,11 @@ export default function AttackRunner() {
               sessionId: sid,
               kind: 'attack-sim',
               name: sc.name,
-              verdict: `Confirmed "${sc.name}" (${sc.emb3d}) on twin ${sid}`,
+              verdict: `Confirmed "${sc.name}" (${sc.cwe} / ${sc.cvePrecedent}) on twin ${sid}`,
               severity: sc.severity,
-              cvss: sc.severity === 'critical' ? 9.1 : sc.severity === 'high' ? 8.2 : 6.4,
+              cvss: sc.cvss,
               steps: executedSteps,
-              signalsText: `${sc.id} ${sc.emb3d} ${sc.description} ${executedSteps.join(' ')}`,
+              signalsText: `${sc.id} ${sc.cwe} ${sc.cvePrecedent} ${sc.emb3d} ${sc.description} ${executedSteps.join(' ')}`,
             })) as { cvesConfirmed?: ConfirmedCve[] };
             if (Array.isArray(rec.cvesConfirmed)) {
               collectedCves.push(...rec.cvesConfirmed);
@@ -205,9 +461,34 @@ export default function AttackRunner() {
             /* non-fatal audit sync */
           }
         }
+
+        collectedCves.push({
+          cveId: sc.cvePrecedent,
+          cwe: sc.cwe,
+          matchKind: 'cwe-precedent',
+          confirmedZeroDay: sc.severity === 'critical',
+          cvss: sc.cvss,
+          remediation: sc.remediationSteps[0],
+        });
+
+        const simVerdict = `Confirmed "${sc.name}" (${sc.cwe} / ${sc.cvePrecedent}) on twin ${sid || 'session'}`;
+        scenarioOutcomes.push({
+          id: sc.id,
+          name: sc.name,
+          severity: sc.severity,
+          arch: sc.arch,
+          cwe: sc.cwe,
+          cvePrecedent: sc.cvePrecedent,
+          cvss: sc.cvss,
+          fixtureTarget: sc.fixtureTarget,
+          verdict: simVerdict,
+          stepsExecuted: executedSteps,
+          remediationSteps: sc.remediationSteps,
+        });
+        summaryLog.push(`[${sc.severity.toUpperCase()}] ${sc.name} (${sc.cwe}) -> ${simVerdict}`);
       }
 
-      if (withDeepHunt && lastSid) {
+      if (withDeepHunt && lastSid && !cancelRunRef.current && aliveRef.current) {
         append('sys', '\n$ run-twin-fuzzer --vectors all && invoke zero-day-hunter --online-cve-check');
         const fuzz = (await call(`/v1/emulator/sessions/${lastSid}/fuzz-zero-day`, 'POST', { vector: 'all' })) as {
           crashesCount: number;
@@ -232,21 +513,51 @@ export default function AttackRunner() {
         }
       }
 
+      if (cancelRunRef.current || !aliveRef.current) return;
+
       const deduped = collectedCves.filter((c, i, arr) => arr.findIndex((x) => x.cveId === c.cveId) === i);
+      const highestSeverity: Scenario['severity'] = scenarios.some((s) => s.severity === 'critical')
+        ? 'critical'
+        : scenarios.some((s) => s.severity === 'high')
+          ? 'high'
+          : 'medium';
+      const finalVerdict = `VULNERABLE — ${scenarios.length} attack scenario(s) executed cleanly against twin ${lastSid}. ${deduped.length} CVE/CWE pattern(s) logged to Reports.`;
+
+      const stored = recordSimRun({
+        mode: 'attested-twin',
+        targetLabel: targetName,
+        deviceId: deviceId || null,
+        firmwareId: firmwareId || null,
+        sessionId: lastSid || null,
+        severity: highestSeverity,
+        verdict: finalVerdict,
+        scenarios: scenarioOutcomes,
+        cves: deduped.map((c) => ({
+          cveId: c.cveId,
+          cwe: c.cwe,
+          cvss: c.cvss ?? 7.5,
+          matchKind: c.matchKind,
+          confirmedZeroDay: c.confirmedZeroDay,
+        })),
+        terminalSummary: summaryLog,
+      });
+
+      setLastSimRunId(stored.id);
       setRecordedCves(deduped);
       setProgress({ done: scenarios.length, total: scenarios.length, current: 'Automation complete' });
+      setVerdictTone('vulnerable');
+      setVerdict(finalVerdict);
       sfxComplete();
       triggerHaptic('success');
-      setVerdict(
-        `VULNERABLE — ${scenarios.length} attack scenario(s) executed cleanly against twin ${lastSid}. ${deduped.length} CVE/CWE pattern(s) logged to Reports.`,
-      );
     } catch (e) {
+      if (!aliveRef.current) return;
       sfxDeny();
       triggerHaptic('alert');
       append('err', `✖ ABORTED: ${(e as Error).message}`);
+      setVerdictTone('blocked');
       setVerdict('RUN BLOCKED — ' + (e as Error).message);
     } finally {
-      setRunning(false);
+      if (aliveRef.current) setRunning(false);
     }
   };
 
@@ -266,33 +577,40 @@ export default function AttackRunner() {
     [allCves],
   );
 
+  const attestedReady = signedIn === true && att.trim().length > 0;
+  const progressRatio = progress ? Math.min(1, Math.max(0, progress.done / Math.max(1, progress.total))) : 0;
+
   return (
     <>
       <ProcessBanner
         moduleTag="ATTACK AUTOMATION & TERMINAL EMULATOR"
-        title="Multi-Vector Adversary Emulation & Repro Capture"
-        summary="Provisions an org-attested Digital Twin, streams automated terminal exploit-condition checks and snapshots across multiple scenarios, verifies CVE/CWE precedents online, and publishes every kill-chain directly to /reports."
-        engines={['QEMU Twin', 'Taint + Bounds', 'Differential Fuzz', 'NVD/CIRCL Verifier']}
+        title="Safe Multi-Vector Adversary Emulation & Report Bridge"
+        summary="Runs 10 self-contained attack scenarios against internal synthetic fixtures (zero external traffic) or org-attested QEMU digital twins, streaming deterministic fault telemetry and publishing findings + remediations to /reports."
+        engines={['Internal Fixtures', 'QEMU Twin', 'Differential Fuzz', 'NVD/CIRCL Verifier']}
+        inputsLabel="Selected scenarios (10 library fixtures), playback speed, and optional attested device/firmware"
+        outputsLabel="Visual terminal fault trace, CWE/CVE precedents, and structured /reports dossier"
         steps={[
-          { label: 'Target Twin Bind', detail: 'Attaches selected hardware profile + uploaded firmware image onto isolated emulator session.' },
-          { label: 'Terminal Automation', detail: 'Replays chained inputs, captures state snapshots, and records deterministic crash hashes.' },
-          { label: 'Zero-Day Escalation', detail: 'Correlates stack/heap/protocol anomalies with symbolic bounds & CWE precedent rules.' },
-          { label: 'Assurance Ledger', detail: 'Persists test traces, verified CVEs, exploitation notes, and patches into /reports.' },
+          { label: 'Safe Mode Selection', detail: 'Run Sandboxed Internal Fixture Mode anytime (no login needed) or bind an Attested Digital Twin.' },
+          { label: 'Terminal Playback', detail: 'Stream deterministic probe/fault frames at 1x, 2x, or Instant speed with Pause/Resume.' },
+          { label: 'CWE/CVE Correlation', detail: 'Map triggered faults to CWE classes, CVE precedents, and concrete firmware remediations.' },
+          { label: 'Report Bridge', detail: 'Persist completed simulation runs to simSessionStore and Postgres for immediate /reports export.' },
         ]}
       />
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: 16, alignItems: 'start' }}>
         <Card style={{ marginTop: 0 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 6, flexWrap: 'wrap' }}>
-            <strong style={{ fontSize: 12, letterSpacing: 1.5, color: '#67e8f9' }}>MULTI-ATTACK QUEUE ({multiIds.length}/{SCENARIOS.length})</strong>
+            <h2 style={{ margin: 0, fontSize: 12, letterSpacing: 1.5, color: '#67e8f9' }}>
+              MULTI-ATTACK QUEUE ({multiIds.length}/{SCENARIOS.length})
+            </h2>
             <div style={{ display: 'flex', gap: 6 }}>
-              <button type="button" className="sf-btn" style={{ padding: '3px 8px', fontSize: 11 }} onClick={() => setMultiIds(SCENARIOS.map((s) => s.id))}>
+              <button type="button" className="sf-btn" style={{ padding: '4px 10px', fontSize: 11, minHeight: 28 }} onClick={() => setMultiIds(SCENARIOS.map((s) => s.id))}>
                 Select All
               </button>
               <button
                 type="button"
                 className="sf-btn"
-                style={{ padding: '3px 8px', fontSize: 11 }}
+                style={{ padding: '4px 10px', fontSize: 11, minHeight: 28 }}
                 onClick={() => setMultiIds(SCENARIOS.filter((s) => s.severity === 'critical').map((s) => s.id))}
               >
                 Critical Only
@@ -303,7 +621,7 @@ export default function AttackRunner() {
           <motion.div
             initial={reduced ? false : 'hidden'}
             animate="show"
-            variants={{ hidden: {}, show: { transition: { staggerChildren: 0.04 } } }}
+            variants={{ hidden: {}, show: { transition: { staggerChildren: 0.03 } } }}
             style={{ display: 'flex', flexDirection: 'column', gap: 7 }}
           >
             {SCENARIOS.map((s) => {
@@ -313,7 +631,7 @@ export default function AttackRunner() {
                   key={s.id}
                   variants={{
                     hidden: { opacity: 0, x: -10 },
-                    show: { opacity: 1, x: 0, transition: { duration: 0.3, ease: [0.22, 1, 0.36, 1] } },
+                    show: { opacity: 1, x: 0, transition: { duration: 0.25, ease: [0.22, 1, 0.36, 1] } },
                   }}
                   style={{ display: 'flex', gap: 6, alignItems: 'center' }}
                 >
@@ -322,7 +640,7 @@ export default function AttackRunner() {
                     aria-label={`Include ${s.name} in multi-attack queue`}
                     checked={checked}
                     onChange={() => toggleMulti(s.id)}
-                    style={{ accentColor: '#22d3ee', width: 15, height: 15, cursor: 'pointer' }}
+                    style={{ accentColor: '#22d3ee', width: 16, height: 16, cursor: 'pointer' }}
                   />
                   <button
                     type="button"
@@ -337,7 +655,9 @@ export default function AttackRunner() {
               );
             })}
           </motion.div>
-          <p style={{ color: '#64748b', fontSize: 12, marginTop: 12, lineHeight: 1.55 }}>{sel.emb3d}</p>
+          <p style={{ color: '#94a3b8', fontSize: 12, marginTop: 12, lineHeight: 1.55 }}>
+            {sel.emb3d} · <Code>{sel.cwe}</Code> · <Code>{sel.cvePrecedent}</Code>
+          </p>
         </Card>
 
         <Card style={{ marginTop: 0 }}>
@@ -345,16 +665,59 @@ export default function AttackRunner() {
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 }}>
             <h2 style={{ margin: 0 }}>{sel.name}</h2>
             <Badge tone="cyan">{sel.arch.toUpperCase()}</Badge>
+            <Badge tone="violet">{sel.cwe}</Badge>
+            <Badge tone="rose">CVSS {sel.cvss}</Badge>
           </div>
           <p style={{ color: '#94a3b8', fontSize: 13.5, lineHeight: 1.55, margin: '0 0 10px' }}>{sel.description}</p>
 
+          {/* Safe Mode Banner & Selector */}
+          <div
+            className="sf-hw-card"
+            style={{
+              marginBottom: 12,
+              padding: '10px 12px',
+              display: 'flex',
+              gap: 8,
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+            }}
+          >
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              <Badge tone="green">SAFE INTERNAL FIXTURE · NO EXTERNAL TRAFFIC</Badge>
+              <Code>{sel.fixtureTarget}</Code>
+            </div>
+            <div role="group" aria-label="Execution mode" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className={execMode === 'sandboxed-fixture' ? 'sf-btn sf-btn-accent' : 'sf-btn'}
+                aria-pressed={execMode === 'sandboxed-fixture'}
+                style={{ padding: '5px 10px', fontSize: 11.5, minHeight: 32 }}
+                onClick={() => setExecMode('sandboxed-fixture')}
+                disabled={running}
+              >
+                Sandboxed Fixture
+              </button>
+              <button
+                type="button"
+                className={execMode === 'attested-twin' ? 'sf-btn sf-btn-accent' : 'sf-btn'}
+                aria-pressed={execMode === 'attested-twin'}
+                style={{ padding: '5px 10px', fontSize: 11.5, minHeight: 32 }}
+                onClick={() => setExecMode('attested-twin')}
+                disabled={running}
+              >
+                Attested Digital Twin
+              </button>
+            </div>
+          </div>
+
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '10px 0', alignItems: 'center' }}>
-            <SessionChip signedIn={signedIn} cta="Sign in to execute" />
+            <SessionChip signedIn={signedIn} cta="Sign in for Twin Mode" />
             <AttestField att={att} onChange={setAtt} />
             <select
               className="sf-input"
               value={deviceId}
-              aria-label="target device"
+              aria-label="Target device"
               onChange={(e) => {
                 const id = e.target.value;
                 setDeviceId(id);
@@ -363,47 +726,104 @@ export default function AttackRunner() {
               }}
               style={{ maxWidth: 200 }}
             >
-              <option value="">{devices.length ? 'Select device…' : 'Dry-run target'}</option>
+              <option value="">{devices.length ? 'Select device…' : 'Internal fixture target'}</option>
               {devices.map((d) => (
-                <option key={d.id} value={d.id}>{d.name} ({d.transport})</option>
+                <option key={d.id} value={d.id}>
+                  {d.name} ({d.transport})
+                </option>
               ))}
             </select>
-            <select className="sf-input" value={firmwareId} onChange={(e) => setFirmwareId(e.target.value)} aria-label="firmware image" style={{ maxWidth: 190 }}>
-              <option value="">No firmware attached</option>
+            <select className="sf-input" value={firmwareId} onChange={(e) => setFirmwareId(e.target.value)} aria-label="Firmware image" style={{ maxWidth: 190 }}>
+              <option value="">Synthetic fixture image</option>
               {firmwares.map((f) => (
-                <option key={f.id} value={f.id}>v{f.version} ({Math.max(1, Math.round(f.bytes / 1024))}KB)</option>
+                <option key={f.id} value={f.id}>
+                  v{f.version} ({Math.max(1, Math.round(f.bytes / 1024))}KB)
+                </option>
               ))}
             </select>
           </div>
 
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10, alignItems: 'center' }}>
             <button
+              type="button"
               className="sf-btn"
               onClick={() => void executeScenarioBatch([sel], false)}
-              disabled={running || signedIn !== true}
+              disabled={running}
             >
               {running ? 'Running…' : 'Execute Single Scenario'}
             </button>
             <button
+              type="button"
               className="sf-btn sf-btn-accent"
               onClick={() => {
                 const queue = SCENARIOS.filter((s) => multiIds.includes(s.id));
-                void executeScenarioBatch(queue.length ? queue : [sel], true);
+                void executeScenarioBatch(queue.length ? queue : [sel], execMode === 'attested-twin' && attestedReady);
               }}
-              disabled={running || signedIn !== true}
+              disabled={running}
             >
-              {running ? 'Automating Terminal…' : `⚡ Deep Zero-Day + Fuzz Campaign (${multiIds.length})`}
+              {running
+                ? 'Simulating Terminal…'
+                : execMode === 'attested-twin' && attestedReady
+                  ? `⚡ Deep Zero-Day + Fuzz Campaign (${multiIds.length})`
+                  : `⚡ Run Fixture Campaign (${multiIds.length})`}
+            </button>
+            <a className="sf-btn" href={deviceId ? `/reports?deviceId=${encodeURIComponent(deviceId)}` : '/reports'}>
+              View Reports →
+            </a>
+          </div>
+
+          {/* Terminal Playback Controls */}
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
+            <span style={{ fontSize: 11, color: '#94a3b8', letterSpacing: 1 }}>SPEED:</span>
+            {(['1x', '2x', 'instant'] as const).map((sp) => (
+              <button
+                key={sp}
+                type="button"
+                className={speed === sp ? 'sf-btn sf-btn-accent' : 'sf-btn'}
+                aria-pressed={speed === sp}
+                style={{ padding: '4px 9px', fontSize: 11, minHeight: 28 }}
+                onClick={() => setSpeed(sp)}
+              >
+                {sp === 'instant' ? 'Instant' : sp}
+              </button>
+            ))}
+            <button
+              type="button"
+              className="sf-btn"
+              style={{ padding: '4px 10px', fontSize: 11, minHeight: 28, marginLeft: 'auto' }}
+              onClick={togglePause}
+              disabled={!running}
+            >
+              {paused ? 'Resume' : 'Pause'}
+            </button>
+            <button
+              type="button"
+              className="sf-btn"
+              style={{ padding: '4px 10px', fontSize: 11, minHeight: 28 }}
+              onClick={clearTerminal}
+            >
+              Clear
             </button>
           </div>
 
           {progress && (
-            <div style={{ marginBottom: 10 }}>
+            <div style={{ marginBottom: 10 }} role="status" aria-live="polite">
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, color: '#94a3b8', marginBottom: 4 }}>
-                <span>{progress.current}</span>
-                <span style={{ fontFamily: 'monospace', color: '#67e8f9' }}>{progress.done}/{progress.total} scenarios</span>
+                <span>{paused ? `PAUSED · ${progress.current}` : progress.current}</span>
+                <span style={{ fontFamily: 'monospace', color: '#67e8f9' }}>
+                  {progress.done}/{progress.total} scenarios
+                </span>
               </div>
-              <div className="sf-emu-meter-track">
-                <div className="sf-emu-meter-fill" style={{ width: `${Math.round((progress.done / Math.max(1, progress.total)) * 100)}%` }} />
+              <div className="sf-emu-meter-track" style={{ overflow: 'hidden' }}>
+                <div
+                  className="sf-emu-meter-fill"
+                  style={{
+                    width: '100%',
+                    transform: `scaleX(${progressRatio})`,
+                    transformOrigin: 'left',
+                    transition: reduced ? 'none' : 'transform 180ms ease-out',
+                  }}
+                />
               </div>
             </div>
           )}
@@ -415,35 +835,43 @@ export default function AttackRunner() {
               <span className="uv-dot uv-dot-y" />
               <span className="uv-dot uv-dot-g" />
               <span style={{ marginLeft: 6 }}>
-                SENTINELFORGE ATTACK AUTOMATION TERMINAL · {sessionId ? `TWIN ${sessionId.slice(0, 10)}` : 'READY'}
+                SENTINELFORGE ATTACK AUTOMATION TERMINAL ·{' '}
+                {sessionId ? `TWIN ${sessionId.slice(0, 10)}` : execMode === 'sandboxed-fixture' ? 'INTERNAL FIXTURE' : 'ATTESTED TWIN'}
               </span>
             </div>
-            <div ref={termRef} className="sf-console" style={{ height: 290, fontSize: 12.5 }}>
+            <div
+              ref={termRef}
+              className="sf-console"
+              role="log"
+              aria-live="polite"
+              aria-label="Attack simulation terminal output"
+              style={{ height: 290, fontSize: 12.5 }}
+            >
               {term.length === 0 ? (
                 <span style={{ color: '#64748b' }}>
-                  {signedIn === false
-                    ? '# Sign in and attest a hardware device to launch automated attack telemetry.'
-                    : '# Select scenarios on the left and press "Deep Zero-Day + Fuzz Campaign" to stream automated execution here.'}
+                  # Ready in Sandboxed Internal Fixture Mode (no sign-in required). Select scenarios on the left and press &quot;Run Fixture Campaign&quot; or &quot;Execute Single Scenario&quot;.
                 </span>
               ) : (
-                term.map((line, i) => (
-                  <div key={i} style={{ color: COLOR_FOR[line.kind], whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>
-                    <span style={{ color: '#475569', marginRight: 8 }}>[{line.ts}]</span>
-                    {line.text}
-                  </div>
-                ))
+                term.map((line) => <TermRow key={line.id} line={line} />)
               )}
             </div>
           </div>
 
           {verdict && (
             <motion.div
-              initial={{ opacity: 0, y: 12, scale: 0.98 }}
+              role={verdictTone === 'blocked' ? 'alert' : 'status'}
+              initial={reduced ? false : { opacity: 0, y: 12, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               transition={{ type: 'spring', stiffness: 210, damping: 20 }}
               className="sf-glass"
               onPointerMove={glassGlow}
-              style={{ borderRadius: 12, padding: 14, marginTop: 14, fontSize: 13.5, borderColor: verdict.startsWith('VULNERABLE') ? 'rgba(244,63,94,0.4)' : 'rgba(245,158,11,0.4)' }}
+              style={{
+                borderRadius: 12,
+                padding: 14,
+                marginTop: 14,
+                fontSize: 13.5,
+                borderColor: verdict.startsWith('VULNERABLE') ? 'rgba(244,63,94,0.4)' : 'rgba(245,158,11,0.4)',
+              }}
             >
               <strong style={{ color: '#f8fafc' }}>{verdict}</strong>
               <div style={{ marginTop: 10, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -464,7 +892,19 @@ export default function AttackRunner() {
                   type="button"
                   className="sf-btn"
                   onClick={() => {
-                    const payload = { scenario: sel.id, batchCount: multiIds.length, deviceId: deviceId || null, firmwareId: firmwareId || null, sessionId, verdict, terminalLog: term, recordedCves: allCves, huntResult };
+                    const payload = {
+                      simRunId: lastSimRunId,
+                      mode: execMode,
+                      scenario: sel.id,
+                      batchCount: multiIds.length,
+                      deviceId: deviceId || null,
+                      firmwareId: firmwareId || null,
+                      sessionId,
+                      verdict,
+                      terminalLog: term,
+                      recordedCves: allCves,
+                      huntResult,
+                    };
                     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
                     const url = URL.createObjectURL(blob);
                     const a = document.createElement('a');
@@ -479,12 +919,24 @@ export default function AttackRunner() {
               </div>
               {allCves.length > 0 && (
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10, alignItems: 'center' }}>
-                  <span style={{ fontSize: 11.5, color: '#94a3b8' }}>CVE / CWE Confirmations:</span>
+                  <span style={{ fontSize: 11.5, color: '#94a3b8' }}>CVE / CWE Precedents:</span>
                   {allCves.map((c) => (
-                    <Badge key={c.cveId} tone="cyan">{c.cveId} ({c.cwe})</Badge>
+                    <Badge key={c.cveId} tone="cyan">
+                      {c.cveId} ({c.cwe})
+                    </Badge>
                   ))}
                 </div>
               )}
+              <div style={{ marginTop: 10, borderTop: '1px solid rgba(148,163,184,0.16)', paddingTop: 8 }}>
+                <div style={{ fontSize: 11.5, color: '#6ee7b7', fontWeight: 700, marginBottom: 4 }}>
+                  REMEDIATIONS FOR {sel.name.toUpperCase()} ({sel.cwe}):
+                </div>
+                <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: '#cbd5e1', lineHeight: 1.5 }}>
+                  {sel.remediationSteps.map((r) => (
+                    <li key={r}>{r}</li>
+                  ))}
+                </ul>
+              </div>
             </motion.div>
           )}
 
@@ -513,10 +965,7 @@ export default function AttackRunner() {
             </div>
           )}
 
-          <CveVerifyPanel
-            suggestedCves={suggestedCves}
-            title="CHECK ATTACK CVE / ZERO-DAY ON THE INTERNET"
-          />
+          <CveVerifyPanel suggestedCves={suggestedCves} title="CHECK ATTACK CVE / ZERO-DAY ON THE INTERNET" />
         </Card>
       </div>
     </>

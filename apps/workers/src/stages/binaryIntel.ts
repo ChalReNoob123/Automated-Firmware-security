@@ -5,6 +5,7 @@
 import type { ElfHardening, ElfInfo, EntropySummary } from './binary.js';
 import type { SbomComponent } from './sbom.js';
 import type { SinkHit } from './static.js';
+import type { ProcessMetadata } from './zeroDayHeuristic.js';
 
 export type BinaryIntelProfile = {
   frameworks: string[];
@@ -14,6 +15,7 @@ export type BinaryIntelProfile = {
   attackSurfaceScore: number; // 0..100 composite exposure score
   exploitMitigationPosture: 'hardened' | 'partial' | 'unhardened' | 'unknown';
   recommendations: string[];
+  process?: ProcessMetadata;
 };
 
 const FRAMEWORK_RULES: { name: string; re: RegExp }[] = [
@@ -92,6 +94,13 @@ export function analyzeBinaryIntelligence(input: {
   if (entropy?.suspiciousPacking) recommendations.push(`Inspect ${entropy.highEntropyRegions} high-entropy region(s) for packed/obfuscated stages.`);
   if (sinks.length) recommendations.push(`Replace memory-unsafe sinks (${sinks.slice(0, 4).map((s) => s.sink).join(', ')}) with bounded alternatives.`);
 
+  const inputsAnalyzed: string[] = [`text(${text.length} chars)`];
+  if (input.elf && 'valid' in input.elf && input.elf.valid) inputsAnalyzed.push(`elf(${input.elf.machine}/${input.elf.bits}-bit)`);
+  if (hardening) inputsAnalyzed.push('elf-hardening');
+  if (entropy) inputsAnalyzed.push(`entropy(${entropy.windowsScanned} windows)`);
+  if (sinks.length > 0) inputsAnalyzed.push(`sinks(${sinks.length})`);
+  if (sbom.length > 0) inputsAnalyzed.push(`sbom(${sbom.length})`);
+
   return {
     frameworks,
     toolchains,
@@ -100,5 +109,13 @@ export function analyzeBinaryIntelligence(input: {
     attackSurfaceScore,
     exploitMitigationPosture: posture,
     recommendations,
+    process: {
+      stage: 'binary-intel',
+      algorithm: 'RTOS/toolchain/crypto/network signature profiler + ELF mitigation posture scorer',
+      inputsAnalyzed,
+      checksExecuted: FRAMEWORK_RULES.length + TOOLCHAIN_RULES.length + WEAK_CRYPTO_RULES.length + NET_EXPOSURE_RULES.length,
+      decisionRule:
+        'Aggregates ELF hardening gaps, high-entropy packing flags, unsafe sink density, weak crypto primitives, and network exposure into a 0..100 attackSurfaceScore.',
+    },
   };
 }

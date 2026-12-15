@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef } from 'react';
+import { useQuality } from '../quality';
 import { canvasBakeCache } from '../lib/cacheMemory';
 
 export type CanvasTheme =
@@ -69,9 +70,10 @@ function getCachedGlowStamp(cA: string, cB?: string): HTMLCanvasElement {
 }
 
 // High-performance 2D Canvas atmospheric backdrop with cached glow stamps,
-// 30fps throttling, IntersectionObserver, and visibilitychange pausing.
+// quality-adaptive 120fps delta-time (dt) physics, IntersectionObserver, and visibilitychange pausing.
 export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasTheme; opacity?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const quality = useQuality();
 
   useEffect(() => {
     const canvas = ref.current;
@@ -82,7 +84,8 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const cfg = PALETTES[theme];
     const rng = mulberry(theme.split('').reduce((a, ch) => a * 31 + ch.charCodeAt(0), 7));
-    const nodes = Array.from({ length: 24 }, () => ({
+    const nodeCount = quality.tier === 'low' ? 14 : quality.tier === 'standard' ? 20 : 24;
+    const nodes = Array.from({ length: nodeCount }, () => ({
       x: rng(),
       y: rng(),
       vx: (rng() - 0.5) * 0.00018,
@@ -90,6 +93,14 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
       r: 1.2 + rng() * 1.8,
       alt: rng() > 0.5,
     }));
+
+    // Adaptive cadence: uncapped (up to 120fps+) on ultra/high, ~60fps on standard, ~30fps on low
+    const minFrameIntervalMs =
+      quality.tier === 'ultra' || quality.tier === 'high'
+        ? 8.0
+        : quality.tier === 'standard'
+          ? 16.2
+          : 33.0;
 
     let px = 0.5;
     let py = 0.5;
@@ -103,7 +114,7 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
     };
 
     const resize = () => {
-      const dpr = Math.min(2.0, window.devicePixelRatio || 1);
+      const dpr = Math.min(quality.bakeDpr || 2.0, window.devicePixelRatio || 1);
       const w = Math.max(1, canvas.clientWidth);
       const h = Math.max(1, canvas.clientHeight);
       canvas.width = Math.round(w * dpr);
@@ -117,14 +128,15 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
     const stamp1 = getCachedGlowStamp(cfg.c1, cfg.c2);
     const stamp2 = getCachedGlowStamp(cfg.c2);
 
-    const draw = (ms: number) => {
+    const draw = (ms: number, dtFactor: number) => {
       const t = ms * 0.001;
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
       if (!w || !h) return;
 
-      px += (tx - px) * 0.06;
-      py += (ty - py) * 0.06;
+      const lerpAlpha = 1 - Math.pow(1 - 0.06, dtFactor);
+      px += (tx - px) * lerpAlpha;
+      py += (ty - py) * lerpAlpha;
 
       ctx.clearRect(0, 0, w, h);
 
@@ -136,8 +148,8 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
 
       for (const n of nodes) {
         if (!reduced) {
-          n.x = (n.x + n.vx + 1) % 1;
-          n.y = (n.y + n.vy + 1) % 1;
+          n.x = (n.x + n.vx * dtFactor + 1) % 1;
+          n.y = (n.y + n.vy * dtFactor + 1) % 1;
         }
       }
       const maxDistSq = 190 * 190;
@@ -238,7 +250,7 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
     };
 
     if (reduced) {
-      draw(0);
+      draw(0, 1);
       return () => ro.disconnect();
     }
 
@@ -246,30 +258,51 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
     let alive = true;
     let inView = true;
     let lastDraw = 0;
+
     const tick = (ms: number) => {
       raf = 0;
-      if (!alive || !inView || document.visibilityState !== 'visible') return;
-      if (ms - lastDraw >= 32) {
+      if (!alive || !inView || document.visibilityState !== 'visible') {
+        lastDraw = 0;
+        return;
+      }
+      if (lastDraw === 0) {
         lastDraw = ms;
-        draw(ms);
+        draw(ms, 1);
+      } else {
+        const elapsed = ms - lastDraw;
+        // Allow 0.5ms tolerance on high/ultra so 120Hz rAF jitter (~8.1ms) does not drop to 60Hz
+        const threshold = quality.tier === 'ultra' || quality.tier === 'high' ? 7.5 : minFrameIntervalMs;
+        if (elapsed >= threshold) {
+          const dtSec = Math.min(0.05, Math.max(0.001, elapsed / 1000));
+          const dtFactor = dtSec * 60;
+          lastDraw = ms;
+          draw(ms, dtFactor);
+        }
       }
       raf = requestAnimationFrame(tick);
     };
+
     const startLoop = () => {
-      if (alive && inView && document.visibilityState === 'visible' && !raf) {
-        raf = requestAnimationFrame(tick);
+      if (alive && inView && document.visibilityState === 'visible') {
+        if (!raf) {
+          lastDraw = 0;
+          raf = requestAnimationFrame(tick);
+        }
+      } else {
+        lastDraw = 0;
+        if (raf) {
+          cancelAnimationFrame(raf);
+          raf = 0;
+        }
       }
     };
+
     const io =
       typeof IntersectionObserver !== 'undefined'
         ? new IntersectionObserver(
             (entries) => {
               inView = entries.some((e) => e.isIntersecting);
-              if (inView) startLoop();
-              else {
-                cancelAnimationFrame(raf);
-                raf = 0;
-              }
+              startLoop();
             },
             { rootMargin: '100px' },
           )
@@ -286,13 +319,14 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
       ro.disconnect();
       window.removeEventListener('pointermove', onPointer);
     };
-  }, [theme]);
+  }, [theme, quality.tier, quality.bakeDpr]);
 
   return (
     <canvas
       ref={ref}
       aria-hidden
       data-canvas-theme={theme}
+      data-quality-tier={quality.tier}
       style={{
         position: 'fixed',
         inset: 0,

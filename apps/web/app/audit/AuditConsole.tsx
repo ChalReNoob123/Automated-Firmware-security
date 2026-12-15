@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Badge, Card, Empty, glassGlow } from '../components/ui';
+import ProcessBanner from '../components/ProcessBanner';
 import { AttestField, SessionChip } from '../components/Gate';
 import { apiFetch, getAccess } from '../lib/auth';
 import { triggerHaptic } from '../lib/xrControls';
@@ -140,6 +141,20 @@ export default function AuditConsole() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <ProcessBanner
+        moduleTag="ENDPOINT & NETWORK AUDIT"
+        title="Attestation-Gated Endpoint Pentest & Network Telemetry Anomaly Pipeline"
+        summary="Evaluates registered IoT devices against physical debug port exposure, TLS protocol hygiene, and Secure Boot enforcement while inspecting traffic flows for cleartext leakage and credential brute-force bursts."
+        engines={['Endpoint Pentest', 'Protocol State Guard', 'Flow Anomaly Engine']}
+        inputsLabel="Attested deviceId, open ports, TLS version, Secure Boot state & traffic flows"
+        outputsLabel="Hardening posture grade, per-vector check verdicts & remediation actions"
+        steps={[
+          { label: 'Verify Scope', detail: 'Validate active organization session and x-attestation-id authorization.' },
+          { label: 'Endpoint Probe', detail: 'Assess open service/debug ports, TLS cipher version, and Secure Boot Root of Trust.' },
+          { label: 'Flow Analysis', detail: 'Detect unencrypted protocols, anomalous byte spikes, and failed auth bursts.' },
+          { label: 'Remediate', detail: 'Emit prioritized remediation playbooks for every failed vector or flow anomaly.' },
+        ]}
+      />
       <Card style={{ marginTop: 0 }}>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
           <SessionChip signedIn={signedIn} cta="Sign in to audit endpoints" />

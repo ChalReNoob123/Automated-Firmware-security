@@ -3,6 +3,8 @@
 // Ghidra/angr handoff happen downstream; this stage catches the cheap, high-signal wins
 // and records dangerous-sink references for the symbolic engine (Module 5).
 
+import type { ProcessMetadata } from './zeroDayHeuristic.js';
+
 export type SecretFinding = {
   ruleId: string;
   severity: 'high' | 'medium';
@@ -11,6 +13,12 @@ export type SecretFinding = {
 };
 
 export type SinkHit = { sink: string; count: number };
+
+export type StaticScanResult = {
+  secrets: SecretFinding[];
+  sinks: SinkHit[];
+  process: ProcessMetadata;
+};
 
 // False-positive control: a value that looks assigned but is obviously a placeholder
 // ("password": "changeme", "${API_KEY}") is not a finding — reporting it trains analysts
@@ -115,4 +123,23 @@ export function scanSinks(text: string): SinkHit[] {
     if (count > 0) out.push({ sink, count });
   }
   return out.sort((a, b) => b.count - a.count);
+}
+
+export function describeStaticProcess(textLength: number): ProcessMetadata {
+  return {
+    stage: 'static',
+    algorithm: 'Shannon-entropy-gated secret matcher + dangerous C/POSIX sink frequency counter',
+    inputsAnalyzed: [textLength > 0 ? `extracted-text(${textLength} chars)` : 'empty'],
+    checksExecuted: SECRET_RULES.length + DANGEROUS_SINKS.length,
+    decisionRule:
+      'Filters out placeholder tokens; gates generic secret patterns on Shannon entropy >= 3.2 bits/char; counts word-bounded sink calls.',
+  };
+}
+
+export function scanStaticWithProcess(text: string): StaticScanResult {
+  return {
+    secrets: scanSecrets(text),
+    sinks: scanSinks(text),
+    process: describeStaticProcess(text.length),
+  };
 }

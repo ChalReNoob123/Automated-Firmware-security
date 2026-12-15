@@ -1,9 +1,11 @@
 'use client';
 import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
-import { API_URL, getMe, logoutEverywhere } from './lib/auth';
+import { API_URL, apiFetch, getMe, logoutEverywhere } from './lib/auth';
 import { triggerHaptic } from './lib/xrControls';
 import BrandLogo from './components/BrandLogo';
+import HelpDrawer from './components/HelpDrawer';
+import PerfHud from './components/PerfHud';
 import MenuOverlay from './MenuOverlay';
 
 type NavIconId =
@@ -26,7 +28,7 @@ type NavGroup = {
   items: { label: string; href: string; icon: NavIconId; badge?: string }[];
 };
 
-const GROUPS: NavGroup[] = [
+export const GROUPS: NavGroup[] = [
   {
     section: 'Command Center',
     items: [
@@ -63,6 +65,15 @@ const GROUPS: NavGroup[] = [
 ];
 
 const TOTAL_MODULES = GROUPS.reduce((sum, g) => sum + g.items.length, 0);
+
+type MeSummary = { username: string; role: string } | null;
+
+type OpsStatusSnapshot = {
+  healthyNodes: number;
+  totalNodes: number;
+  scanScore: number | null;
+  scanStatus: string | null;
+};
 
 const NavIcon = memo(function NavIcon({ id }: { id: NavIconId }) {
   const common = {
@@ -254,23 +265,111 @@ const Clock = memo(function Clock({ compact = false }: { compact?: boolean }) {
   );
 });
 
-// Active operator chip only — authentication lives cleanly on standalone
-// /login and /signup pages rather than inside the navigation bar.
-const OperatorStatus = memo(function OperatorStatus({ compact = false }: { compact?: boolean }) {
-  const [me, setMe] = useState<{ username: string; role: string } | null | undefined>(undefined);
-  const check = async () => {
-    const u = await getMe();
-    setMe(u ? { username: u.username, role: u.role } : null);
-  };
+/**
+ * Live System Status pill polling `/v1/ops/*` strictly when `signedIn === true`
+ * (confirmed via `getMe()`) AND `document.visibilityState === 'visible'`.
+ */
+const LiveOpsPill = memo(function LiveOpsPill({
+  signedIn,
+  compact = false,
+}: {
+  signedIn: boolean;
+  compact?: boolean;
+}) {
+  const [ops, setOps] = useState<OpsStatusSnapshot | null>(null);
+
   useEffect(() => {
-    void check();
+    if (!signedIn) {
+      setOps(null);
+      return;
+    }
+    let live = true;
+
+    const pollOps = async () => {
+      if (!live || document.visibilityState !== 'visible') return;
+      try {
+        const [lbRes, scanRes] = await Promise.all([
+          apiFetch('/v1/ops/load-balancer/status'),
+          apiFetch('/v1/ops/self-scan/status'),
+        ]);
+        if (!live) return;
+        let healthyNodes = 0;
+        let totalNodes = 0;
+        if (lbRes.ok) {
+          const lb = (await lbRes.json()) as { nodes?: { status?: string }[] };
+          const nodes = lb.nodes ?? [];
+          totalNodes = nodes.length;
+          healthyNodes = nodes.filter((n) => n.status === 'healthy').length;
+        }
+        let scanScore: number | null = null;
+        let scanStatus: string | null = null;
+        if (scanRes.ok) {
+          const sc = (await scanRes.json()) as { lastScan?: { score?: number; status?: string } | null };
+          scanScore = typeof sc.lastScan?.score === 'number' ? sc.lastScan.score : null;
+          scanStatus = sc.lastScan?.status ?? null;
+        }
+        if (live && (totalNodes > 0 || scanStatus !== null)) {
+          setOps({ healthyNodes, totalNodes, scanScore, scanStatus });
+        }
+      } catch {
+        /* non-fatal status telemetry */
+      }
+    };
+
+    void pollOps();
+    const iv = window.setInterval(pollOps, 30_000);
     const onVis = () => {
-      if (document.visibilityState === 'visible') void check();
+      if (document.visibilityState === 'visible') void pollOps();
     };
     document.addEventListener('visibilitychange', onVis);
-    return () => document.removeEventListener('visibilitychange', onVis);
-  }, []);
+    return () => {
+      live = false;
+      window.clearInterval(iv);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [signedIn]);
 
+  if (!signedIn || compact || !ops) return null;
+
+  const isWarn = ops.scanStatus === 'vulnerable' || (ops.totalNodes > 0 && ops.healthyNodes < ops.totalNodes);
+  const dotColor = isWarn ? '#fbbf24' : '#34d399';
+  const lbText = ops.totalNodes > 0 ? `LB ${ops.healthyNodes}/${ops.totalNodes}` : 'LB READY';
+  const scanText = ops.scanScore !== null ? `SCAN ${ops.scanScore}%` : ops.scanStatus?.toUpperCase() ?? '24/7 ON';
+
+  return (
+    <a
+      href="/telemetry"
+      className="sf-live-ops-pill"
+      title="Load Balancer & 24/7 Self-Scanner status — open SIEM & Watchdog"
+      aria-label={`System readiness: ${lbText}, ${scanText}`}
+    >
+      <span
+        style={{
+          width: 6,
+          height: 6,
+          borderRadius: '50%',
+          background: dotColor,
+          boxShadow: `0 0 8px ${dotColor}`,
+          flexShrink: 0,
+        }}
+        aria-hidden="true"
+      />
+      <span>{lbText}</span>
+      <span aria-hidden="true" style={{ opacity: 0.45 }}>·</span>
+      <span style={{ color: isWarn ? '#fde68a' : '#6ee7b7' }}>{scanText}</span>
+    </a>
+  );
+});
+
+const OperatorStatus = memo(function OperatorStatus({
+  me,
+  onSignedOut,
+  compact = false,
+}: {
+  me: MeSummary | undefined;
+  onSignedOut: () => void;
+  compact?: boolean;
+}) {
   if (!me) return null;
   if (compact) {
     return (
@@ -296,7 +395,7 @@ const OperatorStatus = memo(function OperatorStatus({ compact = false }: { compa
         onClick={async () => {
           triggerHaptic('tap');
           await logoutEverywhere();
-          setMe(null);
+          onSignedOut();
           location.href = '/login';
         }}
       >
@@ -311,10 +410,34 @@ export default function Nav() {
   const [scrolled, setScrolled] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [perfOpen, setPerfOpen] = useState(false);
   const [navFilter, setNavFilter] = useState('');
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
+  const [me, setMe] = useState<MeSummary | undefined>(undefined);
   const linksRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
+
+  const signedIn = me !== null && me !== undefined;
+
+  useEffect(() => {
+    let live = true;
+    const syncMe = async () => {
+      const u = await getMe();
+      if (live) {
+        setMe(u ? { username: u.username, role: u.role } : null);
+      }
+    };
+    void syncMe();
+    const onVis = () => {
+      if (document.visibilityState === 'visible') void syncMe();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      live = false;
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, []);
 
   const q = navFilter.trim().toLowerCase();
   const visibleGroups = useMemo(
@@ -350,18 +473,35 @@ export default function Nav() {
       /* storage unavailable */
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
-      if (filterRef.current) {
+      const inEditable = Boolean(
+        t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable),
+      );
+      if (e.key === 'F1') {
         e.preventDefault();
-        filterRef.current.focus();
+        setHelpOpen((v) => !v);
+        return;
+      }
+      if (inEditable) return;
+      if (e.key === '?' || (e.shiftKey && e.key === '/')) {
+        e.preventDefault();
+        setHelpOpen((v) => !v);
+        return;
+      }
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (filterRef.current) {
+          e.preventDefault();
+          filterRef.current.focus();
+        }
       }
     };
+    const onOpenHelp = () => setHelpOpen(true);
     window.addEventListener('keydown', onKey);
+    window.addEventListener('sf:open-help', onOpenHelp);
     return () => {
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('sf:open-help', onOpenHelp);
     };
   }, []);
 
@@ -381,6 +521,10 @@ export default function Nav() {
   const toggleSection = useCallback((section: string) => {
     setCollapsedSections((prev) => ({ ...prev, [section]: !prev[section] }));
   }, []);
+
+  const closePerf = useCallback(() => setPerfOpen(false), []);
+  const closeHelp = useCallback(() => setHelpOpen(false), []);
+  const closeMenu = useCallback(() => setMenu(false), []);
 
   useEffect(() => {
     const el = linksRef.current;
@@ -422,20 +566,28 @@ export default function Nav() {
           <a href="/" className="sf-brand" aria-label="SentinelForge home">
             <BrandLogo collapsed={collapsed} size={collapsed ? 30 : 36} />
           </a>
-          <button
-            type="button"
-            className="sf-rail-toggle"
-            onClick={toggleCollapse}
-            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              {collapsed ? <polyline points="9 18 15 12 9 6" /> : <polyline points="15 18 9 12 15 6" />}
-            </svg>
-          </button>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            {!collapsed && (
+              <span className="sf-nav-module-badge" title={`${TOTAL_MODULES} active workspace modules`}>
+                {TOTAL_MODULES}
+              </span>
+            )}
+            <button
+              type="button"
+              className="sf-rail-toggle"
+              onClick={toggleCollapse}
+              aria-expanded={!collapsed}
+              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                {collapsed ? <polyline points="9 18 15 12 9 6" /> : <polyline points="15 18 9 12 15 6" />}
+              </svg>
+            </button>
+          </div>
         </div>
 
-        {/* Inline Module Filter (replaces Command Palette trigger) */}
+        {/* Inline Module Filter */}
         {!collapsed && (
           <div className="sf-nav-filter sf-nav-filter-pro">
             <svg className="sf-nav-filter-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -469,10 +621,22 @@ export default function Nav() {
           </div>
         )}
 
-        {/* Mobile Compact Right Cluster (Command Palette removed) */}
+        {/* Mobile Compact Right Cluster */}
         <div className="sf-nav-mobile-cluster">
           <span className="sf-nav-mobile-route">{activeItemLabel}</span>
           <ApiDot compact />
+          <button
+            type="button"
+            className="sf-dock-tool-btn sf-dock-tool-btn--compact"
+            aria-label="Open interactive workspace help"
+            aria-expanded={helpOpen}
+            onClick={() => {
+              triggerHaptic('tap');
+              setHelpOpen(true);
+            }}
+          >
+            ?
+          </button>
           <button
             type="button"
             className="sf-burger"
@@ -548,12 +712,48 @@ export default function Nav() {
           )}
         </nav>
 
-        {/* Bottom Telemetry Dock (cleanly separated status, haptics, and workspace index) */}
+        {/* Bottom Telemetry Dock */}
         <div className="sf-nav-dock">
           <div className={collapsed ? 'sf-dock-telemetry-split compact' : 'sf-dock-telemetry-split'}>
             <ApiDot compact={collapsed} />
             <Clock compact={collapsed} />
           </div>
+
+          <LiveOpsPill signedIn={signedIn} compact={collapsed} />
+
+          {/* Interactive Help (?) & 120 FPS Perf HUD toggles */}
+          <div className={collapsed ? 'sf-dock-tools compact' : 'sf-dock-tools'}>
+            <button
+              type="button"
+              className={`sf-dock-tool-btn${helpOpen ? ' active' : ''}`}
+              aria-label="Open interactive workspace help"
+              aria-expanded={helpOpen}
+              title="Interactive Workspace Help (? or F1)"
+              onClick={() => {
+                triggerHaptic('select');
+                setHelpOpen((v) => !v);
+              }}
+            >
+              <span aria-hidden="true" style={{ fontWeight: 800, color: '#67e8f9' }}>?</span>
+              {!collapsed && <span>Help</span>}
+              {!collapsed && <kbd className="sf-dock-kbd">?</kbd>}
+            </button>
+            <button
+              type="button"
+              className={`sf-dock-tool-btn${perfOpen ? ' active' : ''}`}
+              aria-label="Toggle 120 FPS and Memory telemetry HUD"
+              aria-expanded={perfOpen}
+              title="120 FPS & Cache Memory Telemetry HUD"
+              onClick={() => {
+                triggerHaptic('tap');
+                setPerfOpen((v) => !v);
+              }}
+            >
+              <span className="sf-dock-perf-dot" aria-hidden="true" />
+              {!collapsed && <span>120 FPS · MEM</span>}
+            </button>
+          </div>
+
           {!collapsed && (
             <button
               type="button"
@@ -574,9 +774,7 @@ export default function Nav() {
               <span className="sf-dock-audio-state">Active</span>
             </button>
           )}
-          {!collapsed && (
-            <div className="sf-dock-divider" aria-hidden="true" />
-          )}
+          {!collapsed && <div className="sf-dock-divider" aria-hidden="true" />}
           {!collapsed && (
             <button
               type="button"
@@ -600,10 +798,12 @@ export default function Nav() {
               <span className="sf-dock-index-badge">{TOTAL_MODULES} →</span>
             </button>
           )}
-          <OperatorStatus compact={collapsed} />
+          <OperatorStatus me={me} onSignedOut={() => setMe(null)} compact={collapsed} />
         </div>
       </aside>
-      <MenuOverlay open={menu} onClose={() => setMenu(false)} />
+      <PerfHud open={perfOpen} onClose={closePerf} />
+      <HelpDrawer open={helpOpen} onClose={closeHelp} />
+      <MenuOverlay open={menu} onClose={closeMenu} />
     </>
   );
 }

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { Badge, Card, Empty, Stat, glassGlow } from '../components/ui';
+import ProcessBanner from '../components/ProcessBanner';
 import { CountUp, Tilt } from '../motionKit';
 import { apiFetch, getAccess, API_URL } from '../lib/auth';
 import { priority } from '../lib/scoring';
@@ -262,8 +263,8 @@ function Bars({ items }: { items: { label: string; value: number }[] }) {
           </div>
           <div style={{ height: 8, borderRadius: 4, background: 'rgba(255,255,255,0.07)', overflow: 'hidden' }}>
             <motion.div
-              initial={reduced ? false : { width: 0 }}
-              animate={{ width: `${(it.value / max) * 100}%` }}
+              initial={reduced ? false : { scaleX: 0 }}
+              animate={{ scaleX: it.value / max }}
               transition={
                 reduced
                   ? undefined
@@ -275,7 +276,15 @@ function Bars({ items }: { items: { label: string; value: number }[] }) {
                       onComplete: () => sfxBlip(460 + i * 70, (460 + i * 70) * 1.5, 0.045, 0.016),
                     }
               }
-              style={{ height: '100%', borderRadius: 4, background: 'linear-gradient(90deg,#0891b2,#a855f7)', position: 'relative', overflow: 'hidden' }}
+              style={{
+                transformOrigin: 'left',
+                width: '100%',
+                height: '100%',
+                borderRadius: 4,
+                background: 'linear-gradient(90deg,#0891b2,#a855f7)',
+                position: 'relative',
+                overflow: 'hidden',
+              }}
             >
               {!reduced && (
                 <motion.span
@@ -387,6 +396,20 @@ export default function Dashboard() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <ProcessBanner
+        moduleTag="FLEET CONSENSUS & PRIORITY"
+        title="Fleet Consensus, Confidence & Priority Calibration Pipeline"
+        summary="Aggregates verified findings across your attested fleet, weights independent engine family corroboration against EPSS/SSVC threat signals, and tracks live hardware and platform security posture."
+        engines={['Consensus Gate', 'EPSS + SSVC', 'Engine Coverage', 'Zero-Trust Posture']}
+        inputsLabel="Persisted firmware findings, device inventory, capability metrics & SIEM status"
+        outputsLabel="Calibrated priority queue (P0–P100), confidence mix & coverage telemetry"
+        steps={[
+          { label: 'Collect Verdicts', detail: 'Pull scoped findings, connected devices, and active engine capabilities.' },
+          { label: 'Corroborate', detail: 'Classify verdicts into Confirmed, Likely, or Unconfirmed by technique family count.' },
+          { label: 'Rank Priority', detail: 'Combine confidence base with live EPSS probability and SSVC urgency weights.' },
+          { label: 'Surface Ops', detail: 'Link directly into /findings/[id] evidence chains and /telemetry 24/7 posture.' },
+        ]}
+      />
       {signedIn === false ? (
         <Card style={{ marginTop: 0, textAlign: 'center' }}>
           <p style={{ color: '#94a3b8' }}>Sign in to see your fleet posture.</p>
@@ -422,7 +445,7 @@ export default function Dashboard() {
               </motion.div>
             ))}
           </motion.div>
-          {err && <p style={{ color: '#f87171', fontSize: 13 }}>{err}</p>}
+          {err && <p role="alert" style={{ color: '#f87171', fontSize: 13 }}>{err}</p>}
           {posture && (
             <motion.div
               initial={reduced ? false : { opacity: 0, y: 12 }}
@@ -526,12 +549,21 @@ export default function Dashboard() {
             onPointerMove={glassGlow}
             style={{ borderRadius: 14, padding: '12px 16px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between' }}
           >
-            <span style={{ fontSize: 12.5, color: '#94a3b8' }}>Modular security consoles</span>
+            <div>
+              <strong style={{ fontSize: 12.5, color: '#f8fafc', display: 'block' }}>
+                Application Load Balancer &amp; 24/7 Security Self-Scanner
+              </strong>
+              <span style={{ fontSize: 12, color: '#94a3b8' }}>
+                Inspect multi-node routing strategies, circuit breakers, and continuous self-audit findings in real time.
+              </span>
+            </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <a className="sf-btn sf-btn-accent" style={{ fontSize: 12, padding: '6px 12px' }} href="/intake">Firmware Intake →</a>
-              <a className="sf-btn" style={{ fontSize: 12, padding: '6px 12px' }} href="/telemetry">SIEM &amp; Watchdog →</a>
+              <a className="sf-btn sf-btn-accent" style={{ fontSize: 12, padding: '6px 12px' }} href="/telemetry">
+                Open Load Balancer &amp; 24/7 Self-Scanner →
+              </a>
+              <a className="sf-btn" style={{ fontSize: 12, padding: '6px 12px' }} href="/intake">Firmware Intake →</a>
               <a className="sf-btn" style={{ fontSize: 12, padding: '6px 12px' }} href="/lab">Device Lab →</a>
-              <a className="sf-btn sf-btn-accent" style={{ fontSize: 12, padding: '6px 12px' }} href="/attacks">Attack Sim →</a>
+              <a className="sf-btn" style={{ fontSize: 12, padding: '6px 12px' }} href="/attacks">Attack Sim →</a>
             </div>
           </div>
           {signedIn && findings.length === 0 && !err && (
@@ -550,7 +582,7 @@ export default function Dashboard() {
             <>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
                 <Card style={{ marginTop: 0 }}>
-                  <h3 style={{ margin: '0 0 12px', fontSize: 14, letterSpacing: 2, color: '#22d3ee' }}>CONFIDENCE MIX</h3>
+                  <h2 style={{ margin: '0 0 12px', fontSize: 14, letterSpacing: 2, color: '#22d3ee' }}>CONFIDENCE MIX</h2>
                   <Donut
                     parts={[
                       { label: 'Confirmed', value: counts.Confirmed, color: CONF_COLOR.Confirmed },
@@ -560,14 +592,14 @@ export default function Dashboard() {
                   />
                 </Card>
                 <Card style={{ marginTop: 0 }}>
-                  <h3 style={{ margin: '0 0 12px', fontSize: 14, letterSpacing: 2, color: '#a855f7' }}>CONFIRMED SHARE TREND</h3>
+                  <h2 style={{ margin: '0 0 12px', fontSize: 14, letterSpacing: 2, color: '#a855f7' }}>CONFIRMED SHARE TREND</h2>
                   <Trend values={trend} />
                   <p style={{ fontSize: 12, color: '#64748b', margin: '8px 0 0' }}>Share of confirmed findings as the queue grows — consensus health at a glance.</p>
                 </Card>
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
                 <Card style={{ marginTop: 0 }}>
-                  <h3 style={{ margin: '0 0 12px', fontSize: 14, letterSpacing: 2, color: '#22d3ee' }}>TOP PRIORITY</h3>
+                  <h2 style={{ margin: '0 0 12px', fontSize: 14, letterSpacing: 2, color: '#22d3ee' }}>TOP PRIORITY</h2>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     {/* round-33: each row opens its evidence chain — the verdict,
                         the engines behind it, and the replayable repro. */}
@@ -588,7 +620,7 @@ export default function Dashboard() {
                   </div>
                 </Card>
                 <Card style={{ marginTop: 0 }}>
-                  <h3 style={{ margin: '0 0 12px', fontSize: 14, letterSpacing: 2, color: '#a855f7' }}>ENGINE COVERAGE</h3>
+                  <h2 style={{ margin: '0 0 12px', fontSize: 14, letterSpacing: 2, color: '#a855f7' }}>ENGINE COVERAGE</h2>
                   {engineBars.length ? <Bars items={engineBars} /> : <Empty title="No corroboration yet" hint="Findings gain engines as pipeline stages run." />}
                 </Card>
               </div>
