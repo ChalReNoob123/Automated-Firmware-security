@@ -29,7 +29,7 @@ const FRAMEWORK_RULES: { name: string; re: RegExp }[] = [
 ];
 
 const TOOLCHAIN_RULES: { name: string; re: RegExp }[] = [
-  { name: 'GCC', re: /\bGCC:\s*\([^)]*\)\s*[\d.]+/i },
+  { name: 'GCC', re: /\bGCC:\s{1,8}\([^)]{1,64}\)\s{0,8}[\d.]+/i },
   { name: 'Clang/LLVM', re: /\b(?:clang|llvm)\s+version\s+[\d.]+/i },
   { name: 'musl libc', re: /\bmusl\b/i },
   { name: 'uClibc', re: /\buclibc\b/i },
@@ -51,7 +51,7 @@ const NET_EXPOSURE_RULES: { id: string; re: RegExp }[] = [
   { id: 'ftp-daemon', re: /\b(?:ftpd|vsftpd|tftpd)\b/i },
   { id: 'mqtt-broker-client', re: /\b(?:mosquitto|mqtt:\/\/|paho)\b/i },
   { id: 'upnp-ssdp', re: /\b(?:upnp|miniupnpd|ssdp)\b/i },
-  { id: 'snmp-v1-v2', re: /\b(?:snmpd|public|private)\b.*\bsnmp\b/i },
+  { id: 'snmp-v1-v2', re: /\b(?:snmpd|rocommunity|rwcommunity|snmp_community)\b/i },
 ];
 
 export function analyzeBinaryIntelligence(input: {

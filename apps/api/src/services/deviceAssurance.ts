@@ -109,7 +109,7 @@ const EMBEDDED_SBOM_ADVISORIES: CveAdvisory[] = [
 
 type PrecedentRule = {
   key: string;
-  match: RegExp;
+  match: RegExp | ((s: string) => boolean);
   cveId: string;
   cwe: string;
   cvss: number;
@@ -119,6 +119,22 @@ type PrecedentRule = {
   exploitationMechanics: string;
   remediation: string;
 };
+
+function hasAllocMultiplyCall(text: string): boolean {
+  const lower = text.toLowerCase();
+  for (const fn of ['malloc(', 'calloc(', 'realloc(']) {
+    let idx = 0;
+    while (idx < lower.length) {
+      const hit = lower.indexOf(fn, idx);
+      if (hit === -1) break;
+      const close = lower.indexOf(')', hit + fn.length);
+      if (close === -1) break;
+      if (close - hit <= 96 && lower.slice(hit + fn.length, close).includes('*')) return true;
+      idx = close + 1;
+    }
+  }
+  return false;
+}
 
 const PRECEDENT_RULES: PrecedentRule[] = [
   {
@@ -165,7 +181,7 @@ const PRECEDENT_RULES: PrecedentRule[] = [
   },
   {
     key: 'ble-gatt-bypass',
-    match: /gatt|ble.*bypass|pre[-_ ]pairing|sweyntooth|auth[-_ ]bypass/i,
+    match: (s: string) => /gatt|pre[-_ ]pairing|sweyntooth|auth[-_ ]bypass/i.test(s) || (/\bble\b/i.test(s) && /\bbypass\b/i.test(s)),
     cveId: 'CVE-2019-16336',
     cwe: 'CWE-287',
     cvss: 8.6,
@@ -249,7 +265,7 @@ const PRECEDENT_RULES: PrecedentRule[] = [
   },
   {
     key: 'alloc-int-wrap',
-    match: /malloc\([^)]*\*|calloc\([^)]*\*|realloc\([^)]*\*|cwe-190|integer[-_ ]overflow/i,
+    match: (s: string) => /\b(?:cwe-190|integer[-_ ]overflow)\b/i.test(s) || hasAllocMultiplyCall(s),
     cveId: 'CVE-2021-31571',
     cwe: 'CWE-190',
     cvss: 8.7,
@@ -285,9 +301,12 @@ export function explainZeroDayVector(input: {
   officialSummary?: string | null;
 }): { exploitationMechanics: string; remediation: string } {
   const haystack = `${input.cveId ?? ''} ${input.cwe ?? ''} ${input.vector ?? ''}`.toLowerCase();
-  const matched = PRECEDENT_RULES.find(
-    (r) => r.cveId.toLowerCase() === (input.cveId ?? '').toLowerCase() || r.cwe.toLowerCase() === (input.cwe ?? '').toLowerCase() || r.match.test(haystack),
-  );
+  const matched = PRECEDENT_RULES.find((r) => {
+    if (r.cveId.toLowerCase() === (input.cveId ?? '').toLowerCase() || r.cwe.toLowerCase() === (input.cwe ?? '').toLowerCase()) {
+      return true;
+    }
+    return typeof r.match === 'function' ? r.match(haystack) : r.match.test(haystack);
+  });
   if (matched) {
     return {
       exploitationMechanics: matched.exploitationMechanics,
@@ -342,7 +361,8 @@ export function correlateCveSignals(input: {
   // 2. Confirmed Zero-Day class matches via observed test / attack / fuzzer signals
   const signalBlob = input.signalsText ?? '';
   for (const rule of PRECEDENT_RULES) {
-    if (rule.match.test(signalBlob)) {
+    const isHit = typeof rule.match === 'function' ? rule.match(signalBlob) : rule.match.test(signalBlob);
+    if (isHit) {
       const key = `prec:${rule.cveId}`;
       if (!seen.has(key)) {
         seen.set(key, {

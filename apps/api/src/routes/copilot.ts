@@ -122,7 +122,7 @@ function route(message: string): { intent: IntentId } | { clarify: { label: stri
 
 async function answer(message: string, orgId: string): Promise<Answer> {
   const m = message.toLowerCase();
-  if (/^help\b|what can you|capabilit|how.*use.*section/.test(m)) {
+  if (/^help\b|what can you|capabilit/.test(m) || (/\bhow\b/.test(m) && /\buse\b/.test(m) && /\bsections?\b/.test(m))) {
     const tools = listLocalTools()
       .map((s) => `• ${s.server}: ${s.tools.join(', ')}`)
       .join('\n');
