@@ -4968,3 +4968,55 @@ html[data-sf-rail='collapsed'] {
   background: linear-gradient(90deg, #22d3ee, #a855f7);
   transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 }
+
+/* Expert Polish: Nav Fluidity, Glass Depth & Micro-Interaction Layer */
+.sf-nav-upgraded .sf-nav-link {
+  transition:
+    color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    background 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sf-nav-upgraded .sf-nav-link:active {
+  transform: scale(0.985);
+}
+.sf-glass {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 20px 50px -24px rgba(2, 6, 23, 0.78);
+  transition:
+    border-color 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sf-btn {
+  transition:
+    color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    background 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sf-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px -10px rgba(34, 211, 238, 0.42);
+}
+.sf-btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
+}
+.sf-hw-card {
+  transition:
+    border-color 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    background 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sf-hw-card:hover {
+  border-color: rgba(56, 189, 248, 0.34);
+  box-shadow: 0 10px 26px -16px rgba(34, 211, 238, 0.45);
+}
+.sf-process-banner {
+  background:
+    radial-gradient(360px circle at 10% 0%, rgba(34, 211, 238, 0.09), transparent 70%),
+    rgba(9, 14, 30, 0.84);
+}

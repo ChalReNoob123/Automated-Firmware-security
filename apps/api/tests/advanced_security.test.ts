@@ -186,5 +186,41 @@ describe('Advanced+ security hardening controls', () => {
     expect(dossierRes.body.summary.testsAndAttacksExecuted).toBeGreaterThanOrEqual(3);
     expect(dossierRes.body.testsAndAttacks.some((t: { kind: string }) => t.kind === 'attack-sim')).toBe(true);
     expect(dossierRes.body.testsAndAttacks.some((t: { kind: string }) => t.kind === 'emulator-fuzz')).toBe(true);
+
+    // Live Internet CVE verification (known vs unassigned novel zero-day) + Copilot section help & deep automation
+    await api.post('/v1/ops/cve/verify').send({ cveId: 'CVE-2020-11896' }).expect(401);
+    const knownCve = await api
+      .post('/v1/ops/cve/verify')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ cveId: 'CVE-2020-11896', cwe: 'CWE-120' })
+      .expect(200);
+    expect(knownCve.body.existsOnInternet).toBe(true);
+    expect(knownCve.body.remediation).toBeTruthy();
+
+    const novelCve = await api
+      .post('/v1/ops/cve/verify')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ cveId: 'CVE-2099-99999', cwe: 'CWE-120', vector: 'TLV stack overflow' })
+      .expect(200);
+    expect(novelCve.body.existsOnInternet).toBe(false);
+    expect(novelCve.body.exploitationMechanics).toMatch(/buffer|tlv|frame/i);
+    expect(novelCve.body.remediation).toBeTruthy();
+
+    const guideRes = await api
+      .post('/v1/copilot/chat')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ message: 'how do I use each section' })
+      .expect(200);
+    expect(Array.isArray(guideRes.body.helpSections)).toBe(true);
+    expect(guideRes.body.helpSections.length).toBeGreaterThanOrEqual(6);
+
+    const autoDeep = await api
+      .post('/v1/copilot/automate')
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-attestation-id', attRes.body.id)
+      .send({ playbook: 'zero-day-deep-hunt', deviceId: devRes.body.id, probeText: 'recv -> strcpy; ble_gatt_write' })
+      .expect(200);
+    expect(autoDeep.body.playbook).toBe('zero-day-deep-hunt');
+    expect(autoDeep.body.steps.some((s: { id: string }) => s.id === 'zero-day-corroboration')).toBe(true);
   }, 20_000);
 });

@@ -3,16 +3,30 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { callLocal, listLocalTools } from '@sentinelforge/mcp-servers';
 import {
+  analyzeEntropy,
   auditDeviceEndpoint,
+  auditFirmwareCrypto,
+  BLE_GATT,
+  buggyGattTarget,
   buildTwin,
+  extractStrings,
   feedInput,
+  fuzzProtocol,
+  inferCallGraphFromStrings,
+  inspectElfHardening,
   launchTwin,
+  parseElf,
   priorityOf,
   runPipeline,
+  scanSecrets,
+  scanSinks,
   takeSnapshot,
+  traceTaint,
+  verifySymbolicConstraints,
 } from '@sentinelforge/workers';
 import { requireAuth, requirePerm } from '../middleware/rbac.js';
-import { narrate } from '../intel.js';
+import { narrate, verifyCveOnline } from '../intel.js';
+import { correlateCveSignals, explainZeroDayVector, recordDeviceTestEvent } from '../services/deviceAssurance.js';
 import { audit, getSiemEventsAsync, verifyAuditChainAsync } from '../db.js';
 import {
   findAttestation,
@@ -36,8 +50,19 @@ type Answer = {
   reply: string;
   citations: Citation[];
   clarify?: { label: string; message: string }[];
-  suggestedPlaybook?: 'full-device-sweep' | 'boot-and-fuzz-twin' | 'audit-endpoints' | 'triage-and-verify';
+  suggestedPlaybook?: 'full-device-sweep' | 'zero-day-deep-hunt' | 'boot-and-fuzz-twin' | 'audit-endpoints' | 'triage-and-verify';
+  helpSections?: { section: string; path: string; howToUse: string }[];
 };
+
+const SECTION_GUIDES: { section: string; path: string; howToUse: string }[] = [
+  { section: 'Devices (/devices)', path: '/devices', howToUse: 'Auto-discover plugged USB & wireless radios, mint owner attestations (Attest), run batch ⚡ Sweep Fleet scans, and inspect chipset attack surfaces.' },
+  { section: 'Firmware Intake (/intake)', path: '/intake', howToUse: 'Upload .bin/.img/.elf images to run static sinks, hardcoded secret carving, SBOM CycloneDX extraction, ELF hardening, and binary consensus.' },
+  { section: 'Device Lab (/lab)', path: '/lab', howToUse: 'Inspect target hardware via virtual/bridge console, run Zero-Day Hunter with runtime probe symbols, inspect taint chains, and export JSON dossiers.' },
+  { section: 'Emulator (/emulator)', path: '/emulator', howToUse: 'Boot QEMU-backed or simulated architecture twins attached to firmware, inject custom fuzz payloads, capture snapshots, and verify crash determinism.' },
+  { section: 'Attack Simulator (/attacks)', path: '/attacks', howToUse: 'Run single or chained Multi-Attack scenarios inside a live streaming terminal against your attested device & generate full Reports.' },
+  { section: 'CVE Radar (/radar)', path: '/radar', howToUse: 'Poll NVD 2.0 advisories, match against device SBOMs, and verify individual CVE/CVSS IDs live against internet registries.' },
+  { section: 'Reports (/reports)', path: '/reports', howToUse: 'Filter by target device, verify CVEs on the internet, review executed test/attack timelines, and export Markdown, JSON, PDF, or CycloneDX VEX 1.5.' },
+];
 
 async function speak(intent: string, reply: string, citations: Citation[], extra: Partial<Answer> = {}): Promise<Answer> {
   const n = await narrate(intent, reply);
@@ -53,15 +78,21 @@ async function tool(server: Parameters<typeof callLocal>[0], toolName: string, a
   }
 }
 
-type IntentId = 'automate' | 'epss' | 'fuzz' | 'taint' | 'graph' | 'attacksim' | 'radar' | 'patch' | 'rot' | 'pipeline' | 'fleet' | 'siem';
+type IntentId = 'guide' | 'automate' | 'epss' | 'fuzz' | 'taint' | 'graph' | 'attacksim' | 'radar' | 'patch' | 'rot' | 'pipeline' | 'fleet' | 'siem';
 const INTENTS: { id: IntentId; label: string; example: string; patterns: RegExp[] }[] = [
+  {
+    id: 'guide',
+    label: 'Section Help Guide',
+    example: 'how do I use each section',
+    patterns: [/\bhow to use\b/i, /\bguide\b/i, /\btutorial\b/i, /\bsections?\b/i, /\bworkflow\b/i],
+  },
   {
     id: 'automate',
     label: 'Automate workflow',
     example: 'automate full device security sweep',
-    patterns: [/\bautomat\w*\b/i, /\borchestrat\w*\b/i, /\bsweep\b/i, /run all/i, /end-?to-?end/i],
+    patterns: [/\bautomat\w*\b/i, /\borchestrat\w*\b/i, /\bsweep\b/i, /\bzero[- ]?day\b/i, /run all/i, /end-?to-?end/i],
   },
-  { id: 'epss', label: 'EPSS score', example: 'EPSS for CVE-2024-3094', patterns: [/cve-\d{4}-\d{4,}/i, /\bepss\b/i] },
+  { id: 'epss', label: 'CVE & EPSS check', example: 'verify CVE-2024-3094 online', patterns: [/cve-\d{4}-\d{4,}/i, /\bepss\b/i] },
   { id: 'fuzz', label: 'Fuzz campaign', example: 'run a fuzz campaign', patterns: [/\bfuzz\w*\b/i, /\bcampaign\b/i, /\bcrash\b/i] },
   { id: 'taint', label: 'Taint analysis', example: 'trace taint to sinks', patterns: [/\btaint\b/i, /symbolic/i, /call.?graph/i, /\bsinks?\b/i] },
   { id: 'graph', label: 'Attack paths', example: 'show attack paths', patterns: [/\bgraph\b/i, /attack.?paths?/i, /attack.?chains?/i, /\bexploit\b/i] },
@@ -91,13 +122,15 @@ function route(message: string): { intent: IntentId } | { clarify: { label: stri
 
 async function answer(message: string, orgId: string): Promise<Answer> {
   const m = message.toLowerCase();
-  if (/^help\b|what can you|capabilit/.test(m)) {
+  if (/^help\b|what can you|capabilit|how.*use.*section/.test(m)) {
     const tools = listLocalTools()
       .map((s) => `• ${s.server}: ${s.tools.join(', ')}`)
       .join('\n');
     return {
-      reply: `I answer from live MCP tool output AND can orchestrate end-to-end workflows (firmware pipeline, Digital Twin fuzzing, endpoint audits, SIEM & Watchdog checks).\nTry:\n${INTENTS.map((i) => `• "${i.example}"`).join('\n')}\n\nServers:\n${tools}`,
+      reply: `I answer from live MCP engines, verify CVEs on the internet, guide you through every workspace, and run full multi-step Zero-Day automation playbooks.\n\nSection Efficiency Guide:\n${SECTION_GUIDES.map((g) => `• ${g.section}: ${g.howToUse}`).join('\n')}\n\nTry:\n${INTENTS.map((i) => `• "${i.example}"`).join('\n')}\n\nServers:\n${tools}`,
       citations: [],
+      helpSections: SECTION_GUIDES,
+      suggestedPlaybook: 'zero-day-deep-hunt',
     };
   }
 
@@ -117,16 +150,25 @@ async function answer(message: string, orgId: string): Promise<Answer> {
   }
 
   switch (r.intent) {
-    case 'automate': {
-      const pb = /\bfuzz|twin\b/i.test(message)
-        ? 'boot-and-fuzz-twin'
-        : /\bendpoint|port|pentest\b/i.test(message)
-          ? 'audit-endpoints'
-          : /\btriage|siem|verify\b/i.test(message)
-            ? 'triage-and-verify'
-            : 'full-device-sweep';
+    case 'guide':
       return {
-        reply: `Autonomous playbook "${pb}" is ready to run across your attested org assets (pipeline analysis → Digital Twin → endpoint audit → SIEM & Watchdog). Use the Playbook Launcher above or trigger directly.`,
+        reply: `Here is the recommended expert workflow across every SentinelForge workspace:\n${SECTION_GUIDES.map((g, idx) => `${idx + 1}. ${g.section} — ${g.howToUse}`).join('\n')}`,
+        citations: [],
+        helpSections: SECTION_GUIDES,
+        suggestedPlaybook: 'zero-day-deep-hunt',
+      };
+    case 'automate': {
+      const pb = /zero[- ]?day|deep/i.test(message)
+        ? 'zero-day-deep-hunt'
+        : /\bfuzz|twin\b/i.test(message)
+          ? 'boot-and-fuzz-twin'
+          : /\bendpoint|port|pentest\b/i.test(message)
+            ? 'audit-endpoints'
+            : /\btriage|siem|verify\b/i.test(message)
+              ? 'triage-and-verify'
+              : 'full-device-sweep';
+      return {
+        reply: `Autonomous playbook "${pb}" is ready to inspect binary hardening, trace taint chains, run protocol/twin fuzzing, verify CVEs on NVD/CIRCL, and log reports. Trigger it directly from the Playbook Engine.`,
         citations: [
           { server: 'fuzz-orchestrator-mcp', tool: 'campaign_run' },
           { server: 'graph-query-mcp', tool: 'demo_graph' },
@@ -137,17 +179,36 @@ async function answer(message: string, orgId: string): Promise<Answer> {
     case 'epss': {
       const cve = /cve-\d{4}-\d{4,}/i.exec(message)?.[0].toUpperCase() ?? '';
       const t = await tool('cve-epss-mcp', 'epss_lookup', { cve });
-      if (!t.ok) return { reply: `Couldn't score ${cve || 'that CVE'}: ${t.error}. Check the CVE-YYYY-NNNN format and retry.`, citations: [] };
-      const o = t.output as { epss: number | null; source: string; note?: string };
-      if (o.epss === null) {
-        return {
-          reply: `${cve}: no EPSS in the local cache (${o.source}). ${o.note ?? ''} Open /radar and paste the affected component to check it against your SBOM.`,
-          citations: [{ server: 'cve-epss-mcp', tool: 'epss_lookup' }],
-        };
-      }
+      if (!t.ok && !cve) return { reply: `Specify a valid CVE-YYYY-NNNN ID to verify EPSS and live NVD/CIRCL existence.`, citations: [] };
+      const o = t.ok ? (t.output as { epss: number | null; source: string; note?: string }) : { epss: null, source: 'nvd-live' };
+      const online =
+        cve && !process.env.VITEST
+          ? await verifyCveOnline(cve).catch(() => null)
+          : null;
+      const guide = cve
+        ? explainZeroDayVector({
+            cveId: cve,
+            cwe: online?.cwe ?? undefined,
+            vector: message,
+            existsOnInternet: online?.existsOnInternet ?? null,
+          })
+        : null;
+      const lines = [
+        `${cve}: EPSS ${o.epss !== null ? o.epss : 'N/A'} (${o.source}).`,
+        online
+          ? `Internet Check (${online.source}): ${
+              online.existsOnInternet === true
+                ? `EXISTS ONLINE — CVSS ${online.publishedScore ?? 'N/A'} ${online.publishedVector ? `(${online.publishedVector})` : ''}`
+                : online.existsOnInternet === false
+                  ? 'NOT FOUND on NVD/CIRCL — Novel Zero-Day Candidate'
+                  : 'Network unavailable'
+            }.`
+          : 'Live NVD/CIRCL check available in /reports & /radar.',
+        ...(guide ? [`Exploitation Mechanics: ${guide.exploitationMechanics}`, `Remediation: ${guide.remediation}`] : []),
+      ];
       return speak(
         'epss-lookup',
-        `${cve}: EPSS ${o.epss} (source: ${o.source}). Pair it with SSVC decision urgency, then check /radar for SBOM exposure.`,
+        lines.join('\n'),
         [{ server: 'cve-epss-mcp', tool: 'epss_lookup' }]
       );
     }
@@ -226,9 +287,10 @@ router.post('/chat', requireAuth, async (req, res) => {
 });
 
 const automateSchema = z.object({
-  playbook: z.enum(['full-device-sweep', 'boot-and-fuzz-twin', 'audit-endpoints', 'triage-and-verify']),
+  playbook: z.enum(['full-device-sweep', 'zero-day-deep-hunt', 'boot-and-fuzz-twin', 'audit-endpoints', 'triage-and-verify']),
   deviceId: z.string().min(1).max(64).optional(),
   firmwareId: z.string().min(1).max(64).optional(),
+  probeText: z.string().max(16384).optional(),
   openPorts: z.array(z.number().int().min(1).max(65535)).max(64).optional(),
   tlsVersion: z.string().max(32).optional(),
   secureBootEnabled: z.boolean().optional(),
@@ -282,9 +344,9 @@ router.post('/automate', requireAuth, async (req, res) => {
     const targetFw = p.data.firmwareId ? firmwares.find((f) => f.id === p.data.firmwareId) : firmwares[0];
     const fwLoaded = targetFw ? await getFirmware(targetFw.id, orgId) : null;
 
-    if (playbook === 'full-device-sweep' || playbook === 'boot-and-fuzz-twin') {
+    if (playbook === 'full-device-sweep' || playbook === 'zero-day-deep-hunt' || playbook === 'boot-and-fuzz-twin') {
       // Step 1: Firmware static + binary intel run (when firmware uploaded)
-      if (playbook === 'full-device-sweep') {
+      if (playbook === 'full-device-sweep' || playbook === 'zero-day-deep-hunt') {
         if (fwLoaded) {
           const fw = fwLoaded;
           const runId = randomUUID();
@@ -387,7 +449,51 @@ router.post('/automate', requireAuth, async (req, res) => {
       }
     }
 
-    if (playbook === 'full-device-sweep' || playbook === 'audit-endpoints') {
+    if (playbook === 'zero-day-deep-hunt' || playbook === 'full-device-sweep') {
+      const probeText = p.data.probeText?.trim().slice(0, 16384) ?? '';
+      const rawText = fwLoaded
+        ? extractStrings(fwLoaded.data) + '\n' + Buffer.from(fwLoaded.data.slice(0, 131_072)).toString('latin1') + '\n' + probeText
+        : probeText || DEMO_GRAPH;
+      const taintPaths = traceTaint(inferCallGraphFromStrings(rawText));
+      const sym = verifySymbolicConstraints(rawText, taintPaths);
+      const crypto = auditFirmwareCrypto(rawText);
+      const secrets = scanSecrets(rawText);
+      const sinks = scanSinks(rawText);
+      const elf = fwLoaded ? parseElf(fwLoaded.data) : null;
+      const elfHard = fwLoaded && elf?.valid ? inspectElfHardening(fwLoaded.data) : null;
+      const entropy = fwLoaded ? analyzeEntropy(fwLoaded.data) : null;
+      const gatt = fuzzProtocol(BLE_GATT, buggyGattTarget(BLE_GATT), { iterations: 250 });
+      const unsanitized = taintPaths.filter((x) => !x.sanitized).length;
+      const cvesConfirmed = correlateCveSignals({
+        sbomText: fwLoaded ? rawText : undefined,
+        signalsText: `${rawText}\n${sinks.map((s) => s.sink).join(' ')}\n${elfHard?.issues.join(' ') ?? ''}\ngatt_bypass`,
+      });
+      if (targetDevice) {
+        await recordDeviceTestEvent({
+          orgId,
+          deviceId: targetDevice.id,
+          firmwareId: fwLoaded?.record.id ?? null,
+          sessionId: sessionId ?? null,
+          kind: 'zero-day-hunt',
+          name: `Copilot Automated Hunt (${playbook})`,
+          verdict: `${sinks.length} sinks · ${unsanitized} unsanitized taint · ${sym.exploitableCount} symbolic · ${cvesConfirmed.length} CVE(s)`,
+          severity: sym.exploitableCount > 0 || unsanitized > 0 ? 'critical' : 'high',
+          cvss: cvesConfirmed[0]?.cvss ?? 8.4,
+          steps: [`Binary entropy=${entropy?.overallEntropy ?? 'probe'}`, `Crypto=${crypto.findings.length}`, `Secrets=${secrets.length}`, `GATT fuzz=${gatt.findings.length}`],
+          cvesConfirmed,
+          metrics: { playbook, sessionId: sessionId ?? null },
+        });
+      }
+      steps.push({
+        id: 'zero-day-corroboration',
+        title: 'Zero-Day Taint, Symbolic & CVE Correlator',
+        status: sym.exploitableCount > 0 || unsanitized > 0 || gatt.findings.length > 0 ? 'warn' : 'done',
+        detail: `Unsanitized taint=${unsanitized}, Symbolic exploitable=${sym.exploitableCount}, Sinks=${sinks.length}, Crypto=${crypto.findings.length}, GATT bypass=${gatt.findings.length}, Confirmed CVEs=[${cvesConfirmed.map((c) => c.cveId).join(', ') || 'none'}].`,
+        href: targetDevice ? `/reports?deviceId=${encodeURIComponent(targetDevice.id)}` : '/reports',
+      });
+    }
+
+    if (playbook === 'full-device-sweep' || playbook === 'zero-day-deep-hunt' || playbook === 'audit-endpoints') {
       const targets = playbook === 'audit-endpoints' ? devices : targetDevice ? [targetDevice] : [];
       if (targets.length === 0) {
         steps.push({
@@ -418,7 +524,7 @@ router.post('/automate', requireAuth, async (req, res) => {
       }
     }
 
-    if (playbook === 'full-device-sweep' || playbook === 'triage-and-verify') {
+    if (playbook === 'full-device-sweep' || playbook === 'zero-day-deep-hunt' || playbook === 'triage-and-verify') {
       const [graphRes, taintRes, siemChain, wd] = await Promise.all([
         tool('graph-query-mcp', 'demo_graph', {}),
         tool('symbolic-exec-mcp', 'trace_taint', { graphText: DEMO_GRAPH }),

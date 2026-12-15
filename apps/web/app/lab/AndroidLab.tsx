@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Badge, Card, Code, Empty, glassGlow } from '../components/ui';
 import { AttestField, SessionChip } from '../components/Gate';
+import ProcessBanner from '../components/ProcessBanner';
+import CveVerifyPanel from '../components/CveVerifyPanel';
 import { apiFetch, getAccess } from '../lib/auth';
 import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { fmtUtcTime } from '../lib/time';
@@ -792,7 +794,20 @@ export default function AndroidLab() {
   ];
 
   return (
-    <Card>
+    <>
+      <ProcessBanner
+        moduleTag="HARDWARE & EMBEDDED ZERO-DAY LAB"
+        title="Live Syscall, Radio Bus, Binary Matrix & Deep Zero-Day Hunter"
+        summary="Bridges USB & wireless devices directly with QEMU twins, traces source-to-sink taint paths across pasted runtime symbols or binary strings, fuzzes BLE/MQTT/MODBUS state machines, and verifies discovered CVE/CWE classes online."
+        engines={['Taint Call-Graph', 'ELF & Entropy', 'BLE/MQTT/MODBUS Fuzz', 'Online CVE Check']}
+        steps={[
+          { label: 'Pair & Select', detail: 'Load any attested USB or wireless radio alongside its uploaded firmware artifact.' },
+          { label: 'Probe Behavior', detail: 'Trace syscalls, scan open radio ports, or bridge to a live QEMU twin session.' },
+          { label: 'Hunt Zero-Days', detail: 'Run symbolic constraint bounds, entropy container carving, and MITRE EMB3D mapping.' },
+          { label: 'Verify Online', detail: 'Confirm whether flagged CVEs exist in NVD 2.0 / CIRCL and inspect remediation guidance.' },
+        ]}
+      />
+      <Card>
       {/* Connected USB & Wireless Devices Bound to Firmware */}
       <div className="sf-hw-split" style={{ marginBottom: 14 }}>
         <div className="sf-hw-panel sf-hw-panel--usb">
@@ -1452,6 +1467,10 @@ export default function AndroidLab() {
                   </div>
                 ))}
               </div>
+              <CveVerifyPanel
+                suggestedCves={zdReport.confirmedCves ?? []}
+                title="VERIFY ZERO-DAY CVE & CVSS STATUS ON THE INTERNET"
+              />
             </>
           )}
         </div>
@@ -1714,5 +1733,6 @@ export default function AndroidLab() {
         </div>
       )}
     </Card>
+    </>
   );
 }

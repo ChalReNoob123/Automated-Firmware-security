@@ -4,6 +4,8 @@ import { motion } from 'framer-motion';
 import { apiFetch, getAccess } from './lib/auth';
 import { AttestField, SessionChip } from './components/Gate';
 import { Badge, Empty, glassGlow } from './components/ui';
+import ProcessBanner from './components/ProcessBanner';
+import CveVerifyPanel from './components/CveVerifyPanel';
 
 // Emulator console (spec §6): live boot console, snapshot + step-by-step replay,
 // crash list with repro bundles. Identity comes from the memory token (silent
@@ -284,14 +286,27 @@ export default function EmulatorPanel() {
   };
 
   return (
-    <motion.section
-      initial={false}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
-      className="sf-glass"
-      onPointerMove={glassGlow}
-      style={{ borderRadius: 20, padding: 24, marginTop: 28 }}
-    >
+    <>
+      <ProcessBanner
+        moduleTag="DIGITAL TWIN · QEMU + FUZZ HARNESS"
+        title="Architecture Emulation, Snapshots & Binary Boundary Fuzzing"
+        summary="Provisions an org-scoped QEMU/Twin console matched to your selected device and firmware ELF, captures hash-verified baseline snapshots, injects custom TLV/format/IPC boundary probes, and verifies crashes deterministically."
+        engines={['QEMU Twin', 'ELF Hardening', 'Symbolic Bounds', 'Crash Replay']}
+        steps={[
+          { label: 'Attach Binary', detail: 'Loads the firmware image associated with the device and auto-detects target ISA.' },
+          { label: 'Baseline Snapshot', detail: 'Records clean state hashes and execution traces before feeding boundary inputs.' },
+          { label: 'Zero-Day Fuzz', detail: 'Runs TLV stack, format-string, IPC heap UAF, auth-bypass, or custom operator probes.' },
+          { label: 'CWE + CVE Link', detail: 'Correlates triggered traps with ELF PIE/NX/RELRO checks and online CVE status.' },
+        ]}
+      />
+      <motion.section
+        initial={false}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
+        className="sf-glass"
+        onPointerMove={glassGlow}
+        style={{ borderRadius: 20, padding: 24, marginTop: 12 }}
+      >
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14, alignItems: 'center' }}>
         <SessionChip signedIn={signedIn} cta="Sign in to boot twins" />
         <AttestField att={att} onChange={setAtt} />
@@ -575,6 +590,11 @@ export default function EmulatorPanel() {
           </div>
         </>
       )}
+      <CveVerifyPanel
+        suggestedCves={fuzzCves}
+        title="VERIFY TWIN CRASH CVE / ZERO-DAY CLASS ONLINE"
+      />
     </motion.section>
+    </>
   );
 }

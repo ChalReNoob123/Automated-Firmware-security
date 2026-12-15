@@ -10,7 +10,6 @@ const FOOTER_GROUPS: { title: string; links: [string, string][] }[] = [
       ['Fleet Dashboard', '/dashboard'],
       ['Firmware Intake', '/intake'],
       ['SIEM & Watchdog', '/telemetry'],
-      ['XR Spatial Studio', '/xr'],
     ],
   },
   {

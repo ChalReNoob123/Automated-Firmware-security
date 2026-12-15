@@ -95,7 +95,6 @@ test('SSR root cards use initial={false} and 24/7 PostgreSQL host launcher is wi
     'EmulatorPanel.tsx',
     'radar/RadarClient.tsx',
     'audit/AuditConsole.tsx',
-    'xr/XrBlocksStudio.tsx',
     'motionKit.tsx',
   ]) {
     const src = readFileSync(join(appRoot, rel), 'utf8');
@@ -107,7 +106,8 @@ test('SSR root cards use initial={false} and 24/7 PostgreSQL host launcher is wi
   assert.match(authSrc, /Re-check status/);
   const navSrc = readFileSync(join(appRoot, 'Nav.tsx'), 'utf8');
   assert.match(navSrc, /Filter modules…/);
-  assert.doesNotMatch(navSrc, /sf-cmd-trigger|sf:palette:open/);
+  assert.doesNotMatch(navSrc, /sf-cmd-trigger|sf:palette:open|\/xr\b|XR Blocks/);
+  assert.ok(!existsSync(join(appRoot, 'xr')), 'XR Blocks page directory must be removed');
   const capSrc = readFileSync(join(appRoot, 'CapabilityIndex.tsx'), 'utf8');
   assert.match(capSrc, /href=\{href\}/);
 
@@ -153,7 +153,7 @@ test('crash boundaries, zero-alloc fluid baking, and clean 2D backdrops are acti
   assert.match(postFxSrc, /safeRenderTargetType\(gl\)/);
   assert.match(postFxSrc, /isContextLost/);
 
-  for (const scene of ['HeroScene.tsx', 'StoryScene.tsx', 'xr/XrBlocksStudio.tsx']) {
+  for (const scene of ['HeroScene.tsx', 'StoryScene.tsx']) {
     const src = readFileSync(join(appRoot, scene), 'utf8');
     assert.match(src, /RenderBoundary/, `${scene} should isolate GPU/3D faults with RenderBoundary`);
     assert.doesNotMatch(src, /createHdrCircuitMap/);
@@ -254,8 +254,16 @@ test('crash boundaries, zero-alloc fluid baking, and clean 2D backdrops are acti
   assert.match(reportsSrc, /CONFIRMED CVEs/);
   assert.match(reportsSrc, /EXECUTED TESTS/);
   assert.match(reportsSrc, /CycloneDX VEX 1\.5/);
+  assert.match(reportsSrc, /CveVerifyPanel/);
   assert.match(atkRunner, /\/v1\/ops\/device-tests\/record/);
+  assert.match(atkRunner, /SENTINELFORGE ATTACK AUTOMATION TERMINAL/);
   assert.match(labFullSrc, /\/v1\/ops\/device-tests\/record/);
+  assert.ok(existsSync(join(appRoot, 'components', 'ProcessBanner.tsx')));
+  assert.ok(existsSync(join(appRoot, 'components', 'CveVerifyPanel.tsx')));
+  assert.ok(existsSync(join(appRoot, '..', '..', '..', '.agents', 'addyosmani-skills', 'skills', 'frontend-ui-engineering', 'SKILL.md')));
+  const copilotSrc = readFileSync(join(appRoot, 'CopilotPanel.tsx'), 'utf8');
+  assert.match(copilotSrc, /SECTION HELP CENTER/);
+  assert.match(copilotSrc, /zero-day-deep-hunt/);
 
   const twin3d = readFileSync(join(appRoot, 'components', 'HardwareTwin3DCanvas.tsx'), 'utf8');
   assert.match(twin3d, /\{!hybridOverlay && renderedModel\}/);

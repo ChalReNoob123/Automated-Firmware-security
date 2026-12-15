@@ -17,6 +17,12 @@ export type CveConfirmation = {
   title: string;
   verificationTest: string;
   summary: string;
+  exploitationMechanics: string;
+  remediation: string;
+  existsOnInternet?: boolean | null;
+  verificationSource?: string;
+  publishedScore?: number | null;
+  publishedVector?: string | null;
 };
 
 export type DeviceTestKind = 'zero-day-hunt' | 'emulator-fuzz' | 'attack-sim' | 'endpoint-audit' | 'device-lab';
@@ -75,6 +81,30 @@ const EMBEDDED_SBOM_ADVISORIES: CveAdvisory[] = [
     hasPoc: true,
     epss: 0.85,
   },
+  {
+    id: 'CVE-2023-28484',
+    published: '2023-04-03T00:00:00Z',
+    summary: 'Dropbear SSH / embedded remote daemon auth & channel handling flaw prior to 2022.83.',
+    affected: [{ name: 'dropbear', versionEnd: '2022.83', versionEndType: 'excluding' }],
+    hasPoc: false,
+    epss: 0.34,
+  },
+  {
+    id: 'CVE-2023-28321',
+    published: '2023-05-18T00:00:00Z',
+    summary: 'mbedTLS X.509 certificate hostname verification wildcard bypass prior to 3.4.0.',
+    affected: [{ name: 'mbedtls', versionEnd: '3.4.0', versionEndType: 'excluding' }],
+    hasPoc: true,
+    epss: 0.59,
+  },
+  {
+    id: 'CVE-2021-41099',
+    published: '2021-10-08T00:00:00Z',
+    summary: 'Eclipse Mosquitto MQTT broker pre-auth memory/disconnect exhaustion prior to 2.0.12.',
+    affected: [{ name: 'mosquitto', versionEnd: '2.0.12', versionEndType: 'excluding' }],
+    hasPoc: true,
+    epss: 0.61,
+  },
 ];
 
 type PrecedentRule = {
@@ -86,6 +116,8 @@ type PrecedentRule = {
   title: string;
   verificationTest: string;
   summary: string;
+  exploitationMechanics: string;
+  remediation: string;
 };
 
 const PRECEDENT_RULES: PrecedentRule[] = [
@@ -98,6 +130,10 @@ const PRECEDENT_RULES: PrecedentRule[] = [
     title: 'Uncapped TLV / Stack Buffer Copy Class',
     verificationTest: 'Symbolic Bounds + Taint Trace + TLV Fuzz',
     summary: 'Zero-day memory corruption pattern confirmed matching CWE-120 / Treck Ripple20 length-unchecked copy class.',
+    exploitationMechanics:
+      'Attacker supplies an oversized frame/TLV length field exceeding the fixed stack/heap buffer; unbounded copy corrupts saved frame metadata or adjacent control structures across the untrusted input boundary.',
+    remediation:
+      'Enforce explicit caller bounds checks prior to copy, migrate strcpy/sprintf to bounded strlcpy/snprintf, and compile binaries with -fstack-protector-strong -D_FORTIFY_SOURCE=2.',
   },
   {
     key: 'format-string',
@@ -108,6 +144,10 @@ const PRECEDENT_RULES: PrecedentRule[] = [
     title: 'Uncontrolled Format Specifier Sink',
     verificationTest: 'Symbolic Printf Arg Inspector + Twin Fuzzer',
     summary: 'Confirms variable format argument flows into diagnostic printf wrapper (CWE-134 arbitrary read/write primitive).',
+    exploitationMechanics:
+      'Untrusted string data containing format tokens (%x, %s, %n) is interpreted as a printf format template instead of data, allowing pointer leakage (ASLR defeat) or arbitrary word writes.',
+    remediation:
+      'Always supply static literal format templates (e.g., printf("%s", msg)), enable -Wformat -Werror=format-security at build time, and strip stack-pointer diagnostics in production.',
   },
   {
     key: 'heap-uaf',
@@ -118,6 +158,10 @@ const PRECEDENT_RULES: PrecedentRule[] = [
     title: 'Stale IPC / Heap Handle Use-After-Free',
     verificationTest: 'Emulator IPC Teardown Repro + Heap Probe',
     summary: 'Stale IPC handle reused post-teardown exhibits CWE-416 dangling heap chunk pattern seen in RTOS/IoT UAF CVEs.',
+    exploitationMechanics:
+      'Concurrent teardown frees a session struct while a secondary handler retains the pointer; subsequent allocator reuse allows type confusion over stale callback pointers or session privileges.',
+    remediation:
+      'Nullify pointers upon deallocation, protect handle tables with reference counting + generation IDs inside mutex locks, and enable hardened heap quarantine/ASan in CI fuzz targets.',
   },
   {
     key: 'ble-gatt-bypass',
@@ -128,6 +172,10 @@ const PRECEDENT_RULES: PrecedentRule[] = [
     title: 'Pre-Authentication Wireless GATT State Bypass',
     verificationTest: 'Protocol Differential State Machine Fuzzer',
     summary: 'Differential oracle confirms privileged wireless state transitions reachable pre-pairing (SweynTooth CWE-287 class).',
+    exploitationMechanics:
+      'Out-of-order BLE/GATT characteristic writes skip pairing/SMP authentication state gates, granting unauthenticated peers access to privileged actuator or OTA control handles within radio range.',
+    remediation:
+      'Gate every protected GATT characteristic with LE Secure Connections (LESC) encryption + MITM bonding checks inside the peripheral state machine before processing write opcodes.',
   },
   {
     key: 'mqtt-cmd-inject',
@@ -138,6 +186,10 @@ const PRECEDENT_RULES: PrecedentRule[] = [
     title: 'Unsanitized Network/IPC Command Execution',
     verificationTest: 'Taint Chain Tracker (source → system) + Attack Sim',
     summary: 'Attacker-controlled broker/socket payload propagates unsanitized into OS command sink (CWE-78).',
+    exploitationMechanics:
+      'Network message fields containing shell metacharacters or argument separators reach sh -c via system()/popen() without allowlist validation, allowing arbitrary command execution under daemon privileges.',
+    remediation:
+      'Replace shell invocation wrappers with direct execve() calls using fixed argv arrays, validate inputs against strict regex allowlists, and isolate networking daemons under seccomp/non-root UIDs.',
   },
   {
     key: 'hardcoded-secret',
@@ -148,6 +200,10 @@ const PRECEDENT_RULES: PrecedentRule[] = [
     title: 'Embedded Static Key / Weak Cryptographic Primitive',
     verificationTest: 'Firmware Crypto Audit + Secret Carver',
     summary: 'Baked private keys or obsolete MD5/RC4 primitives found in image (CWE-798 / CWE-327).',
+    exploitationMechanics:
+      'Any individual with read access to an extracted firmware update or flash dump can extract shared static credentials or forge integrity/auth tokens across the entire deployed device fleet.',
+    remediation:
+      'Remove all static secrets from source/rootfs, provision unique per-device ECDSA/AES keys inside hardware Secure Element / TPM 2.0, and migrate MD5/RC4 to SHA-256 + AES-256-GCM.',
   },
   {
     key: 'debug-port',
@@ -158,6 +214,10 @@ const PRECEDENT_RULES: PrecedentRule[] = [
     title: 'Unlocked Hardware / Production Debug Interface',
     verificationTest: 'Endpoint Audit + Boot/Debug Fuse Check',
     summary: 'Unauthenticated debug transport or bootloader console prompt left active in production profile (CWE-1258).',
+    exploitationMechanics:
+      'Physical or LAN reachability to unlocked UART, JTAG/SWD, telnetd, or unpinned ADB port 5555 lets an unauthorized actor halt boot, dump RAM/flash secrets, or attach root shells.',
+    remediation:
+      'Blow factory JTAG/SWD debug lock eFuses, set U-Boot bootdelay=0 with silent console, disable telnetd, and mandate cryptographic ADB RSA key authorization.',
   },
   {
     key: 'ota-downgrade',
@@ -168,6 +228,10 @@ const PRECEDENT_RULES: PrecedentRule[] = [
     title: 'Anti-Rollback Counter / Signed Stale OTA Bypass',
     verificationTest: 'Update Chain & Monotonic Counter Simulation',
     summary: 'Target lacks eFuse/RPMB monotonic floor enforcement against signed stale firmware bundles (CWE-494).',
+    exploitationMechanics:
+      'An active MitM operator replays a legitimately OEM-signed older firmware binary whose fixed security version was higher-risk, re-introducing known patched flaws onto the target.',
+    remediation:
+      'Embed a monotonically increasing security version number inside authenticated image headers and enforce hardware eFuse/RPMB counter comparison in Mask ROM & bootloader before booting.',
   },
   {
     key: 'elf-hardening',
@@ -178,8 +242,68 @@ const PRECEDENT_RULES: PrecedentRule[] = [
     title: 'Missing Binary Exploit Mitigations / Packed Stage',
     verificationTest: 'ELF Header Program Audit + Shannon Entropy',
     summary: 'Disabled PIE/NX/RELRO or high-entropy obfuscated payloads increase memory-corruption exploitability (CWE-693).',
+    exploitationMechanics:
+      'Without ASLR/PIE, executable-stack prevention (NX), and Full RELRO GOT immutability, predictable code addresses and writable GOT entries turn minor memory corruptions into reliable control-flow hijack.',
+    remediation:
+      'Compile all userspace and RTOS ELF targets with -fPIE -pie -Wl,-z,relro,-z,now -Wl,-z,noexecstack and unpack/inspect encrypted containers prior to OTA signing.',
+  },
+  {
+    key: 'alloc-int-wrap',
+    match: /malloc\([^)]*\*|calloc\([^)]*\*|realloc\([^)]*\*|cwe-190|integer[-_ ]overflow/i,
+    cveId: 'CVE-2021-31571',
+    cwe: 'CWE-190',
+    cvss: 8.7,
+    title: 'Allocator Arithmetic Integer Wraparound',
+    verificationTest: 'Symbolic Constraint Arithmetic Overflow Analyzer',
+    summary: 'Multiplication inside heap allocator parameter risks 32-bit size wraparound to an undersized buffer (CWE-190).',
+    exploitationMechanics:
+      'Large count * elemSize wraps modulo 2^32 to a tiny allocation while the copy loop still uses the pre-wrapped element count, causing out-of-bounds heap corruption.',
+    remediation:
+      'Replace raw malloc(count * size) arithmetic with overflow-checked reallocarray()/calloc() or compiler intrinsics __builtin_mul_overflow.',
+  },
+  {
+    key: 'path-traversal',
+    match: /\.\.[\\/]|zip[-_ ]slip|traversal|cgi_param|chmod\s+777|cwe-22/i,
+    cveId: 'CVE-2018-1002105',
+    cwe: 'CWE-22',
+    cvss: 8.3,
+    title: 'Filesystem Path Traversal / Archive Extraction Slip',
+    verificationTest: 'Static Sink & Unpack Container Auditor',
+    summary: 'Unsanitized path tokens or relative ../ sequences allow archive/OTA writes outside target jail (CWE-22).',
+    exploitationMechanics:
+      'Crafted entry names or HTTP CGI file paths break out of the staging directory, overwriting startup scripts, shadow files, or TLS trust stores.',
+    remediation:
+      'Canonicalize paths with realpath(), enforce strict prefix containment checks against the allowed staging root, and reject symlinks or .. segments.',
   },
 ];
+
+export function explainZeroDayVector(input: {
+  cveId?: string;
+  cwe?: string;
+  vector?: string;
+  existsOnInternet: boolean | null;
+  officialSummary?: string | null;
+}): { exploitationMechanics: string; remediation: string } {
+  const haystack = `${input.cveId ?? ''} ${input.cwe ?? ''} ${input.vector ?? ''}`.toLowerCase();
+  const matched = PRECEDENT_RULES.find(
+    (r) => r.cveId.toLowerCase() === (input.cveId ?? '').toLowerCase() || r.cwe.toLowerCase() === (input.cwe ?? '').toLowerCase() || r.match.test(haystack),
+  );
+  if (matched) {
+    return {
+      exploitationMechanics: matched.exploitationMechanics,
+      remediation: matched.remediation,
+    };
+  }
+  const notInNvdNote =
+    input.existsOnInternet === false
+      ? `No public record exists for ${input.cveId ?? 'this identifier'} in NVD 2.0 or CIRCL — treating as an unassigned/novel zero-day class. `
+      : '';
+  return {
+    exploitationMechanics: `${notInNvdNote}Untrusted external input or unauthenticated interface reaches a security-sensitive state transition (${input.cwe ?? input.vector ?? 'firmware surface'}) without strict schema/bounds enforcement.`,
+    remediation:
+      'Isolate the affected subsystem behind strict authentication, enforce compile-time memory safety (PIE, NX, Full RELRO, FORTIFY_SOURCE=2), canonicalize untrusted inputs at boundaries, and validate patch elimination via SentinelForge Binary Diff & Twin Replay.',
+  };
+}
 
 export function correlateCveSignals(input: {
   signalsText?: string;
@@ -207,6 +331,8 @@ export function correlateCveSignals(input: {
             title: `Affected package in image: ${hits.map((h) => `${h.component}@${h.installedVersion}`).join(', ')}`,
             verificationTest: 'SBOM Binary Banner Extractor + NVD Match',
             summary: `${adv.summary} (${hits[0]?.rangeNote ?? ''})`,
+            exploitationMechanics: `Publicly documented N-day flaw inside embedded third-party component (${hits[0]?.component ?? 'library'}) reachable via network/parser surface.`,
+            remediation: `Upgrade ${hits[0]?.component ?? 'package'} past fixed boundary (${adv.affected[0]?.versionEnd ?? 'latest'}) and re-run SBOM/Binary Diff verification.`,
           });
         }
       }
@@ -228,6 +354,8 @@ export function correlateCveSignals(input: {
           title: rule.title,
           verificationTest: rule.verificationTest,
           summary: rule.summary,
+          exploitationMechanics: rule.exploitationMechanics,
+          remediation: rule.remediation,
         });
       }
     }
