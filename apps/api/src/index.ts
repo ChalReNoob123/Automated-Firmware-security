@@ -1,7 +1,7 @@
 import dotenv from 'dotenv';
 import { app } from './app.js';
 import { pool } from './db.js';
-import { startWatchdogLoop } from './services/watchdog.js';
+import { startWatchdogLoop, stopWatchdogLoop } from './services/watchdog.js';
 import { attachOpsWebSocket } from './ws.js';
 
 dotenv.config();
@@ -20,7 +20,10 @@ const shutdown = async (signal: string) => {
   if (closing) return;
   closing = true;
   console.log(`[sentinelforge-api] ${signal} — draining…`);
+  stopWatchdogLoop();
   closeWs();
+  server.closeIdleConnections?.();
+  server.closeAllConnections?.();
   server.close(async () => {
     try {
       await pool?.end();

@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { Badge, Card, Empty, Stat, glassGlow } from '../components/ui';
@@ -357,24 +357,33 @@ export default function Dashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const counts = {
-    Confirmed: findings.filter((f) => f.confidence === 'Confirmed').length,
-    Likely: findings.filter((f) => f.confidence === 'Likely').length,
-    Unconfirmed: findings.filter((f) => f.confidence === 'Unconfirmed').length,
-  };
-  const avgPrio = findings.length ? Math.round(findings.reduce((a, f) => a + priority(f), 0) / findings.length) : 0;
-  const top = [...findings].sort((a, b) => priority(b) - priority(a)).slice(0, 6);
-  // Priority trend across the queue ordered oldest→newest (cumulative confirmed share).
-  const ordered = [...findings].reverse();
-  const trend = ordered.length
-    ? ordered.map((_, i) => {
-        const win = ordered.slice(0, i + 1);
-        return Math.round((win.filter((f) => f.confidence === 'Confirmed').length / win.length) * 100);
-      })
-    : [0];
-  const engineFreq = new Map<string, number>();
-  findings.forEach((f) => f.corroborating_engines.forEach((e) => engineFreq.set(e, (engineFreq.get(e) ?? 0) + 1)));
-  const engineBars = [...engineFreq.entries()].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value).slice(0, 8);
+  const { counts, avgPrio, top, trend, engineBars } = useMemo(() => {
+    const c = { Confirmed: 0, Likely: 0, Unconfirmed: 0 };
+    let prioSum = 0;
+    const freq = new Map<string, number>();
+    for (const f of findings) {
+      if (f.confidence === 'Confirmed') c.Confirmed += 1;
+      else if (f.confidence === 'Likely') c.Likely += 1;
+      else c.Unconfirmed += 1;
+      prioSum += priority(f);
+      for (const e of f.corroborating_engines) {
+        freq.set(e, (freq.get(e) ?? 0) + 1);
+      }
+    }
+    const avg = findings.length ? Math.round(prioSum / findings.length) : 0;
+    const topItems = [...findings].sort((a, b) => priority(b) - priority(a)).slice(0, 6);
+    // O(N) running cumulative confirmed share from oldest to newest
+    let confirmedSoFar = 0;
+    const tr = findings.length
+      ? findings.map((_, idx) => {
+          const f = findings[findings.length - 1 - idx];
+          if (f.confidence === 'Confirmed') confirmedSoFar += 1;
+          return Math.round((confirmedSoFar / (idx + 1)) * 100);
+        })
+      : [0];
+    const bars = [...freq.entries()].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value).slice(0, 8);
+    return { counts: c, avgPrio: avg, top: topItems, trend: tr, engineBars: bars };
+  }, [findings]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>

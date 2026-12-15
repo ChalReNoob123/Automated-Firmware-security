@@ -97,11 +97,14 @@ export default function FluidScene({ opacity = 0.5 }: { opacity?: number }) {
     let py = 0.5;
     let tx = 0.5;
     let ty = 0.5;
+    let rect = canvas.getBoundingClientRect();
+    const updateRect = () => {
+      rect = canvas.getBoundingClientRect();
+    };
     const onPointer = (e: PointerEvent) => {
-      const r = canvas.getBoundingClientRect();
-      if (!r.width || !r.height) return;
-      tx = (e.clientX - r.left) / r.width;
-      ty = (e.clientY - r.top) / r.height;
+      if (!rect.width || !rect.height) return;
+      tx = (e.clientX - rect.left) / rect.width;
+      ty = (e.clientY - rect.top) / rect.height;
     };
 
     let dprEff = 1;
@@ -113,6 +116,7 @@ export default function FluidScene({ opacity = 0.5 }: { opacity?: number }) {
       canvas.width = Math.round(w * dprEff);
       canvas.height = Math.round(h * dprEff);
       ctx.setTransform(dprEff, 0, 0, dprEff, 0, 0);
+      updateRect();
     };
     const ro = new ResizeObserver(resize);
     ro.observe(canvas);
@@ -162,15 +166,22 @@ export default function FluidScene({ opacity = 0.5 }: { opacity?: number }) {
     let raf = 0;
     let live = true;
     let inView = true;
+    let lastPaint = 0;
     const loop = (t: number) => {
       raf = 0;
       if (!live || !inView || document.visibilityState !== 'visible') return;
-      paint(t);
+      if (t - lastPaint >= 32) {
+        lastPaint = t;
+        paint(t);
+      }
       raf = requestAnimationFrame(loop);
     };
     const startLoop = () => {
-      if (live && inView && document.visibilityState === 'visible' && !raf) {
-        raf = requestAnimationFrame(loop);
+      if (live && inView && document.visibilityState === 'visible') {
+        if (!raf) raf = requestAnimationFrame(loop);
+      } else if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
       }
     };
     const io =

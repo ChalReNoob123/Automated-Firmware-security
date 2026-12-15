@@ -90,19 +90,40 @@ router.get('/siem/live', requireAuth, (req, res) => {
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders?.();
-  res.write(`event: ready\ndata: ${JSON.stringify({ ok: true, orgId: u.org })}\n\n`);
 
-  const unsub = onSiemEvent((rec) => {
+  let cleaned = false;
+  let unsub: (() => void) | null = null;
+  let keepAlive: ReturnType<typeof setInterval> | null = null;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    if (keepAlive) clearInterval(keepAlive);
+    unsub?.();
+  };
+  const safeWrite = (chunk: string) => {
+    if (cleaned || res.writableEnded || res.destroyed) {
+      cleanup();
+      return;
+    }
+    try {
+      res.write(chunk);
+    } catch {
+      cleanup();
+    }
+  };
+
+  safeWrite(`event: ready\ndata: ${JSON.stringify({ ok: true, orgId: u.org })}\n\n`);
+  unsub = onSiemEvent((rec) => {
     if (rec.orgId && rec.orgId !== u.org) return;
-    res.write(`event: siem\ndata: ${JSON.stringify(rec)}\n\n`);
+    safeWrite(`event: siem\ndata: ${JSON.stringify(rec)}\n\n`);
   });
-  const keepAlive = setInterval(() => {
-    res.write(': ping\n\n');
+  keepAlive = setInterval(() => {
+    safeWrite(': ping\n\n');
   }, 20_000);
-  req.on('close', () => {
-    clearInterval(keepAlive);
-    unsub();
-  });
+  keepAlive.unref?.();
+  req.on('close', cleanup);
+  res.on('close', cleanup);
+  res.on('error', cleanup);
 });
 
 router.get('/audit/verify', requireAuth, requirePerm('read:audit'), async (_req, res) => {
@@ -897,6 +918,7 @@ router.post('/spatial/presence', requireAuth, async (req, res) => {
   };
 
   let activeCount = 1;
+  let storedInPg = false;
   if (pool) {
     try {
       await pool.query(
@@ -915,17 +937,26 @@ router.post('/spatial/presence', requireAuth, async (req, res) => {
         [u.org]
       );
       activeCount = Number(cnt.rows[0]?.c ?? 1);
+      storedInPg = true;
     } catch {
       /* fallback below */
     }
   }
-  let room = spatialRooms.get(u.org);
-  if (!room) {
-    room = new Map();
-    spatialRooms.set(u.org, room);
+  if (!storedInPg) {
+    let room = spatialRooms.get(u.org);
+    if (!room) {
+      room = new Map();
+      spatialRooms.set(u.org, room);
+    }
+    if (room.size > 32) {
+      const cutoff = now - 45_000;
+      for (const [uid, rp] of room.entries()) {
+        if (rp.updatedAt < cutoff) room.delete(uid);
+      }
+    }
+    room.set(u.sub, peer);
+    activeCount = room.size;
   }
-  room.set(u.sub, peer);
-  if (!pool) activeCount = room.size;
 
   for (const fn of spatialListeners) {
     try {

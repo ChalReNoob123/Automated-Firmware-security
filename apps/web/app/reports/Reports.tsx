@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Badge, Card, Code, Empty, glassGlow } from '../components/ui';
 import ProcessBanner from '../components/ProcessBanner';
@@ -215,25 +215,40 @@ export default function Reports() {
   const [deviceId, setDeviceId] = useState('');
   const [fallbackFindings, setFallbackFindings] = useState<Finding[]>([]);
   const [loading, setLoading] = useState(false);
+  const [auditBusy, setAuditBusy] = useState(false);
   const [err, setErr] = useState('');
+  const aliveRef = useRef(true);
+  const dossierSeqRef = useRef(0);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const loadDossier = async (targetDevId = deviceId) => {
+    const seq = ++dossierSeqRef.current;
     setLoading(true);
     setErr('');
     try {
       const q = targetDevId ? `?deviceId=${encodeURIComponent(targetDevId)}` : '';
       const r = await apiFetch(`/v1/ops/reports/dossier${q}`);
+      if (!aliveRef.current || seq !== dossierSeqRef.current) return;
       if (r.ok) {
-        setDossier((await r.json()) as DossierResponse);
+        const j = (await r.json()) as DossierResponse;
+        if (aliveRef.current && seq === dossierSeqRef.current) setDossier(j);
         return;
       }
       const fr = await apiFetch('/v1/findings?limit=500');
+      if (!aliveRef.current || seq !== dossierSeqRef.current) return;
       if (!fr.ok) throw new Error(`HTTP ${r.status}`);
-      setFallbackFindings(((await fr.json()).findings ?? []) as Finding[]);
+      const fj = ((await fr.json()).findings ?? []) as Finding[];
+      if (aliveRef.current && seq === dossierSeqRef.current) setFallbackFindings(fj);
     } catch (e) {
-      setErr((e as Error).message);
+      if (aliveRef.current && seq === dossierSeqRef.current) setErr((e as Error).message);
     } finally {
-      setLoading(false);
+      if (aliveRef.current && seq === dossierSeqRef.current) setLoading(false);
     }
   };
 
@@ -258,6 +273,11 @@ export default function Reports() {
   const tests = dossier?.testsAndAttacks ?? [];
   const devices = dossier?.devices ?? [];
   const selectedDevice = dossier?.selectedDevice ?? null;
+
+  const suggestedVerifyCves = useMemo(
+    () => cves.map((c) => ({ cveId: c.cveId, cwe: c.cwe, cvss: c.publishedScore ?? c.cvss })),
+    [cves],
+  );
 
   // Filename stamp computed on download click so SSR render never depends on clock date.
   const stamp = () => new Date().toISOString().slice(0, 10);
@@ -340,22 +360,33 @@ export default function Reports() {
               </button>
               <button
                 className="sf-btn"
+                disabled={auditBusy}
                 onClick={async () => {
-                  const [siem, wd] = await Promise.all([
-                    apiFetch('/v1/ops/siem/stream?limit=50').then((r) => (r.ok ? r.json() : null)).catch(() => null),
-                    apiFetch('/v1/ops/watchdog/status').then((r) => (r.ok ? r.json() : null)).catch(() => null),
-                  ]);
-                  const summary = [
-                    toMarkdown(findings, cves, tests, selectedDevice),
-                    '',
-                    '## Enterprise Security & Compliance Telemetry',
-                    `- SIEM Audit Hash Chain: ${siem?.chain?.intact ? `INTACT (${siem.chain.checked} entries)` : 'UNVERIFIED'}`,
-                    `- Watchdog Health: ${wd ? `${wd.healthy ? 'HEALTHY' : 'INCIDENT'} (p95 ${wd.metrics?.p95LatencyMs ?? 0}ms, loop p99 ${wd.metrics?.eventLoopLagP99Ms ?? 0}ms)` : 'N/A'}`,
-                  ].join('\n');
-                  download(`sentinelforge-enterprise-audit-${stamp()}.md`, summary, 'text/markdown');
+                  if (auditBusy) return;
+                  setAuditBusy(true);
+                  setErr('');
+                  try {
+                    const [siem, wd] = await Promise.all([
+                      apiFetch('/v1/ops/siem/stream?limit=50').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+                      apiFetch('/v1/ops/watchdog/status').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+                    ]);
+                    if (!aliveRef.current) return;
+                    const summary = [
+                      toMarkdown(findings, cves, tests, selectedDevice),
+                      '',
+                      '## Enterprise Security & Compliance Telemetry',
+                      `- SIEM Audit Hash Chain: ${siem?.chain?.intact ? `INTACT (${siem.chain.checked} entries)` : 'UNVERIFIED'}`,
+                      `- Watchdog Health: ${wd ? `${wd.healthy ? 'HEALTHY' : 'INCIDENT'} (p95 ${wd.metrics?.p95LatencyMs ?? 0}ms, loop p99 ${wd.metrics?.eventLoopLagP99Ms ?? 0}ms)` : 'N/A'}`,
+                    ].join('\n');
+                    download(`sentinelforge-enterprise-audit-${stamp()}.md`, summary, 'text/markdown');
+                  } catch (e) {
+                    if (aliveRef.current) setErr(e instanceof Error ? e.message : String(e));
+                  } finally {
+                    if (aliveRef.current) setAuditBusy(false);
+                  }
                 }}
               >
-                Enterprise Audit (.md)
+                {auditBusy ? 'Exporting Audit…' : 'Enterprise Audit (.md)'}
               </button>
               <button className="sf-btn" onClick={() => window.print()}>Print / PDF</button>
             </div>
@@ -496,7 +527,7 @@ export default function Reports() {
 
             {/* Interactive On-Demand Internet CVE & CVSS Verifier */}
             <CveVerifyPanel
-              suggestedCves={cves.map((c) => ({ cveId: c.cveId, cwe: c.cwe, cvss: c.publishedScore ?? c.cvss }))}
+              suggestedCves={suggestedVerifyCves}
               title="VERIFY ANY CVE / ZERO-DAY FINDING ONLINE (NVD 2.0 + CIRCL)"
             />
 

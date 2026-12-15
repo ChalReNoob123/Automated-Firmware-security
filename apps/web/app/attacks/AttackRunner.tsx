@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Badge, Card, Code, Empty, glassGlow } from '../components/ui';
 import ProcessBanner from '../components/ProcessBanner';
@@ -254,8 +254,16 @@ export default function AttackRunner() {
     setMultiIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
-  const allCves = [...recordedCves, ...(huntResult?.confirmedCves ?? [])].filter(
-    (c, i, arr) => arr.findIndex((x) => x.cveId === c.cveId) === i,
+  const allCves = useMemo(
+    () =>
+      [...recordedCves, ...(huntResult?.confirmedCves ?? [])].filter(
+        (c, i, arr) => arr.findIndex((x) => x.cveId === c.cveId) === i,
+      ),
+    [recordedCves, huntResult],
+  );
+  const suggestedCves = useMemo(
+    () => allCves.map((c) => ({ cveId: c.cveId, cwe: c.cwe, cvss: c.cvss })),
+    [allCves],
   );
 
   return (
@@ -463,7 +471,7 @@ export default function AttackRunner() {
                     a.href = url;
                     a.download = `attack-sim-suite-${sel.id}.json`;
                     a.click();
-                    URL.revokeObjectURL(url);
+                    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
                   }}
                 >
                   Export Suite JSON
@@ -506,7 +514,7 @@ export default function AttackRunner() {
           )}
 
           <CveVerifyPanel
-            suggestedCves={allCves.map((c) => ({ cveId: c.cveId, cwe: c.cwe, cvss: c.cvss }))}
+            suggestedCves={suggestedCves}
             title="CHECK ATTACK CVE / ZERO-DAY ON THE INTERNET"
           />
         </Card>

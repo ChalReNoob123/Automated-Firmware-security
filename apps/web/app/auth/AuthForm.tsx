@@ -331,6 +331,8 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
 
   const googleClientId = oauthStatus?.google?.clientId;
   const googleTokenReady = Boolean(oauthStatus?.google?.tokenSignInReady && googleClientId);
+  const rememberRef = useRef(remember);
+  rememberRef.current = remember;
 
   useEffect(() => {
     if (!googleTokenReady || !googleClientId) return;
@@ -352,7 +354,7 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
       setOauthLoading('google');
       setErr('');
       try {
-        const j = (await post('/v1/auth/oauth/google/token', { credential: res.credential, rememberMe: remember })) as {
+        const j = (await post('/v1/auth/oauth/google/token', { credential: res.credential, rememberMe: rememberRef.current })) as {
           step?: string;
           tempToken?: string;
           accessToken?: string;
@@ -410,12 +412,18 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
     sc.async = true;
     sc.defer = true;
     sc.dataset.sfGis = '1';
-    sc.onload = initGis;
+    const onErr = () => {
+      if (alive) setGisReady(false);
+    };
+    sc.addEventListener('load', initGis);
+    sc.addEventListener('error', onErr);
     document.head.appendChild(sc);
     return () => {
       alive = false;
+      sc.removeEventListener('load', initGis);
+      sc.removeEventListener('error', onErr);
     };
-  }, [googleTokenReady, googleClientId, mode, nextTarget, remember, router]);
+  }, [googleTokenReady, googleClientId, mode, nextTarget, router]);
 
   const launchOAuth = async () => {
     setSsoNote('');
@@ -551,7 +559,7 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const copyKey = async () => {

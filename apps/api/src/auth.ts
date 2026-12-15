@@ -131,6 +131,7 @@ export async function exchangeOAuthAuthorizationCode(
     const tokRes = await fetch('https://oauth2.googleapis.com/token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      signal: AbortSignal.timeout(10_000),
       body: new URLSearchParams({
         code,
         client_id: cfg.clientId,
@@ -143,6 +144,7 @@ export async function exchangeOAuthAuthorizationCode(
     if (!tokRes.ok || !tokJson.access_token) throw new Error('Google token exchange failed');
     const uRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
       headers: { Authorization: `Bearer ${tokJson.access_token}` },
+      signal: AbortSignal.timeout(10_000),
     });
     const uJson = (await uRes.json()) as { email?: string; email_verified?: boolean; name?: string };
     if (!uJson.email || uJson.email_verified === false) throw new Error('Google verified email unavailable');
@@ -154,6 +156,7 @@ export async function exchangeOAuthAuthorizationCode(
   const tokRes = await fetch('https://github.com/login/oauth/access_token', {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(10_000),
     body: JSON.stringify({
       client_id: cfg.clientId,
       client_secret: cfg.clientSecret,
@@ -172,8 +175,8 @@ export async function exchangeOAuthAuthorizationCode(
     'User-Agent': 'SentinelForge-OAuth',
   };
   const [uRes, eRes] = await Promise.all([
-    fetch('https://api.github.com/user', { headers: ghHeaders }),
-    fetch('https://api.github.com/user/emails', { headers: ghHeaders }),
+    fetch('https://api.github.com/user', { headers: ghHeaders, signal: AbortSignal.timeout(10_000) }),
+    fetch('https://api.github.com/user/emails', { headers: ghHeaders, signal: AbortSignal.timeout(10_000) }),
   ]);
   if (!uRes.ok) throw new Error(`GitHub user profile request failed (${uRes.status})`);
   const uJson = (await uRes.json()) as { login?: string; email?: string };

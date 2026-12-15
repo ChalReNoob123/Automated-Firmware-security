@@ -28,6 +28,8 @@ export type IncidentReport = {
 
 const LATENCY_WINDOW = 200;
 const latencies: number[] = [];
+let latencySum = 0;
+let latencyIdx = 0;
 let totalRequests = 0;
 let serverErrors = 0;
 const incidents: IncidentReport[] = [];
@@ -35,6 +37,7 @@ let loopHist: IntervalHistogram | null = null;
 let started = false;
 let timer: NodeJS.Timeout | null = null;
 let siemHooked = false;
+let checkInFlight = false;
 
 function currentDiagnostics(): IncidentReport['diagnostics'] {
   const mem = process.memoryUsage();
@@ -96,18 +99,30 @@ export function recordRequestSample(durationMs: number, statusCode: number): { a
 
   let anomaly = false;
   let zScore = 0;
-  if (latencies.length >= 20) {
-    const mean = latencies.reduce((a, b) => a + b, 0) / latencies.length;
-    const variance = latencies.reduce((a, b) => a + (b - mean) ** 2, 0) / latencies.length;
-    const std = Math.sqrt(variance);
+  const n = latencies.length;
+  if (n >= 20) {
+    const mean = latencySum / n;
+    let varAcc = 0;
+    for (let i = 0; i < n; i++) {
+      const diff = latencies[i] - mean;
+      varAcc += diff * diff;
+    }
+    const std = Math.sqrt(varAcc / n);
     if (std > 1 && durationMs > 50) {
       zScore = (durationMs - mean) / std;
       if (zScore >= 3.2) anomaly = true;
     }
   }
 
-  latencies.push(durationMs);
-  if (latencies.length > LATENCY_WINDOW) latencies.shift();
+  if (n < LATENCY_WINDOW) {
+    latencies.push(durationMs);
+    latencySum += durationMs;
+  } else {
+    latencySum -= latencies[latencyIdx];
+    latencies[latencyIdx] = durationMs;
+    latencySum += durationMs;
+    latencyIdx = (latencyIdx + 1) % LATENCY_WINDOW;
+  }
   return { anomaly, zScore: +zScore.toFixed(2) };
 }
 
@@ -185,6 +200,9 @@ export async function runWatchdogCheck(opts: { notify?: boolean } = {}): Promise
   if (p95LatencyMs > 1500) await pushIncident('warning', 'latency-anomaly', `API p95 latency ${p95LatencyMs}ms exceeds 1500ms budget`);
   if (heapUsedMb > 1536) await pushIncident('warning', 'memory-pressure', `Heap usage ${heapUsedMb}MB exceeds 1536MB threshold`);
 
+  // Reset event-loop delay histogram after periodic check so historical spikes do not stick permanently.
+  if (opts.notify !== false) loopHist?.reset();
+
   return {
     healthy: triggered.every((t) => t.severity !== 'critical') && dbOk,
     checkedAt: new Date().toISOString(),
@@ -227,7 +245,20 @@ export function startWatchdogLoop(intervalMs = Number(process.env.WATCHDOG_INTER
   ensureMonitor();
   const safeMs = Math.max(5_000, intervalMs || 60_000);
   timer = setInterval(() => {
-    void runWatchdogCheck({ notify: true });
+    if (checkInFlight) return;
+    checkInFlight = true;
+    void runWatchdogCheck({ notify: true }).finally(() => {
+      checkInFlight = false;
+    });
   }, safeMs);
   timer.unref();
+}
+
+export function stopWatchdogLoop() {
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+  }
+  started = false;
+  loopHist?.disable();
 }

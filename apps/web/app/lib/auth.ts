@@ -129,16 +129,20 @@ export async function apiFetch(path: string, init: RequestInit = {}): Promise<Re
   const execute = async (): Promise<Response> => {
     const headers = new Headers(init.headers);
     if (!headers.has('Content-Type') && init.body !== undefined) headers.set('Content-Type', 'application/json');
+    const reqTimeout =
+      path.includes('/automate') || path.includes('/zero-day/hunt') || path.includes('/firmware')
+        ? 45_000
+        : 14_000;
     let tok = await getAccess();
     if (tok) headers.set('Authorization', `Bearer ${tok}`);
-    let r = await fetchWithTimeout(`${API}${path}`, { ...init, headers, credentials: 'include' }, 12_000);
+    let r = await fetchWithTimeout(`${API}${path}`, { ...init, headers, credentials: 'include' }, reqTimeout);
     if (r.status === 401) {
       access = null;
       apiCache.clear();
       tok = await silentRefresh();
       if (tok) {
         headers.set('Authorization', `Bearer ${tok}`);
-        r = await fetchWithTimeout(`${API}${path}`, { ...init, headers, credentials: 'include' }, 12_000);
+        r = await fetchWithTimeout(`${API}${path}`, { ...init, headers, credentials: 'include' }, reqTimeout);
       }
     }
     return r;

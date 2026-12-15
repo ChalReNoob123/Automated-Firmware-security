@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useStory, seg } from './storyStore';
@@ -174,6 +174,7 @@ function Starfield({ count = 1200 }: { count?: number }) {
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     return g;
   }, [count]);
+  useEffect(() => () => geom.dispose(), [geom]);
   useFrame((state, d) => {
     // spin accelerates during "the hunt"
     const a3 = seg(useStory.getState().p, 0.52, 0.74);
@@ -352,6 +353,9 @@ function makeShards(count: number): ShardItem[] {
   }));
 }
 
+const CYAN_RGB: readonly [number, number, number] = [0.13, 0.83, 0.93];
+const VIOLET_RGB: readonly [number, number, number] = [0.66, 0.33, 0.98];
+
 function Shards({ count = 14 }: { count?: number }) {
   const group = useRef<THREE.Group>(null);
   const items = useMemo(() => makeShards(count), [count]);
@@ -361,6 +365,7 @@ function Shards({ count = 14 }: { count?: number }) {
     g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 6), 3));
     return g;
   }, [count]);
+  useEffect(() => () => streams.dispose(), [streams]);
   useFrame((state, d) => {
     const t = state.clock.elapsedTime;
     const p = useStory.getState().p;
@@ -387,7 +392,7 @@ function Shards({ count = 14 }: { count?: number }) {
       m.rotation.x += d * (0.05 + a3 * 0.25);
       // data stream core → shard: traveling pulse brightens the far vertex
       const pulse = Math.max(0, Math.sin(t * 2.1 - i * 0.85)) ** 3 * energy;
-      const base = it.cyan ? [0.13, 0.83, 0.93] : [0.66, 0.33, 0.98];
+      const base = it.cyan ? CYAN_RGB : VIOLET_RGB;
       pos[i * 6] = 0;
       pos[i * 6 + 1] = 0;
       pos[i * 6 + 2] = 0;
@@ -520,7 +525,7 @@ function Drones({ count = 9 }: { count?: number }) {
       im.setMatrixAt(i, dummy.matrix);
 
       // trail ribbon: newest → oldest, head bright fading to dark
-      const base = sp.node > Math.PI ? [0.66, 0.33, 0.98] : [0.13, 0.83, 0.93];
+      const base = sp.node > Math.PI ? VIOLET_RGB : CYAN_RGB;
       for (let k = 0; k < DRONE_TRAIL - 1; k++) {
         const vi = (i * DRONE_TRAIL + k) * 6;
         const aP = ring[(trailIdx.current[i] - k + DRONE_TRAIL * 2) % DRONE_TRAIL];
@@ -661,6 +666,7 @@ function Tracers({ rings = 3, per = 84 }: { rings?: number; per?: number }) {
       }),
     [rings, per],
   );
+  useEffect(() => () => geoms.forEach((g) => g.dispose()), [geoms]);
   useFrame((state, d) => {
     const p = useStory.getState().p;
     const a3 = seg(p, 0.52, 0.74);
@@ -741,6 +747,7 @@ function Dust({ count = 170 }: { count?: number }) {
     }));
     return g;
   }, [count]);
+  useEffect(() => () => geom.dispose(), [geom]);
   useFrame((state) => {
     const p = useStory.getState().p;
     const a3 = seg(p, 0.52, 0.74);
@@ -800,6 +807,8 @@ function Rig() {
     () => new THREE.CatmullRomCurve3(STATIONS.map((s) => new THREE.Vector3(...s.pos)), false, 'centripetal', 0.5),
     []
   );
+  const tmpPos = useMemo(() => new THREE.Vector3(), []);
+  const tmpLook = useMemo(() => new THREE.Vector3(), []);
   useFrame((state, d) => {
     const p = THREE.MathUtils.clamp(useStory.getState().p, 0, 1);
     // act-boundary shake impulses (crossing either direction)
@@ -816,8 +825,8 @@ function Rig() {
     const b = STATIONS[i + 1];
     const local = THREE.MathUtils.clamp((p - a.p) / Math.max(1e-4, b.p - a.p), 0, 1);
     const eased = local * local * (3 - 2 * local); // smoothstep — rests at stations
-    const pos = curve.getPoint((i + eased) / (STATIONS.length - 1));
-    const look = new THREE.Vector3(
+    const pos = curve.getPoint((i + eased) / (STATIONS.length - 1), tmpPos);
+    const look = tmpLook.set(
       a.look[0] + (b.look[0] - a.look[0]) * eased,
       a.look[1] + (b.look[1] - a.look[1]) * eased,
       a.look[2] + (b.look[2] - a.look[2]) * eased
@@ -861,6 +870,7 @@ function Arcs() {
     g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(verts * 3), 3));
     return g;
   }, []);
+  useEffect(() => () => geom.dispose(), [geom]);
   const cursor = useRef(0);
   const cooldown = useRef(0.4);
   useFrame((state, d) => {
@@ -926,7 +936,7 @@ function Arcs() {
 
     // global per-frame decay — every bolt cools toward darkness
     const decay = Math.pow(0.06, d); // ~exponential fade, frame-rate independent
-    for (let i = 3; i < col.length; i += 3) {
+    for (let i = 0; i < col.length; i += 3) {
       col[i] *= decay;
       col[i + 1] *= decay;
       col[i + 2] *= decay;
@@ -1055,18 +1065,37 @@ function Ensemble() {
 
 export default function StoryScene() {
   const q = useQuality();
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState(true);
+
+  useEffect(() => {
+    const el = hostRef.current;
+    let inView = true;
+    const sync = () => setActive(inView && document.visibilityState === 'visible');
+    const io =
+      el && typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              inView = entries.some((e) => e.isIntersecting);
+              sync();
+            },
+            { rootMargin: '120px' },
+          )
+        : null;
+    if (io && el) io.observe(el);
+    document.addEventListener('visibilitychange', sync);
+    sync();
+    return () => {
+      io?.disconnect();
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, []);
+
   return (
-    <div style={{ position: 'absolute', inset: 0 }} data-cursor="drag">
+    <div ref={hostRef} style={{ position: 'absolute', inset: 0 }} data-cursor="drag">
       <RenderBoundary label="StoryScene">
         <Canvas
-          // round 25: dpr floor 1.5 supersamples the scene raster (the post
-          // chain's antialias baseline — see PostFX header for why the MSAA
-          // renderbuffer path was replaced). Round 28: when the post-quality
-          // gate passes, the ceiling rises to 2.25 — the scene rasterizes at
-          // up to 4320px wide on a 1080p display (4K-class sharpness). The
-          // same gate keeps weak devices at the round-25 profile.
-          // round 32: profile-driven raster range (ultra reaches 2.5x, eco 1.5x);
-          // PostFX additionally adapts the target down if frame time slips.
+          frameloop={active ? 'always' : 'demand'}
           dpr={q.dpr}
           camera={{ position: [0, 1.4, 12.5], fov: 55 }}
           gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}

@@ -362,6 +362,7 @@ function TpmEnclaveModel({ exploded, reduced }: { exploded: boolean; reduced: bo
   const prismRef = useRef<THREE.Mesh>(null);
   const cageRef = useRef<THREE.Mesh>(null);
   const ringsRef = useRef<THREE.Group>(null);
+  const tmpScale = useMemo(() => new THREE.Vector3(1, 1, 1), []);
 
   useFrame((state, delta) => {
     if (reduced) return;
@@ -373,7 +374,8 @@ function TpmEnclaveModel({ exploded, reduced }: { exploded: boolean; reduced: bo
     if (cageRef.current) {
       cageRef.current.rotation.y -= delta * 0.35;
       const targetScale = exploded ? 1.25 : 0.96;
-      cageRef.current.scale.lerp(new THREE.Vector3(targetScale, targetScale, targetScale), Math.min(1, delta * 5));
+      tmpScale.setScalar(targetScale);
+      cageRef.current.scale.lerp(tmpScale, Math.min(1, delta * 5));
     }
     if (ringsRef.current) {
       ringsRef.current.rotation.y += delta * 0.4;

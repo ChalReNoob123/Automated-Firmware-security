@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BrandMark } from './components/BrandLogo';
 
 // Command palette — Ctrl/Cmd+K. Award-site staple, real utility: one modal to
@@ -33,17 +33,19 @@ export default function Palette() {
   const listRef = useRef<HTMLUListElement>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
 
-  const filtered = ITEMS.map((it) => {
+  const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return { it, rank: 0 };
-    const l = it.label.toLowerCase();
-    const h = it.hint.toLowerCase();
-    const rank = l.startsWith(q) ? 0 : l.includes(q) ? 1 : h.includes(q) ? 2 : -1;
-    return { it, rank };
-  })
-    .filter((x) => x.rank >= 0)
-    .sort((a, b) => a.rank - b.rank)
-    .map((x) => x.it);
+    if (!q) return ITEMS;
+    return ITEMS.map((it) => {
+      const l = it.label.toLowerCase();
+      const h = it.hint.toLowerCase();
+      const rank = l.startsWith(q) ? 0 : l.includes(q) ? 1 : h.includes(q) ? 2 : -1;
+      return { it, rank };
+    })
+      .filter((x) => x.rank >= 0)
+      .sort((a, b) => a.rank - b.rank)
+      .map((x) => x.it);
+  }, [query]);
 
   const close = useCallback(() => {
     setOpen(false);
@@ -64,13 +66,26 @@ export default function Palette() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        if (open) close();
-        else {
+        setOpen((prev) => {
+          if (prev) {
+            setQuery('');
+            setActive(0);
+            restoreRef.current?.focus?.();
+            restoreRef.current = null;
+            return false;
+          }
           restoreRef.current = document.activeElement as HTMLElement | null;
-          setOpen(true);
-        }
-      } else if (e.key === 'Escape' && open) {
-        close();
+          return true;
+        });
+      } else if (e.key === 'Escape') {
+        setOpen((prev) => {
+          if (!prev) return false;
+          setQuery('');
+          setActive(0);
+          restoreRef.current?.focus?.();
+          restoreRef.current = null;
+          return false;
+        });
       }
     };
     window.addEventListener('keydown', onKey);
@@ -83,7 +98,7 @@ export default function Palette() {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('sf:palette:open', onOpen);
     };
-  }, [open, close]);
+  }, []);
 
   // focus + scroll lock while open
   useEffect(() => {

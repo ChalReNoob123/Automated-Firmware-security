@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import PostFX from './post/PostFX';
@@ -190,29 +190,58 @@ export default function HeroScene() {
   // round 32: the shared quality engine owns resolution + effect weights, so
   // the hero and the story canvas grade identically on the same machine.
   const q = useQuality();
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState(true);
+
+  useEffect(() => {
+    const el = hostRef.current;
+    let inView = true;
+    const sync = () => setActive(inView && document.visibilityState === 'visible');
+    const io =
+      el && typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              inView = entries.some((e) => e.isIntersecting);
+              sync();
+            },
+            { rootMargin: '120px' },
+          )
+        : null;
+    if (io && el) io.observe(el);
+    document.addEventListener('visibilitychange', sync);
+    sync();
+    return () => {
+      io?.disconnect();
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, []);
+
   return (
     <RenderBoundary label="HeroScene">
-      <Canvas
-        dpr={q.dpr}
-        camera={{ position: [0, 1.6, 11.5], fov: 52 }}
-        gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}
-        style={{ position: 'absolute', inset: 0 }}
-      >
-        <color attach="background" args={['#020617']} />
-        <fog attach="fog" args={['#020617', 12, 34]} />
-        <RoomEnvRig intensity={0.55} />
-        <ambientLight intensity={0.55} />
-        <pointLight position={[8, 6, 8]} intensity={60} color="#22d3ee" />
-        <pointLight position={[-8, -4, 6]} intensity={50} color="#a855f7" />
-        <Starfield count={Math.round(1400 * q.particles)} />
-        {/* The hero copy owns the left half — the viewport-aware Ensemble keeps the
-            device core right of that zone at any window size. */}
-        <Ensemble />
-        <Rig />
-        {/* round 21: grain + bloom + velocity chromatic aberration (gated)
-            round 32: anamorphic streaks + unsharp pass, weighted by profile */}
-        {q.post && <PostFX bloom={q.bloom} grain={q.grain} streak={q.streak} sharpen={q.sharpen} />}
-      </Canvas>
+      <div ref={hostRef} style={{ position: 'absolute', inset: 0 }}>
+        <Canvas
+          frameloop={active ? 'always' : 'demand'}
+          dpr={q.dpr}
+          camera={{ position: [0, 1.6, 11.5], fov: 52 }}
+          gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}
+          style={{ position: 'absolute', inset: 0 }}
+        >
+          <color attach="background" args={['#020617']} />
+          <fog attach="fog" args={['#020617', 12, 34]} />
+          <RoomEnvRig intensity={0.55} />
+          <ambientLight intensity={0.55} />
+          <pointLight position={[8, 6, 8]} intensity={60} color="#22d3ee" />
+          <pointLight position={[-8, -4, 6]} intensity={50} color="#a855f7" />
+          <Starfield count={Math.round(1400 * q.particles)} />
+          {/* The hero copy owns the left half — the viewport-aware Ensemble keeps the
+              device core right of that zone at any window size. */}
+          <Ensemble />
+          <Rig />
+          {/* round 21: grain + bloom + velocity chromatic aberration (gated)
+              round 32: anamorphic streaks + unsharp pass, weighted by profile */}
+          {q.post && <PostFX bloom={q.bloom} grain={q.grain} streak={q.streak} sharpen={q.sharpen} />}
+        </Canvas>
+      </div>
     </RenderBoundary>
   );
 }

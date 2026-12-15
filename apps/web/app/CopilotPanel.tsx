@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { apiFetch, getAccess } from './lib/auth';
 import { useSafeReducedMotion } from './lib/useSafeReducedMotion';
@@ -99,6 +99,14 @@ export default function CopilotPanel() {
   const [msgs, setMsgs] = useState<Msg[]>([WELCOME_MSG]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const aliveRef = useRef(true);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     setAtt(localStorage.getItem('sf_att') ?? '');
@@ -127,7 +135,7 @@ export default function CopilotPanel() {
     sfxSelect();
     triggerHaptic('select');
     const label = PLAYBOOKS.find((p) => p.id === playbook)?.title ?? playbook;
-    setMsgs((m) => [...m, { role: 'you', text: `Execute automation playbook: ${label}` }]);
+    setMsgs((m) => [...m.slice(-59), { role: 'you', text: `Execute automation playbook: ${label}` }]);
 
     try {
       const attId = att.trim() || localStorage.getItem('sf_att') || '';
@@ -149,15 +157,16 @@ export default function CopilotPanel() {
         citations?: { server: string; tool: string }[];
         sessionId?: string;
       };
+      if (!aliveRef.current) return;
       if (r.status === 401) {
         setSignedIn(false);
-        setMsgs((m) => [...m, { role: 'copilot', text: 'Sign in at /login before executing automation playbooks.' }]);
+        setMsgs((m) => [...m.slice(-59), { role: 'copilot', text: 'Sign in at /login before executing automation playbooks.' }]);
         return;
       }
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
       if (j.sessionId) localStorage.setItem('sf_last_session', j.sessionId);
       setMsgs((m) => [
-        ...m,
+        ...m.slice(-59),
         {
           role: 'copilot',
           text: j.summary ?? `${label} completed.`,
@@ -169,11 +178,12 @@ export default function CopilotPanel() {
       sfxComplete();
       triggerHaptic('success');
     } catch (e) {
+      if (!aliveRef.current) return;
       sfxDeny();
       triggerHaptic('alert');
       setErr((e as Error).message);
     } finally {
-      setBusy(false);
+      if (aliveRef.current) setBusy(false);
     }
   };
 
@@ -184,13 +194,14 @@ export default function CopilotPanel() {
     setInput('');
     sfxSelect();
     triggerHaptic('tap');
-    setMsgs((m) => [...m, { role: 'you', text: q }]);
+    setMsgs((m) => [...m.slice(-59), { role: 'you', text: q }]);
     try {
       const r = await apiFetch('/v1/copilot/chat', { method: 'POST', body: JSON.stringify({ message: q }) });
       const j = await r.json().catch(() => ({}));
+      if (!aliveRef.current) return;
       if (r.status === 401) {
         setSignedIn(false);
-        setMsgs((m) => [...m, { role: 'copilot', text: 'That needs a signed-in session — sign in at /login, then ask again.' }]);
+        setMsgs((m) => [...m.slice(-59), { role: 'copilot', text: 'That needs a signed-in session — sign in at /login, then ask again.' }]);
         return;
       }
       if (!r.ok) throw new Error((j as { error?: string }).error ?? `HTTP ${r.status}`);
@@ -203,7 +214,7 @@ export default function CopilotPanel() {
         helpSections?: HelpSection[];
       };
       setMsgs((m) => [
-        ...m,
+        ...m.slice(-59),
         {
           role: 'copilot',
           text: jj.reply,
@@ -216,10 +227,11 @@ export default function CopilotPanel() {
       sfxComplete();
       triggerHaptic('success');
     } catch (e) {
+      if (!aliveRef.current) return;
       sfxDeny();
       setErr((e as Error).message);
     } finally {
-      setBusy(false);
+      if (aliveRef.current) setBusy(false);
     }
   };
 
@@ -239,7 +251,7 @@ export default function CopilotPanel() {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (

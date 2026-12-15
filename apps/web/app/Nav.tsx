@@ -222,21 +222,25 @@ const Clock = memo(function Clock({ compact = false }: { compact?: boolean }) {
   const [label, setLabel] = useState('');
   const [title, setTitle] = useState('Local time');
   useEffect(() => {
+    const timeFmt = new Intl.DateTimeFormat(undefined, {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    });
+    const zoneFmt = new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' });
+    const tzPart = zoneFmt.formatToParts(new Date()).find((p) => p.type === 'timeZoneName')?.value;
+    const tz = (tzPart ?? zoneFmt.resolvedOptions().timeZone ?? 'LOCAL').replace(/^GMT\+5:30$/i, 'IST');
+    let lastMinute = -1;
     const fmt = () => {
       if (document.visibilityState !== 'visible') return;
       const now = new Date();
-      const timeStr = new Intl.DateTimeFormat(undefined, {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        hour12: false,
-      }).format(now);
-      const zonePart = new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' })
-        .formatToParts(now)
-        .find((p) => p.type === 'timeZoneName')?.value;
-      const tz = (zonePart ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'LOCAL').replace(/^GMT\+5:30$/i, 'IST');
-      setLabel(`${timeStr} ${tz}`);
-      setTitle(now.toLocaleString());
+      setLabel(`${timeFmt.format(now)} ${tz}`);
+      const minuteKey = Math.floor(now.getTime() / 60_000);
+      if (minuteKey !== lastMinute) {
+        lastMinute = minuteKey;
+        setTitle(now.toLocaleString());
+      }
     };
     fmt();
     const iv = setInterval(fmt, 1000);
@@ -381,15 +385,30 @@ export default function Nav() {
   useEffect(() => {
     const el = linksRef.current;
     if (!el) return;
+    let cachedLink: HTMLElement | null = null;
+    let cachedRect: DOMRect | null = null;
+    const invalidate = () => {
+      cachedLink = null;
+      cachedRect = null;
+    };
     const move = (e: PointerEvent) => {
       const link = (e.target as Element | null)?.closest?.('.sf-nav-link') as HTMLElement | null;
       if (!link) return;
-      const r = link.getBoundingClientRect();
-      link.style.setProperty('--nx', `${e.clientX - r.left}px`);
-      link.style.setProperty('--ny', `${e.clientY - r.top}px`);
+      if (link !== cachedLink || !cachedRect) {
+        cachedLink = link;
+        cachedRect = link.getBoundingClientRect();
+      }
+      link.style.setProperty('--nx', `${e.clientX - cachedRect.left}px`);
+      link.style.setProperty('--ny', `${e.clientY - cachedRect.top}px`);
     };
     el.addEventListener('pointermove', move, { passive: true });
-    return () => el.removeEventListener('pointermove', move);
+    el.addEventListener('scroll', invalidate, { passive: true });
+    window.addEventListener('resize', invalidate, { passive: true });
+    return () => {
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('scroll', invalidate);
+      window.removeEventListener('resize', invalidate);
+    };
   }, []);
 
   return (
