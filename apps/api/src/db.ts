@@ -30,9 +30,10 @@ const needsTLS = DATABASE_URL !== '' && !/localhost|127\.0\.0\.1/.test(DATABASE_
 export const pool = DATABASE_URL
   ? new Pool({
       connectionString: DATABASE_URL,
-      max: 5,
+      max: Number(process.env.PG_POOL_MAX ?? 15),
       idleTimeoutMillis: 15_000,
       connectionTimeoutMillis: 8_000,
+      statement_timeout: 15_000,
       ...(needsTLS ? { ssl: { rejectUnauthorized: false } } : {}),
     })
   : null;
@@ -62,6 +63,9 @@ export async function query<T extends Row = Row>(text: string, params: unknown[]
       ip: params[4],
       created_at: new Date().toISOString(),
     } as Row);
+    if (mem.auth_audit.length > 2000) {
+      mem.auth_audit.splice(0, mem.auth_audit.length - 2000);
+    }
     return { rows: [] };
   }
   if (/FROM auth_audit/i.test(text)) {
@@ -204,6 +208,9 @@ export async function verifyAuditChainAsync(): Promise<{ intact: boolean; checke
       );
       const rows = r.rows;
       for (let i = 0; i < rows.length; i++) {
+        if (i > 0 && i % 64 === 0) {
+          await new Promise<void>((r) => setImmediate(r));
+        }
         const row = rows[i];
         const expected = hashSiemEntry({
           event: String(row.event),

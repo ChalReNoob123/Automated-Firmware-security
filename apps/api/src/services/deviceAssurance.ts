@@ -384,31 +384,39 @@ export function correlateCveSignals(input: {
 }
 
 const memEvents = new Map<string, DeviceTestEvent[]>();
-let tableEnsured = false;
+let tableEnsureAttempted = false;
+let tableEnsurePromise: Promise<void> | null = null;
 
 async function ensureEventsTable(): Promise<void> {
-  if (!pool || tableEnsured) return;
-  try {
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS device_test_events (
-        id TEXT PRIMARY KEY,
-        org_id TEXT NOT NULL,
-        device_id TEXT NOT NULL,
-        firmware_id TEXT,
-        session_id TEXT,
-        kind TEXT NOT NULL,
-        name TEXT NOT NULL,
-        verdict TEXT NOT NULL,
-        severity TEXT NOT NULL,
-        cvss DOUBLE PRECISION NOT NULL,
-        payload_json JSONB NOT NULL,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      )
-    `);
-    tableEnsured = true;
-  } catch {
-    /* fallback cleanly to memory ring */
+  if (!pool || tableEnsureAttempted) return;
+  if (!tableEnsurePromise) {
+    tableEnsurePromise = (async () => {
+      try {
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS device_test_events (
+            id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL,
+            device_id TEXT NOT NULL,
+            firmware_id TEXT,
+            session_id TEXT,
+            kind TEXT NOT NULL,
+            name TEXT NOT NULL,
+            verdict TEXT NOT NULL,
+            severity TEXT NOT NULL,
+            cvss DOUBLE PRECISION NOT NULL,
+            payload_json JSONB NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+          )
+        `);
+      } catch {
+        /* fallback cleanly to memory ring */
+      } finally {
+        tableEnsureAttempted = true;
+        tableEnsurePromise = null;
+      }
+    })();
   }
+  await tableEnsurePromise;
 }
 
 export async function recordDeviceTestEvent(

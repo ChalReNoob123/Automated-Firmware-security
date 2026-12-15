@@ -67,6 +67,16 @@ export default function EmulatorPanel() {
   const [gone, setGone] = useState(''); // the remembered twin id the API no longer has
   const [err, setErr] = useState('');
   const consoleRef = useRef<HTMLPreElement>(null);
+  const aliveRef = useRef(true);
+  const bootAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      bootAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     setAtt(localStorage.getItem('sf_att') ?? '');
@@ -196,57 +206,83 @@ export default function EmulatorPanel() {
   };
 
   const boot = async () => {
-    save();
-    const s = (await call(
-      '/v1/emulator/sessions',
-      'POST',
-      { arch, memoryMb: 256, ...(firmwareId ? { firmwareId } : {}), ...(deviceId ? { deviceId } : {}) },
-      true
-    )) as Session;
-    // Round 33: the session used to live only in component state, so a reload
-    // lost it and the finding/attack deep-links had nothing to reopen.
-    if (s?.id) localStorage.setItem('sf_last_session', s.id);
-    setGone('');
-    setSession(s);
-    // Round 36: booting is asynchronous server-side. With a real launch the
-    // session arrives as 'booting' and the console lands later — poll it in
-    // rather than leaving the panel showing a stale empty terminal.
-    if (s?.status === 'booting') {
-      // Poll until the boot settles or its server-side deadline passes. A launch
-      // that never reports back (API restart mid-boot) is settled by the API as
-      // 'failed', so this loop always ends on a real status.
-      const until = s.bootDeadline ? Date.parse(s.bootDeadline) + 2000 : Date.now() + 20_000;
-      for (let i = 0; i < 240 && Date.now() < until; i++) {
-        await new Promise((r) => setTimeout(r, 500));
-        try {
-          const fresh = (await call(`/v1/emulator/sessions/${s.id}`, 'GET')) as Session;
-          setSession(fresh);
-          if (fresh.status !== 'booting') break;
-        } catch {
-          break;
+    bootAbortRef.current?.abort();
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    bootAbortRef.current = ctrl;
+    try {
+      save();
+      const s = (await call(
+        '/v1/emulator/sessions',
+        'POST',
+        { arch, memoryMb: 256, ...(firmwareId ? { firmwareId } : {}), ...(deviceId ? { deviceId } : {}) },
+        true
+      )) as Session;
+      if (!aliveRef.current) return;
+      if (s?.id) localStorage.setItem('sf_last_session', s.id);
+      setGone('');
+      setSession(s);
+      if (s?.status === 'booting') {
+        const until = s.bootDeadline ? Date.parse(s.bootDeadline) + 2000 : Date.now() + 20_000;
+        for (let i = 0; i < 240 && Date.now() < until; i++) {
+          await new Promise((r) => setTimeout(r, 500));
+          if (!aliveRef.current || ctrl?.signal.aborted) return;
+          try {
+            const fresh = (await call(`/v1/emulator/sessions/${s.id}`, 'GET')) as Session;
+            if (!aliveRef.current || ctrl?.signal.aborted) return;
+            setSession(fresh);
+            if (fresh.status !== 'booting') break;
+          } catch {
+            break;
+          }
         }
       }
+    } catch (e) {
+      if (aliveRef.current) setErr(e instanceof Error ? e.message : String(e));
     }
   };
   const refresh = async () => {
-    if (session) setSession(await call(`/v1/emulator/sessions/${session.id}`, 'GET'));
+    try {
+      if (session) {
+        const next = await call(`/v1/emulator/sessions/${session.id}`, 'GET');
+        if (aliveRef.current) setSession(next);
+      }
+    } catch (e) {
+      if (aliveRef.current) setErr(e instanceof Error ? e.message : String(e));
+    }
   };
   const send = async () => {
     if (!session || !input) return;
-    setSession(await call(`/v1/emulator/sessions/${session.id}/input`, 'POST', { input }, true));
-    setInput('');
-  };
-  const snap = async () => {
-    if (session) setSession(await awaitRefresh(call(`/v1/emulator/sessions/${session.id}/snapshots`, 'POST', {})));
+    try {
+      const next = await call(`/v1/emulator/sessions/${session.id}/input`, 'POST', { input }, true);
+      if (aliveRef.current) {
+        setSession(next);
+        setInput('');
+      }
+    } catch (e) {
+      if (aliveRef.current) setErr(e instanceof Error ? e.message : String(e));
+    }
   };
   const awaitRefresh = async <T,>(p: Promise<T>): Promise<Session> => {
     await p;
     return (await call(`/v1/emulator/sessions/${session!.id}`, 'GET')) as Session;
   };
+  const snap = async () => {
+    if (!session) return;
+    try {
+      const next = await awaitRefresh(call(`/v1/emulator/sessions/${session.id}/snapshots`, 'POST', {}));
+      if (aliveRef.current) setSession(next);
+    } catch (e) {
+      if (aliveRef.current) setErr(e instanceof Error ? e.message : String(e));
+    }
+  };
   const replay = async (snapshotId: string) => {
     if (!session) return;
-    const r = (await call(`/v1/emulator/sessions/${session.id}/replay`, 'POST', { snapshotId })) as { match: boolean; detail: string };
-    setReplayOut(`${snapshotId}: ${r.match ? 'MATCH ✓' : 'DIVERGED ✗'} — ${r.detail}`);
+    try {
+      const r = (await call(`/v1/emulator/sessions/${session.id}/replay`, 'POST', { snapshotId })) as { match: boolean; detail: string };
+      if (aliveRef.current) setReplayOut(`${snapshotId}: ${r.match ? 'MATCH ✓' : 'DIVERGED ✗'} — ${r.detail}`);
+    } catch (e) {
+      if (aliveRef.current) setErr(e instanceof Error ? e.message : String(e));
+    }
   };
   const fuzzZeroDay = async (vector: 'all' | 'stack-overflow' | 'format-string' | 'heap-uaf' | 'auth-bypass', custom?: string) => {
     if (!session) return;
@@ -258,12 +294,15 @@ export default function EmulatorPanel() {
         { vector, ...(custom?.trim() ? { customPayload: custom.trim() } : {}) },
         true,
       )) as { anomalies?: typeof fuzzAnomalies; firmwareTelemetry?: typeof fwTelemetry; cvesConfirmed?: typeof fuzzCves };
+      if (!aliveRef.current) return;
       setFuzzAnomalies(out.anomalies ?? []);
       setFwTelemetry(out.firmwareTelemetry ?? null);
       setFuzzCves(out.cvesConfirmed ?? []);
       await refresh();
+    } catch (e) {
+      if (aliveRef.current) setErr(e instanceof Error ? e.message : String(e));
     } finally {
-      setFuzzBusy(false);
+      if (aliveRef.current) setFuzzBusy(false);
     }
   };
   const escalateZeroDayHunt = async () => {
@@ -279,9 +318,13 @@ export default function EmulatorPanel() {
         { deviceId, ...(firmwareId ? { firmwareId } : {}), persistFindings: true },
         true,
       )) as { riskScore: number; persistedFindingsCount: number; candidates: { title: string }[] };
-      setHuntBanner(`Zero-Day Hunter found ${out.candidates.length} vector(s) (Risk ${out.riskScore}/100 · ${out.persistedFindingsCount} new finding(s) logged to Dashboard).`);
+      if (aliveRef.current) {
+        setHuntBanner(`Zero-Day Hunter found ${out.candidates.length} vector(s) (Risk ${out.riskScore}/100 · ${out.persistedFindingsCount} new finding(s) logged to Dashboard).`);
+      }
+    } catch (e) {
+      if (aliveRef.current) setErr(e instanceof Error ? e.message : String(e));
     } finally {
-      setFuzzBusy(false);
+      if (aliveRef.current) setFuzzBusy(false);
     }
   };
 
@@ -468,7 +511,7 @@ export default function EmulatorPanel() {
                   a.href = url;
                   a.download = `emu-zeroday-${session.id}.json`;
                   a.click();
-                  URL.revokeObjectURL(url);
+                  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
                 }}
               >
                 Export Crash Dossier
@@ -519,14 +562,6 @@ export default function EmulatorPanel() {
               {huntBanner}{' '}
               <a href="/dashboard" style={{ color: '#67e8f9' }}>Inspect Findings →</a>
             </p>
-          )}
-          {fuzzCves.length > 0 && (
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8, alignItems: 'center' }}>
-              <span style={{ fontSize: 11, color: '#94a3b8' }}>CVE / CWE Confirmations:</span>
-              {fuzzCves.map((c) => (
-                <Badge key={c.cveId} tone="cyan">{c.cveId} ({c.cwe})</Badge>
-              ))}
-            </div>
           )}
           {fuzzAnomalies.length > 0 && (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 8, marginTop: 10 }}>

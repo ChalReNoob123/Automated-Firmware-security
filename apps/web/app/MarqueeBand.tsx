@@ -30,8 +30,37 @@ export default function MarqueeBand() {
     setMounted(true);
   }, []);
   const track = useRef<HTMLDivElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
+  const halfWidthRef = useRef(0);
+  const inViewRef = useRef(true);
   const paused = useRef(false);
   const base = useMotionValue(0);
+
+  useEffect(() => {
+    const t = track.current;
+    const w = wrap.current;
+    if (!t || !w) return;
+    const measure = () => {
+      halfWidthRef.current = t.scrollWidth / 2;
+    };
+    measure();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    ro?.observe(t);
+    const io =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              inViewRef.current = entries.some((e) => e.isIntersecting);
+            },
+            { rootMargin: '120px' },
+          )
+        : null;
+    io?.observe(w);
+    return () => {
+      ro?.disconnect();
+      io?.disconnect();
+    };
+  }, []);
 
   const { scrollY } = useScroll();
   const vel = useVelocity(scrollY);
@@ -39,13 +68,13 @@ export default function MarqueeBand() {
   const skew = useTransform(smooth, [-2600, 2600], [-8, 8]);
 
   useAnimationFrame((_, delta) => {
-    if (reduced || paused.current) return;
+    if (reduced || paused.current || !inViewRef.current || document.visibilityState !== 'visible') return;
     const d = Math.min(delta, 50) / 1000;
     const v = smooth.get();
     // idle crawl 46px/s, surging up to ~+780px/s under a hard flick
     const speed = 46 + Math.min(Math.abs(v) / 700, 2.6) * 300;
     let x = base.get() - speed * d;
-    const half = track.current ? track.current.scrollWidth / 2 : 0;
+    const half = halfWidthRef.current;
     if (half > 0) {
       // modulo wrap so the duplicate half loops seamlessly, surge-proof
       x = ((x % half) - half) % half;
@@ -56,6 +85,7 @@ export default function MarqueeBand() {
 
   return (
     <div
+      ref={wrap}
       className="sf-marquee"
       onPointerEnter={() => {
         paused.current = true;

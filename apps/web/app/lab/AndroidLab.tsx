@@ -236,7 +236,9 @@ export default function AndroidLab() {
   useEffect(() => {
     setAtt(localStorage.getItem('sf_att') ?? '');
     setNow(new Date());
-    const timer = setInterval(() => setNow(new Date()), 30_000);
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') setNow(new Date());
+    }, 30_000);
     void loadWorkspace();
     return () => clearInterval(timer);
   }, [loadWorkspace]);
@@ -256,11 +258,12 @@ export default function AndroidLab() {
     return () => clearTimeout(t);
   }, [power, bootIdx, profile.arch, profile.name, reduced]);
 
-  // Deterministic+live logcat tick when powered on
+  // Deterministic+live logcat tick when powered on & visible
   useEffect(() => {
     if (power !== 'on' || !logRun) return;
     let tick = 0;
     const t = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
       tick += 1;
       const [tag, msg] = BENCH_EVENTS[tick % BENCH_EVENTS.length];
       const ts = new Date().toTimeString().slice(0, 8);
@@ -272,20 +275,30 @@ export default function AndroidLab() {
   // Poll async booting backend twin until ready/failed
   useEffect(() => {
     if (!twin || twin.status !== 'booting') return;
+    let alive = true;
     const iv = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
       void (async () => {
-        const r = await apiFetch(`/v1/emulator/sessions/${encodeURIComponent(twin.id)}`);
-        if (!r.ok) return;
-        const fresh = (await r.json()) as TwinSession;
-        setTwin(fresh);
-        if (fresh.status !== 'booting') {
-          const ts = new Date().toTimeString().slice(0, 8);
-          const bootMsgs = fresh.bootLog.slice(-6).map((b) => `${ts} twin_qemu: I: ${b}`);
-          setLogs((prev) => [...prev.slice(-280), ...bootMsgs]);
+        try {
+          const r = await apiFetch(`/v1/emulator/sessions/${encodeURIComponent(twin.id)}`);
+          if (!alive || !r.ok) return;
+          const fresh = (await r.json()) as TwinSession;
+          if (!alive) return;
+          setTwin(fresh);
+          if (fresh.status !== 'booting') {
+            const ts = new Date().toTimeString().slice(0, 8);
+            const bootMsgs = fresh.bootLog.slice(-6).map((b) => `${ts} twin_qemu: I: ${b}`);
+            setLogs((prev) => [...prev.slice(-280), ...bootMsgs]);
+          }
+        } catch {
+          /* ignore transient poll error */
         }
       })();
     }, 900);
-    return () => clearInterval(iv);
+    return () => {
+      alive = false;
+      clearInterval(iv);
+    };
   }, [twin?.id, twin?.status]);
 
   useEffect(() => {

@@ -84,6 +84,11 @@ function failCap(maxFails: number, windowMs: number) {
     },
     record(id: string): void {
       const now = Date.now();
+      if (hits.size > 500) {
+        for (const [k, v] of hits.entries()) {
+          if (now > v.resetAt) hits.delete(k);
+        }
+      }
       const rec = hits.get(id);
       if (!rec || now > rec.resetAt) hits.set(id, { count: 1, resetAt: now + windowMs });
       else rec.count++;
@@ -135,12 +140,13 @@ function loginRateLimit(identifier: string): boolean {
 }
 
 // Clean up stale entries periodically.
-setInterval(() => {
+const loginSweep = setInterval(() => {
   const now = Date.now();
   for (const [k, v] of LOGIN_RATE_LIMIT.entries()) {
     if (now > v.resetAt) LOGIN_RATE_LIMIT.delete(k);
   }
 }, LOGIN_WINDOW_MS);
+loginSweep.unref();
 
 const passwordSchema = z
   .string()
@@ -582,10 +588,16 @@ function sanitizeNextPath(raw: unknown): string {
   return /^\/(?!\/)/.test(s) && s.length <= 200 ? s : '/dashboard';
 }
 
+const liveOAuthEnvCache = new Map<string, { val: string; expiresAt: number }>();
+
 function readLiveOAuthEnv(key: string): string {
   const direct = process.env[key]?.trim();
   if (direct) return direct;
   if (process.env.NODE_ENV === 'test') return '';
+  const now = Date.now();
+  const cached = liveOAuthEnvCache.get(key);
+  if (cached && now < cached.expiresAt) return cached.val;
+  let found = '';
   for (const rel of ['.env', '../../.env']) {
     try {
       const p = resolve(process.cwd(), rel);
@@ -595,14 +607,17 @@ function readLiveOAuthEnv(key: string): string {
         if (!trimmed || trimmed.startsWith('#')) continue;
         const eq = trimmed.indexOf('=');
         if (eq > 0 && trimmed.slice(0, eq).trim() === key) {
-          return trimmed.slice(eq + 1).trim().replace(/^(['"])(.*)\1$/, '$2');
+          found = trimmed.slice(eq + 1).trim().replace(/^(['"])(.*)\1$/, '$2');
+          break;
         }
       }
+      if (found) break;
     } catch {
       /* ignore .env read errors */
     }
   }
-  return '';
+  liveOAuthEnvCache.set(key, { val: found, expiresAt: now + 15_000 });
+  return found;
 }
 
 function signOAuthState(provider: OAuthProvider, mode: 'login' | 'signup', nextPath = '/dashboard'): string {

@@ -325,6 +325,17 @@ export async function revokeAccess(jti: string, expiresAtMs: number): Promise<vo
     await pool.query(`INSERT INTO revoked_access_tokens (jti, expires_at) VALUES ($1,$2) ON CONFLICT DO NOTHING`, [jti, expiresAtMs]);
     return;
   }
+  const now = Date.now();
+  if (mem.revokedAccess.size > 500) {
+    for (const [k, exp] of mem.revokedAccess.entries()) {
+      if (exp <= now) mem.revokedAccess.delete(k);
+    }
+    while (mem.revokedAccess.size >= 2000) {
+      const oldest = mem.revokedAccess.keys().next().value;
+      if (oldest === undefined) break;
+      mem.revokedAccess.delete(oldest);
+    }
+  }
   mem.revokedAccess.set(jti, expiresAtMs);
 }
 
@@ -751,6 +762,7 @@ export type FirmwareRow = {
   created_at: string;
 };
 
+const MAX_MEM_FIRMWARE = 64;
 const firmwareBlobs = new Map<string, Uint8Array>();
 
 export async function putFirmware(input: {
@@ -791,6 +803,13 @@ export async function putFirmware(input: {
       created_at: new Date().toISOString(),
     };
   row.encrypted_at_rest = sealed.encrypted;
+  if (!existing && mem.firmware.size >= MAX_MEM_FIRMWARE) {
+    const oldestKey = mem.firmware.keys().next().value;
+    if (oldestKey) {
+      mem.firmware.delete(oldestKey);
+      firmwareBlobs.delete(oldestKey);
+    }
+  }
   mem.firmware.set(row.id, row);
   firmwareBlobs.set(row.id, sealed.data);
   return row;

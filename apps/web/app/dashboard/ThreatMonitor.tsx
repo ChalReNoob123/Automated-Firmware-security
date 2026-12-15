@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Badge, Card, Empty, glassGlow } from '../components/ui';
 import { API_URL, apiFetch, getAccess } from '../lib/auth';
@@ -56,6 +56,9 @@ export default function ThreatMonitor() {
     if (wr) setWatchdog(wr as WatchdogData);
   }, []);
 
+  const wsLiveRef = useRef(false);
+  wsLiveRef.current = wsLive;
+
   useEffect(() => {
     void poll();
     let ws: WebSocket | null = null;
@@ -66,6 +69,7 @@ export default function ThreatMonitor() {
         const wsBase = API_URL.replace(/^http/i, 'ws');
         ws = new WebSocket(`${wsBase}/v1/ops/ws?token=${encodeURIComponent(tok)}`);
         ws.onopen = () => { if (alive) setWsLive(true); };
+        ws.onerror = () => { if (alive) setWsLive(false); };
         ws.onclose = () => { if (alive) setWsLive(false); };
         ws.onmessage = (ev) => {
           try {
@@ -82,7 +86,9 @@ export default function ThreatMonitor() {
         /* fallback to polling */
       }
     });
-    const iv = setInterval(() => void poll(), 15_000);
+    const iv = setInterval(() => {
+      if (document.visibilityState === 'visible' && !wsLiveRef.current) void poll();
+    }, 15_000);
     return () => {
       alive = false;
       clearInterval(iv);
@@ -106,20 +112,22 @@ export default function ThreatMonitor() {
     }
   };
 
-  const criticals = events.filter((e) => e.severity === 'critical' || e.severity === 'high');
-  const ordered = [...events].reverse();
-  const coords = ordered.length
-    ? ordered.map((e, i) => ({
-        x: ordered.length === 1 ? 280 : (i / (ordered.length - 1)) * 560,
-        y: 94 - (SEV_WEIGHT[e.severity] / 100) * 78,
-        ev: e,
-      }))
-    : [
-        { x: 0, y: 88, ev: null },
-        { x: 560, y: 88, ev: null },
-      ];
-  const points = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`);
-  const areaPoints = `0,104 ${points.join(' ')} 560,104`;
+  const { criticals, coords, points, areaPoints } = useMemo(() => {
+    const crits = events.filter((e) => e.severity === 'critical' || e.severity === 'high');
+    const ordered = [...events].reverse();
+    const cs = ordered.length
+      ? ordered.map((e, i) => ({
+          x: ordered.length === 1 ? 280 : (i / (ordered.length - 1)) * 560,
+          y: 94 - (SEV_WEIGHT[e.severity] / 100) * 78,
+          ev: e,
+        }))
+      : [
+          { x: 0, y: 88, ev: null },
+          { x: 560, y: 88, ev: null },
+        ];
+    const pts = cs.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`);
+    return { criticals: crits, coords: cs, points: pts, areaPoints: `0,104 ${pts.join(' ')} 560,104` };
+  }, [events]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>

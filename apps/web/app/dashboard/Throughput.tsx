@@ -91,9 +91,12 @@ export default function Throughput() {
       // poll the run doc — the engine is executing in-process
       for (let i = 0; i < 60; i++) {
         await new Promise((res) => setTimeout(res, 300));
+        if (!aliveRef.current) return;
         const g = await apiFetch(`/v1/pipeline/runs/${runId}`);
+        if (!aliveRef.current) return;
         if (!g.ok) continue;
         const doc = (await g.json()) as RunDoc;
+        if (!aliveRef.current) return;
         if (doc.status === 'done' || doc.status === 'failed') {
           const wall = typeof doc.metrics?.wallMs === 'number' ? doc.metrics.wallMs : undefined;
           setLiveRun({ id: runId.slice(0, 8), status: doc.status, wallMs: wall });
@@ -102,11 +105,11 @@ export default function Throughput() {
         }
         setLiveRun({ id: runId.slice(0, 8), status: doc.status });
       }
-      await load();
+      if (aliveRef.current) await load();
     } catch (e) {
-      setNote((e as Error).message);
+      if (aliveRef.current) setNote((e as Error).message);
     } finally {
-      setBusy(false);
+      if (aliveRef.current) setBusy(false);
     }
   };
 

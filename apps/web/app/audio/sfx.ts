@@ -14,10 +14,12 @@ type Engine = {
   master: GainNode;
   ambientGain: GainNode | null;
   pingTimer: number | null;
+  noiseBuf: AudioBuffer | null;
 };
 
 let engine: Engine | null = null;
 let enabled = false;
+let visBound = false;
 const subs = new Set<(on: boolean) => void>();
 
 const notify = () => subs.forEach((fn) => fn(enabled));
@@ -37,10 +39,12 @@ export function audioPreferred(): boolean {
 
 /* ---------------------------- synthesis helpers ---------------------------- */
 
-function noiseBuffer(ac: AudioContext, seconds: number): AudioBuffer {
-  const buf = ac.createBuffer(1, Math.floor(ac.sampleRate * seconds), ac.sampleRate);
+function getSharedNoiseBuffer(ac: AudioContext): AudioBuffer {
+  if (engine?.noiseBuf) return engine.noiseBuf;
+  const buf = ac.createBuffer(1, Math.floor(ac.sampleRate * 0.36), ac.sampleRate);
   const data = buf.getChannelData(0);
   for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  if (engine) engine.noiseBuf = buf;
   return buf;
 }
 
@@ -95,7 +99,7 @@ function whoosh() {
   const { ac, master } = engine;
   const t = ac.currentTime;
   const src = ac.createBufferSource();
-  src.buffer = noiseBuffer(ac, 0.36);
+  src.buffer = getSharedNoiseBuffer(ac);
   const bp = ac.createBiquadFilter();
   bp.type = 'bandpass';
   bp.Q.value = 1.4;
@@ -327,9 +331,17 @@ export function enableAudio(resume = false): void {
       comp.threshold.value = -20;
       comp.ratio.value = 4;
       master.connect(comp).connect(ac.destination);
-      engine = { ac, master, ambientGain: null, pingTimer: null };
+      engine = { ac, master, ambientGain: null, pingTimer: null, noiseBuf: null };
     }
-    void engine.ac.resume();
+    if (!visBound) {
+      visBound = true;
+      document.addEventListener('visibilitychange', () => {
+        if (!engine) return;
+        if (document.hidden) void engine.ac.suspend();
+        else if (enabled) void engine.ac.resume();
+      });
+    }
+    if (!document.hidden) void engine.ac.resume();
     if (enabled) return;
     enabled = true;
     try {

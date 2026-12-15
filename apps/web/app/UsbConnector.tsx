@@ -816,7 +816,7 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
                             a.href = url;
                             a.download = `zeroday-${d.name.replace(/[^a-zA-Z0-9_-]/g, '_')}.json`;
                             a.click();
-                            URL.revokeObjectURL(url);
+                            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
                           }}
                         >
                           Export JSON

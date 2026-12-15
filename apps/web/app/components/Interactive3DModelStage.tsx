@@ -135,12 +135,16 @@ function Interactive3DModelStageInner({
     let alive = true;
     const t0 = performance.now();
 
+    let lastTick = 0;
     const tick = (now: number) => {
       raf = 0;
       if (!alive || reduced || !inView || document.visibilityState !== 'visible') return;
-      const t = (now - t0) / 1000;
-      rawRy.set(Math.sin(t * 0.42) * 6.5);
-      rawRx.set(Math.cos(t * 0.31) * 4.0 + 1.5);
+      if (now - lastTick >= 32) {
+        lastTick = now;
+        const t = (now - t0) / 1000;
+        rawRy.set(Math.sin(t * 0.42) * 6.5);
+        rawRx.set(Math.cos(t * 0.31) * 4.0 + 1.5);
+      }
       raf = requestAnimationFrame(tick);
     };
 
@@ -185,9 +189,11 @@ function Interactive3DModelStageInner({
       className="sf-glass sf-3d-shell sf-3d-shell--cinema"
       aria-label={heading ?? '3D Hardware Auto-Tour Stage'}
       onPointerMove={(e) => {
-        glassGlow(e);
+        const el = e.currentTarget;
+        const rect = el.getBoundingClientRect();
+        el.style.setProperty('--gx', `${e.clientX - rect.left}px`);
+        el.style.setProperty('--gy', `${e.clientY - rect.top}px`);
         if (reduced) return;
-        const rect = e.currentTarget.getBoundingClientRect();
         const nx = ((e.clientX - rect.left) / Math.max(1, rect.width) - 0.5) * 2;
         const ny = ((e.clientY - rect.top) / Math.max(1, rect.height) - 0.5) * 2;
         rawRy.set(nx * 8);

@@ -89,20 +89,23 @@ export default function DeviceReel() {
       }
       if (!handlerOk) {
         const exts = ['.jpg', '.png', '.webp'];
-        for (let i = 0; i < PHOTO_CANDIDATES.length; i++) {
-          for (const ext of exts) {
-            try {
-              const r = await fetch(PHOTO_CANDIDATES[i] + ext, { method: 'HEAD' });
-              if (r.ok) {
-                const [eyebrow, title, sub] = PHOTO_META[i];
-                found.push({ kind: 'photo', src: PHOTO_CANDIDATES[i] + ext, eyebrow, title, sub });
-                break;
+        const checks = await Promise.all(
+          PHOTO_CANDIDATES.map(async (base, i) => {
+            for (const ext of exts) {
+              try {
+                const r = await fetch(base + ext, { method: 'HEAD', signal: AbortSignal.timeout(3500) });
+                if (r.ok) {
+                  const [eyebrow, title, sub] = PHOTO_META[i];
+                  return { kind: 'photo', src: base + ext, eyebrow, title, sub } as Slide;
+                }
+              } catch {
+                // offline probe failure → treat as absent
               }
-            } catch {
-              // offline probe failure → treat as absent
             }
-          }
-        }
+            return null;
+          }),
+        );
+        for (const s of checks) if (s) found.push(s);
       }
       if (live && found.length) setSlides([...found, ...ART_SLIDES]);
     })();
@@ -141,11 +144,10 @@ export default function DeviceReel() {
 
   const txMode = TX_MODES[idx % TX_MODES.length];
   const cur = slides[Math.min(idx, slides.length - 1)];
-  // mount only the current slide and its two neighbors — keeps at most two
-  // procedural canvases animating at once
+  // mount only the current slide and the upcoming next slide — avoids 3 concurrent animated canvases
   const keep = (i: number) => {
     const d = (i - idx + slides.length) % slides.length;
-    return d === 0 || d === 1 || slides.length - 1 === d;
+    return d === 0 || d === 1;
   };
 
   return (

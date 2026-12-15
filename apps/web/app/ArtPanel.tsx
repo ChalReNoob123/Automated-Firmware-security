@@ -2,6 +2,7 @@
 import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import FluidScene from './FluidScene';
 import { canvasBakeCache } from './lib/cacheMemory';
+import { detectQuality } from './quality';
 
 // Procedural cinematic panels — the honest response to "4K fluid imagery":
 // instead of shipping megabyte JPEGs (or blocked stock video), the artwork is
@@ -486,20 +487,24 @@ export default function ArtPanel({
   // queues dozens of expensive bakes). minHeight — not fixed height — so a
   // taller caption can grow the panel without clipping.
   useEffect(() => {
-    if (variant === 'fluid') return; // fluid renders a live canvas scene instead
+    if (variant === 'fluid') {
+      bake.current = null;
+      pulsesRef.current = [];
+      return; // fluid renders a live canvas scene instead
+    }
     const canvas = ref.current;
     const box = wrap.current;
     if (!canvas || !box) return;
     reduced.current = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const q = detectQuality();
+    const dprCap = Math.min(2.0, q.bakeDpr);
     const animates = variant === 'holo' || variant === 'circuit' || variant === 'gridwave' || variant === 'device';
 
     let queued = 0;
     const rebake = () => {
       cancelAnimationFrame(queued);
       queued = requestAnimationFrame(() => {
-        // round 32: bake ceiling follows the quality profile (2.5x on ultra) —
-        // a 4K panel now gets a true 4K bake instead of a 2x upscale.
-        const dpr = Math.min(2.5, window.devicePixelRatio || 1);
+        const dpr = Math.min(dprCap, window.devicePixelRatio || 1);
         const w = Math.max(1, Math.round(box.clientWidth * dpr));
         const h = Math.max(1, Math.round(box.clientHeight * dpr));
         canvas.width = w;
@@ -551,13 +556,26 @@ export default function ArtPanel({
         const rr = mulberry(0xace2 + j);
         return { a0: rr() * Math.PI * 2, sp: 0.00012 + rr() * 0.00035, orr: 0.45 + rr() * 0.75, size: 0.8 + rr() * 1.3, violet: rr() > 0.5 };
       });
+      const scratchA: [number, number, number] = [0, 0, 0];
+      const scratchB: [number, number, number] = [0, 0, 0];
+      const holoEdges: readonly [number, number][] = [
+        [0, 1], [0, 2], [0, 3], [0, 4],
+        [5, 1], [5, 2], [5, 3], [5, 4],
+        [1, 2], [2, 3], [3, 4], [4, 1],
+      ];
+      let lastDraw = 0;
       const animate = (t: number) => {
         raf = 0;
         if (!live || !inView || document.visibilityState !== 'visible') return;
+        if (t - lastDraw < 32) {
+          raf = requestAnimationFrame(animate);
+          return;
+        }
+        lastDraw = t;
         if (bake.current) {
           g2.clearRect(0, 0, canvas.width, canvas.height);
           g2.drawImage(bake.current, 0, 0);
-          const dpr = Math.min(2.5, window.devicePixelRatio || 1);
+          const dpr = Math.min(dprCap, window.devicePixelRatio || 1);
 
           if (variant === 'holo') {
             const unit = Math.min(canvas.width, canvas.height) * 0.25;
@@ -570,8 +588,6 @@ export default function ArtPanel({
             const cxPitch = Math.cos(pitch);
             const sxPitch = Math.sin(pitch);
             const focal = unit * 3.6;
-            const pA: [number, number, number] = [0, 0, 0];
-            const pB: [number, number, number] = [0, 0, 0];
 
             g2.globalCompositeOperation = 'lighter';
             // 3D Octahedral Kernel Core
@@ -584,20 +600,15 @@ export default function ArtPanel({
               [0, 0, -rCore],
               [0, rCore * 1.2, 0],
             ];
-            const edges: [number, number][] = [
-              [0, 1], [0, 2], [0, 3], [0, 4],
-              [5, 1], [5, 2], [5, 3], [5, 4],
-              [1, 2], [2, 3], [3, 4], [4, 1],
-            ];
             g2.lineWidth = 1.6 * dpr;
-            for (const [ia, ib] of edges) {
-              project3D(verts[ia][0], verts[ia][1], verts[ia][2], cyYaw, syYaw, cxPitch, sxPitch, cx, cy, focal, pA);
-              project3D(verts[ib][0], verts[ib][1], verts[ib][2], cyYaw, syYaw, cxPitch, sxPitch, cx, cy, focal, pB);
-              const alpha = Math.min(0.95, 0.25 + ((pA[2] + pB[2]) * 0.5) * 0.55);
+            for (const [ia, ib] of holoEdges) {
+              project3D(verts[ia][0], verts[ia][1], verts[ia][2], cyYaw, syYaw, cxPitch, sxPitch, cx, cy, focal, scratchA);
+              project3D(verts[ib][0], verts[ib][1], verts[ib][2], cyYaw, syYaw, cxPitch, sxPitch, cx, cy, focal, scratchB);
+              const alpha = Math.min(0.95, 0.25 + ((scratchA[2] + scratchB[2]) * 0.5) * 0.55);
               g2.strokeStyle = `rgba(103,232,249,${alpha.toFixed(3)})`;
               g2.beginPath();
-              g2.moveTo(pA[0], pA[1]);
-              g2.lineTo(pB[0], pB[1]);
+              g2.moveTo(scratchA[0], scratchA[1]);
+              g2.lineTo(scratchB[0], scratchB[1]);
               g2.stroke();
             }
 
@@ -613,9 +624,9 @@ export default function ArtPanel({
               g2.beginPath();
               for (let s = 0; s <= 36; s++) {
                 const ang = (s / 36) * Math.PI * 2;
-                project3D(Math.cos(ang) * ringR, Math.sin(ang) * ringR * 0.3, Math.sin(ang) * ringR, cY, sY, cP, sP, cx, cy, focal, pA);
-                if (s === 0) g2.moveTo(pA[0], pA[1]);
-                else g2.lineTo(pA[0], pA[1]);
+                project3D(Math.cos(ang) * ringR, Math.sin(ang) * ringR * 0.3, Math.sin(ang) * ringR, cY, sY, cP, sP, cx, cy, focal, scratchA);
+                if (s === 0) g2.moveTo(scratchA[0], scratchA[1]);
+                else g2.lineTo(scratchA[0], scratchA[1]);
               }
               g2.stroke();
             }
@@ -626,11 +637,11 @@ export default function ArtPanel({
               const ox = Math.cos(a) * unit * 1.55 * p.orr;
               const oy = Math.sin(a * 1.3 + p.a0) * unit * 0.52;
               const oz = Math.sin(a) * unit * 1.55 * p.orr;
-              project3D(ox, oy, oz, cyYaw, syYaw, cxPitch, sxPitch, cx, cy, focal, pA);
-              const alpha = Math.max(0.18, Math.min(0.95, pA[2] * 0.75));
+              project3D(ox, oy, oz, cyYaw, syYaw, cxPitch, sxPitch, cx, cy, focal, scratchA);
+              const alpha = Math.max(0.18, Math.min(0.95, scratchA[2] * 0.75));
               g2.fillStyle = p.violet ? `rgba(192,132,252,${alpha.toFixed(3)})` : `rgba(34,211,238,${alpha.toFixed(3)})`;
               g2.beginPath();
-              g2.arc(pA[0], pA[1], Math.max(0.8, p.size * dpr * pA[2]), 0, Math.PI * 2);
+              g2.arc(scratchA[0], scratchA[1], Math.max(0.8, p.size * dpr * scratchA[2]), 0, Math.PI * 2);
               g2.fill();
             }
             // Volumetric laser scan sweep
@@ -684,15 +695,17 @@ export default function ArtPanel({
                 const pp = Math.max(0, Math.min(1, p - k * 0.018));
                 const [x, y] = walkPath(q.path.pts, pp);
                 const a = (1 - k / 4) * (q.path.hot ? 0.92 : 0.52);
+                const rad = (q.path.hot ? 2.8 : 1.9) * dpr * (1 - k * 0.18);
                 if (k === 0) {
-                  g2.shadowColor = q.path.violet ? 'rgba(168,85,247,0.9)' : 'rgba(34,211,238,0.9)';
-                  g2.shadowBlur = 11 * dpr;
+                  g2.fillStyle = q.path.violet ? 'rgba(168,85,247,0.22)' : 'rgba(34,211,238,0.22)';
+                  g2.beginPath();
+                  g2.arc(x, y, rad * 2.4, 0, Math.PI * 2);
+                  g2.fill();
                 }
                 g2.fillStyle = q.path.violet ? `rgba(168,85,247,${a.toFixed(3)})` : `rgba(34,211,238,${a.toFixed(3)})`;
                 g2.beginPath();
-                g2.arc(x, y, (q.path.hot ? 2.8 : 1.9) * dpr * (1 - k * 0.18), 0, Math.PI * 2);
+                g2.arc(x, y, rad, 0, Math.PI * 2);
                 g2.fill();
-                if (k === 0) g2.shadowBlur = 0;
               }
             }
           } else if (variant === 'device') {
@@ -777,8 +790,11 @@ export default function ArtPanel({
         raf = requestAnimationFrame(animate);
       };
       const startLoop = () => {
-        if (live && inView && document.visibilityState === 'visible' && !raf) {
-          raf = requestAnimationFrame(animate);
+        if (live && inView && document.visibilityState === 'visible') {
+          if (!raf) raf = requestAnimationFrame(animate);
+        } else if (raf) {
+          cancelAnimationFrame(raf);
+          raf = 0;
         }
       };
       if (typeof IntersectionObserver !== 'undefined') {

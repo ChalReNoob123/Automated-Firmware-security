@@ -12,10 +12,10 @@ import { usePathname, useRouter } from 'next/navigation';
 // usual escape hatches respected (modifier keys, new tabs, external links).
 // Reduced motion: the curtain never mounts and clicks pass through untouched.
 
-const COVER_MS = 95;
-const SETTLE_MS = 40;
-const REVEAL_MS = 300;
-const SAFETY_MS = 700; // guarantees the curtain never blocks/stalls a transition
+const COVER_MS = 65;
+const SETTLE_MS = 35;
+const REVEAL_MS = 280;
+const SAFETY_MS = 1500; // guarantees the curtain never blocks/stalls a transition
 
 const ROUTE_ORDER = ['/', '/dashboard', '/intake', '/telemetry', '/devices', '/lab', '/emulator', '/attacks', '/audit', '/radar', '/reports', '/copilot', '/account'];
 
@@ -33,6 +33,8 @@ export default function RouteCurtain() {
   const pendingRef = useRef<string | null>(null);
   const timersRef = useRef<number[]>([]);
   const reducedRef = useRef(false);
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
 
   useEffect(() => {
     reducedRef.current = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -46,14 +48,17 @@ export default function RouteCurtain() {
     timersRef.current.push(window.setTimeout(fn, ms));
   };
 
-  const startTransit = (href: string) => {
+  const startTransitRef = useRef<(href: string) => void>(() => {});
+  startTransitRef.current = (href: string) => {
+    const curPath = pathnameRef.current;
     const targetPath = normalizePath(href);
-    if (reducedRef.current || targetPath === pathname) {
+    const curFull = typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : curPath;
+    if (reducedRef.current || href === curFull || targetPath === curPath) {
       router.push(href);
       return;
     }
     clearTimers();
-    const from = ROUTE_ORDER.indexOf(pathname);
+    const from = ROUTE_ORDER.indexOf(curPath);
     const to = ROUTE_ORDER.indexOf(targetPath);
     setDir(from === -1 || to === -1 || to >= from ? 'fwd' : 'back');
     setDest((targetPath.replace(/^\//, '').replace(/-/g, ' ').toUpperCase()) || 'FORGE');
@@ -75,23 +80,22 @@ export default function RouteCurtain() {
       if (!a) return;
       const href = a.getAttribute('href');
       if (!href || !href.startsWith('/') || href.startsWith('//') || a.target === '_blank' || a.hasAttribute('download')) return;
-      if (normalizePath(href) === pathname) return;
+      const curFull = `${window.location.pathname}${window.location.search}`;
+      if (href === curFull) return;
       e.preventDefault();
-      startTransit(href);
+      startTransitRef.current(href);
     };
-    document.addEventListener('click', onClick, true);
-    return () => document.removeEventListener('click', onClick, true);
-  }, [pathname, router]);
-
-  useEffect(() => {
     const onTransit = (e: Event) => {
       const href = (e as CustomEvent<{ href?: string }>).detail?.href;
-      if (typeof href === 'string' && href.startsWith('/')) startTransit(href);
+      if (typeof href === 'string' && href.startsWith('/')) startTransitRef.current(href);
     };
+    document.addEventListener('click', onClick, true);
     window.addEventListener('sf:transit', onTransit);
-    return () => window.removeEventListener('sf:transit', onTransit);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router, pathname]);
+    return () => {
+      document.removeEventListener('click', onClick, true);
+      window.removeEventListener('sf:transit', onTransit);
+    };
+  }, [router]);
 
   useEffect(() => {
     if (phase === 'idle') return;

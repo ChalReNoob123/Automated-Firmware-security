@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useStory } from '../storyStore';
@@ -285,9 +285,9 @@ export default function PostFX({
   const size = useThree((s) => s.size);
   const dpr = useThree((s) => s.viewport.dpr);
 
-  // adaptive raster scale: 1 = full profile resolution, floor 0.62. Bumped
-  // down/up only on threshold crossings, so targets are recreated rarely.
-  const [resScale, setResScale] = useState(1);
+  // adaptive raster scale: 1 = full profile resolution, floor 0.62. Resizes
+  // existing WebGLRenderTargets in place without triggering React re-renders.
+  const resScaleRef = useRef(1);
 
   // smoothed motion energy 0..1: fast attack, slow settle
   const vel = useRef(0);
@@ -303,8 +303,8 @@ export default function PostFX({
     const move = (e: PointerEvent) => {
       const now = performance.now();
       const dt = Math.max(8, now - lt);
-      const d = Math.hypot(e.clientX - lx, e.clientY - ly);
-      target.current = Math.min(1, target.current + d / dt / 2.2);
+      const d = Math.abs(e.clientX - lx) + Math.abs(e.clientY - ly);
+      target.current = Math.min(1, target.current + d / dt / 2.6);
       lx = e.clientX;
       ly = e.clientY;
       lt = now;
@@ -359,7 +359,8 @@ export default function PostFX({
         }),
       },
     };
-  }, [bloom, grain, streak, sharpen]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // live weight updates (profile can settle after mount) without rebuilding
   useEffect(() => {
@@ -389,8 +390,8 @@ export default function PostFX({
   }>({});
   useEffect(() => {
     const rtType = safeRenderTargetType(gl);
-    const w = Math.max(2, Math.round(size.width * dpr * resScale));
-    const h = Math.max(2, Math.round(size.height * dpr * resScale));
+    const w = Math.max(2, Math.round(size.width * dpr * resScaleRef.current));
+    const h = Math.max(2, Math.round(size.height * dpr * resScaleRef.current));
     const nextScene = new THREE.WebGLRenderTarget(w, h, {
       type: rtType,
       minFilter: THREE.LinearFilter,
@@ -420,7 +421,7 @@ export default function PostFX({
       for (const t of [nextScene, nextA, nextB, nextStreak]) t.dispose();
       if (rts.current.scene === nextScene) rts.current = {};
     };
-  }, [size.width, size.height, dpr, resScale, gl, passes]);
+  }, [size.width, size.height, dpr, gl, passes]);
   useEffect(() => () => {
     for (const t of [rts.current.scene, rts.current.a, rts.current.b, rts.current.streak]) t?.dispose();
     rts.current = {};
@@ -498,11 +499,25 @@ export default function PostFX({
       const avg = pf.acc / pf.frames;
       pf.frames = 0;
       pf.acc = 0;
-      setResScale((s) => {
-        if (avg > 21 && s > 0.62) return Math.max(0.62, Math.round((s - 0.1) * 100) / 100);
-        if (avg < 11.5 && s < 1) return Math.min(1, Math.round((s + 0.06) * 100) / 100);
-        return s;
-      });
+      const curScale = resScaleRef.current;
+      let nextScale = curScale;
+      if (avg > 21 && curScale > 0.62) nextScale = Math.max(0.62, Math.round((curScale - 0.1) * 100) / 100);
+      else if (avg < 11.5 && curScale < 1) nextScale = Math.min(1, Math.round((curScale + 0.06) * 100) / 100);
+      if (nextScale !== curScale) {
+        resScaleRef.current = nextScale;
+        const nw = Math.max(2, Math.round(size.width * dpr * nextScale));
+        const nh = Math.max(2, Math.round(size.height * dpr * nextScale));
+        const nbw = Math.max(2, Math.round(nw / 4));
+        const nbh = Math.max(2, Math.round(nh / 4));
+        sceneRT.setSize(nw, nh);
+        bloomA.setSize(nbw, nbh);
+        bloomB.setSize(nbw, nbh);
+        streakRT.setSize(nbw, nbh);
+        passes.grade.mat.uniforms.uRes.value.set(nw, nh);
+        passes.grade.mat.uniforms.uTexel.value.set(1 / nw, 1 / nh);
+        passes.bright.mat.uniforms.uTexel.value.set(1 / nw, 1 / nh);
+        passes.streak.mat.uniforms.uTexel.value.set(1 / nbw, 1 / nbh);
+      }
     }
   }, 1);
 
