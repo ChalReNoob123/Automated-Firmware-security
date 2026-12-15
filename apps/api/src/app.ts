@@ -18,6 +18,9 @@ import findingsRoutes from './routes/findings.js';
 import firmwareRoutes from './routes/firmware.js';
 import qualityRoutes from './routes/quality.js';
 import securityOpsRoutes from './routes/securityOps.js';
+import infraOpsRoutes from './routes/infraOps.js';
+import { loadBalancerMiddleware } from './services/loadBalancer.js';
+import { setSelfScannerApp } from './services/selfScanner.js';
 import { recordRequestSample } from './services/watchdog.js';
 import { requireAuth } from './middleware/rbac.js';
 import { createOriginGuard, enforceJsonContentType, isTrustedOrigin, pathAndHeaderGuard } from './middleware/security.js';
@@ -190,6 +193,9 @@ app.get('/ready', async (_req, res) => {
   }
 });
 
+// Application-level load balancer across /v1/* routes (sets x-lb-* headers, tracks active connections)
+app.use('/v1', loadBalancerMiddleware);
+
 // Module 1: Auth/RBAC + attestation gate (public discovery route registered BEFORE routers)
 app.get('/v1/modules', (_req, res) =>
   res.json({
@@ -224,12 +230,17 @@ app.use('/v1/findings', findingsRoutes);
 app.use('/v1/firmware', firmwareRoutes);
 app.use('/v1/quality', qualityRoutes);
 app.use('/v1/ops', securityOpsRoutes);
+app.use('/v1/ops', infraOpsRoutes);
 
 // Example gated pipeline entry — every future analysis route uses requireAttestation.
 // NOTE: requireAuth must run first — requireAttestation scopes the lookup to req.user.org.
 app.post('/v1/pipeline/run', requireAuth, requireAttestation, (_req, res) =>
   res.status(202).json({ status: 'queued', note: 'Module 2 workers pick this up' })
 );
+
+// Bind Express app to the 24/7 Security Self-Scanner so route-RBAC & manual/copilot scans
+// always have live router introspection even in test or serverless imports.
+setSelfScannerApp(app);
 
 // JSON error boundary (CORS denials, zod throws, body-parser errors) — never leak HTML/stack.
 app.use((req: express.Request, res: express.Response) => {

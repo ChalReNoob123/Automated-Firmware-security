@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { AnimatePresence, motion, type MotionProps } from 'framer-motion';
 import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { Card, glassGlow } from '../components/ui';
+import ProcessBanner from '../components/ProcessBanner';
 import { Reveal } from '../motionKit';
 import { apiFetch, getMe, setAccess, setSessionId, API_URL } from '../lib/auth';
 import { pwChecks, pwStrong, PW_RULES } from '../lib/pwRules';
@@ -502,24 +503,49 @@ export default function AccountClient() {
     }
   };
 
+  const accountProcessBanner = (
+    <ProcessBanner
+      moduleTag="IAM & ZERO-TRUST GOVERNANCE"
+      title="Zero-Trust Auth, TOTP MFA, Session Rotation & Org RBAC Governance Pipeline"
+      summary="Manages memory-only JWT access sessions backed by HttpOnly refresh cookies, enforces password re-authentication for TOTP re-enrollment and recovery code rotation, and governs organization RBAC permissions."
+      engines={['Memory JWT + Refresh', 'TOTP MFA', 'Recovery Hash Vault', 'Org RBAC Matrix']}
+      inputsLabel="Current password re-auth, 6-digit TOTP verification & org teammate role assignments"
+      outputsLabel="Rotated device sessions, single-use recovery codes & least-privilege roster"
+      steps={[
+        { label: 'Re-Authenticate', detail: 'Require current password verification before rotating credentials or MFA seeds.' },
+        { label: 'Rotate & Revoke', detail: 'Revoke all sibling refresh sessions when password or TOTP authenticator rotates.' },
+        { label: 'Recovery Vault', detail: 'Generate 10 single-use emergency codes stored exclusively as server-side hashes.' },
+        { label: 'Enforce RBAC', detail: 'Assign Admin, Analyst, Viewer, or Auditor duties scoped strictly to your organization.' },
+      ]}
+    />
+  );
+
   if (me === undefined) {
     return (
-      <p style={{ fontSize: 12, letterSpacing: 2, color: '#64748b', textAlign: 'center', marginTop: 40 }}>○ CHECKING SESSION…</p>
+      <div style={{ maxWidth: 1040, margin: '24px auto 0' }}>
+        {accountProcessBanner}
+        <p role="status" style={{ fontSize: 12, letterSpacing: 2, color: '#64748b', textAlign: 'center', marginTop: 40 }}>
+          ○ CHECKING SESSION…
+        </p>
+      </div>
     );
   }
 
   if (me === null) {
     return (
-      <Reveal>
-        <Card style={{ maxWidth: 520, margin: '40px auto 0', textAlign: 'center' }}>
-          <p className="sf-eyebrow">SF://ACCOUNT · GATED</p>
-          <h3 style={{ margin: '8px 0' }}>No live session.</h3>
-          <Hint>The security center needs a signed-in identity — memory-held token, HttpOnly refresh.</Hint>
-          <div style={{ marginTop: 18 }}>
-            <a className="sf-btn sf-btn-accent" href="/login">Sign in</a>
-          </div>
-        </Card>
-      </Reveal>
+      <div style={{ maxWidth: 1040, margin: '24px auto 0' }}>
+        {accountProcessBanner}
+        <Reveal>
+          <Card style={{ maxWidth: 520, margin: '24px auto 0', textAlign: 'center' }}>
+            <p className="sf-eyebrow">SF://ACCOUNT · GATED</p>
+            <h2 style={{ margin: '8px 0', fontSize: 19 }}>No live session.</h2>
+            <Hint>The security center needs a signed-in identity — memory-held token, HttpOnly refresh.</Hint>
+            <div style={{ marginTop: 18 }}>
+              <a className="sf-btn sf-btn-accent" href="/login">Sign in</a>
+            </div>
+          </Card>
+        </Reveal>
+      </div>
     );
   }
 
@@ -540,7 +566,9 @@ export default function AccountClient() {
   );
 
   return (
-    <div style={{ maxWidth: 1040, margin: '34px auto 0', display: 'grid', gap: 18, gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))' }}>
+    <div style={{ maxWidth: 1040, margin: '24px auto 0' }}>
+      {accountProcessBanner}
+      <div style={{ display: 'grid', gap: 18, gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))' }}>
       {/* ── PASSWORD ── */}
       <Reveal delay={0.05}>
         <Card>
@@ -948,6 +976,7 @@ export default function AccountClient() {
           </div>
         </Card>
       </Reveal>
+      </div>
     </div>
   );
 }

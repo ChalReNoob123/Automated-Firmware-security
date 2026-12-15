@@ -53,11 +53,16 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <>
+      <a href="#sf-main-content" className="sf-skip-link">
+        Skip to main content
+      </a>
       <AudioBoot />
       <Nav />
       <ScrollProgress />
       <div className="sf-shell">
-        <div className="sf-main-area">{children}</div>
+        <div id="sf-main-content" tabIndex={-1} className="sf-main-area">
+          {children}
+        </div>
         <Footer />
       </div>
       <RouteCurtain />

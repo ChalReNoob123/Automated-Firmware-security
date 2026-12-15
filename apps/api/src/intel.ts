@@ -1,6 +1,7 @@
 import { parseNvd, type CveAdvisory } from '@sentinelforge/workers';
 
 // Live intelligence wiring (all best-effort with honest fallbacks):
+// - Multi-source CVE/CVSS verification (NVD 2.0 -> MITRE CVE Services v5 -> CIRCL)
 // - NVD 2.0 poller (optional NVD_API_KEY raises the rate limit 5→50 req/30s)
 // - LLM narration for Copilot (any OpenAI-compatible endpoint via LLM_API_URL/KEY)
 
@@ -13,39 +14,137 @@ export function feedStatus(): FeedStatus {
 
 export type CveInternetCheck = {
   cveId: string;
-  existsOnInternet: boolean | null; // true = confirmed in NVD/CIRCL, false = unpublished / zero-day candidate, null = network unavailable
-  source: 'nvd-live' | 'circl-live' | 'cache' | 'offline-fallback';
+  existsOnInternet: boolean | null; // true = confirmed online, false = not found in registries, null = offline/unreachable
+  source: 'nvd-live' | 'mitre-cve-live' | 'circl-live' | 'cache' | 'offline-fallback';
   publishedScore: number | null;
   publishedVector: string | null;
   cwe: string | null;
   officialSummary: string | null;
   publishedAt: string | null;
   checkedAt: string;
+  sourcesChecked?: string[];
+  cvssVersion?: '4.0' | '3.1' | '3.0' | '2.0' | null;
+  offlineReason?: string | null;
 };
 
 const CVE_ID_RE = /^CVE-\d{4}-\d{4,7}$/i;
-const cveCache = new Map<string, { val: CveInternetCheck; expiresAt: number }>();
+const ALLOWED_CVE_HOSTS = new Set(['services.nvd.nist.gov', 'cveawg.mitre.org', 'cve.circl.lu']);
+const MAX_CACHE = 500;
+const POSITIVE_TTL_MS = 24 * 60 * 60 * 1000;
+const NEGATIVE_TTL_MS = 6 * 60 * 60 * 1000;
 
-export async function verifyCveOnline(rawCveId: string): Promise<CveInternetCheck> {
+const cveCache = new Map<string, { val: CveInternetCheck; expiresAt: number }>();
+let testFetchOverride: typeof fetch | null = null;
+
+export function setCveFetchForTest(fn: typeof fetch | null): void {
+  testFetchOverride = fn;
+}
+
+export function clearCveCacheForTest(): void {
+  cveCache.clear();
+}
+
+function getLru(cveId: string, now: number): CveInternetCheck | null {
+  const hit = cveCache.get(cveId);
+  if (!hit) return null;
+  if (hit.expiresAt <= now) {
+    cveCache.delete(cveId);
+    return null;
+  }
+  // Refresh LRU recency
+  cveCache.delete(cveId);
+  cveCache.set(cveId, hit);
+  return { ...hit.val, source: 'cache' };
+}
+
+function setLru(cveId: string, val: CveInternetCheck, ttlMs: number, now: number): void {
+  if (cveCache.has(cveId)) {
+    cveCache.delete(cveId);
+  }
+  while (cveCache.size >= MAX_CACHE) {
+    const oldest = cveCache.keys().next().value;
+    if (oldest === undefined) break;
+    cveCache.delete(oldest);
+  }
+  cveCache.set(cveId, { val, expiresAt: now + ttlMs });
+}
+
+async function safeAllowlistedFetch(
+  fetchImpl: typeof fetch,
+  url: string,
+  headers: Record<string, string>,
+  timeoutMs: number,
+): Promise<Response> {
+  const parsed = new URL(url);
+  if (parsed.protocol !== 'https:' || !ALLOWED_CVE_HOSTS.has(parsed.hostname)) {
+    throw new Error(`Disallowed CVE verification host: ${parsed.hostname}`);
+  }
+  return fetchImpl(parsed.toString(), {
+    headers,
+    signal: AbortSignal.timeout(timeoutMs),
+    redirect: 'error',
+  });
+}
+
+type MitreMetricEntry = {
+  cvssV4_0?: { baseScore?: number; vectorString?: string };
+  cvssV3_1?: { baseScore?: number; vectorString?: string };
+  cvssV3_0?: { baseScore?: number; vectorString?: string };
+  cvssV2_0?: { baseScore?: number; vectorString?: string };
+};
+
+type MitreContainer = {
+  descriptions?: { lang?: string; value?: string }[];
+  problemTypes?: { descriptions?: { cweId?: string; description?: string; lang?: string }[] }[];
+  metrics?: MitreMetricEntry[];
+};
+
+export async function verifyCveOnline(
+  rawCveId: string,
+  opts?: { fetchFn?: typeof fetch; bypassVitestGuard?: boolean },
+): Promise<CveInternetCheck> {
   const cveId = rawCveId.trim().toUpperCase();
   if (!CVE_ID_RE.test(cveId)) {
     throw new Error('cveId must match CVE-YYYY-NNNN');
   }
 
-  const now = Date.now();
-  const cached = cveCache.get(cveId);
-  if (cached && cached.expiresAt > now) {
-    return { ...cached.val, source: 'cache' };
+  const activeFetch = opts?.fetchFn ?? testFetchOverride ?? fetch;
+  const hasTestSeam = Boolean(opts?.fetchFn || testFetchOverride || opts?.bypassVitestGuard);
+  if (process.env.VITEST && !hasTestSeam) {
+    return {
+      cveId,
+      existsOnInternet: null,
+      source: 'offline-fallback',
+      publishedScore: null,
+      publishedVector: null,
+      cwe: null,
+      officialSummary: null,
+      publishedAt: null,
+      checkedAt: new Date().toISOString(),
+      sourcesChecked: [],
+      cvssVersion: null,
+      offlineReason: 'VITEST offline guard active',
+    };
   }
-  if (cveCache.size > 500) cveCache.clear();
+
+  const now = Date.now();
+  const cached = getLru(cveId, now);
+  if (cached) return cached;
 
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (process.env.NVD_API_KEY) headers.apiKey = process.env.NVD_API_KEY;
 
+  const sourcesChecked: string[] = [];
   let nvdSawZero = false;
+  let mitreSawNotFound = false;
+  let circlSawNotFound = false;
+  let lastOfflineReason: string | null = null;
+
+  // 1. NVD API v2
   try {
+    sourcesChecked.push('nvd');
     const nvdUrl = `https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=${encodeURIComponent(cveId)}`;
-    const r = await fetch(nvdUrl, { headers, signal: AbortSignal.timeout(4500), redirect: 'error' });
+    const r = await safeAllowlistedFetch(activeFetch, nvdUrl, headers, 4500);
     if (r.ok) {
       const j = (await r.json()) as {
         totalResults?: number;
@@ -70,6 +169,7 @@ export async function verifyCveOnline(rawCveId: string): Promise<CveInternetChec
         const m30 = item.metrics?.cvssMetricV30?.[0]?.cvssData;
         const m2 = item.metrics?.cvssMetricV2?.[0]?.cvssData;
         const picked = m40 ?? m31 ?? m30 ?? m2;
+        const cvssVersion: CveInternetCheck['cvssVersion'] = m40 ? '4.0' : m31 ? '3.1' : m30 ? '3.0' : m2 ? '2.0' : null;
         const cweVal = item.weaknesses?.[0]?.description?.find((d) => /^CWE-/i.test(d.value))?.value ?? null;
         const out: CveInternetCheck = {
           cveId,
@@ -81,72 +181,183 @@ export async function verifyCveOnline(rawCveId: string): Promise<CveInternetChec
           officialSummary: item.descriptions?.find((d) => d.lang === 'en')?.value ?? null,
           publishedAt: item.published ?? null,
           checkedAt: new Date().toISOString(),
+          sourcesChecked: [...sourcesChecked],
+          cvssVersion,
+          offlineReason: null,
         };
-        cveCache.set(cveId, { val: out, expiresAt: now + 24 * 60 * 60 * 1000 });
+        setLru(cveId, out, POSITIVE_TTL_MS, now);
         return out;
       }
       if (j.totalResults === 0) nvdSawZero = true;
+    } else if (r.status === 404) {
+      nvdSawZero = true;
+    } else {
+      lastOfflineReason = `NVD HTTP ${r.status}`;
     }
-  } catch {
-    /* try secondary CIRCL source below */
+  } catch (err) {
+    lastOfflineReason = `NVD unreachable (${(err as Error).message || 'network error'})`;
   }
 
+  // 2. CVE.org / MITRE CVE Services v5
   try {
-    const circlUrl = `https://cve.circl.lu/api/cve/${encodeURIComponent(cveId)}`;
-    const r2 = await fetch(circlUrl, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(3500), redirect: 'error' });
-    if (r2.status === 404 || (r2.ok && (await r2.clone().text()).trim() === 'null')) {
-      const missing: CveInternetCheck = {
-        cveId,
-        existsOnInternet: false,
-        source: nvdSawZero ? 'nvd-live' : 'circl-live',
-        publishedScore: null,
-        publishedVector: null,
-        cwe: null,
-        officialSummary: null,
-        publishedAt: null,
-        checkedAt: new Date().toISOString(),
-      };
-      cveCache.set(cveId, { val: missing, expiresAt: now + 6 * 60 * 60 * 1000 });
-      return missing;
-    }
-    if (r2.ok) {
-      const c = (await r2.json()) as { cvss?: number; cvss3?: number; summary?: string; cwe?: string; Published?: string } | null;
-      if (c && (c.summary || c.cvss || c.cvss3)) {
+    sourcesChecked.push('mitre-cve');
+    const mitreUrl = `https://cveawg.mitre.org/api/cve/${encodeURIComponent(cveId)}`;
+    const rm = await safeAllowlistedFetch(activeFetch, mitreUrl, { Accept: 'application/json' }, 3500);
+    if (rm.status === 404) {
+      mitreSawNotFound = true;
+    } else if (rm.ok) {
+      const m = (await rm.json()) as {
+        cveMetadata?: { state?: string; datePublished?: string };
+        containers?: { cna?: MitreContainer; adp?: MitreContainer[] };
+      } | null;
+      const state = m?.cveMetadata?.state?.toUpperCase();
+      if (state === 'REJECTED') {
+        mitreSawNotFound = true;
+      } else if (m && (state === 'PUBLISHED' || m.containers?.cna)) {
+        const containers = [m.containers?.cna, ...(m.containers?.adp ?? [])].filter((c): c is MitreContainer => Boolean(c));
+        let score: number | null = null;
+        let vector: string | null = null;
+        let cvssVersion: CveInternetCheck['cvssVersion'] = null;
+        for (const container of containers) {
+          for (const metric of container.metrics ?? []) {
+            if (metric.cvssV4_0 && score === null) {
+              score = typeof metric.cvssV4_0.baseScore === 'number' ? metric.cvssV4_0.baseScore : null;
+              vector = metric.cvssV4_0.vectorString ?? null;
+              cvssVersion = '4.0';
+            } else if (metric.cvssV3_1 && score === null) {
+              score = typeof metric.cvssV3_1.baseScore === 'number' ? metric.cvssV3_1.baseScore : null;
+              vector = metric.cvssV3_1.vectorString ?? null;
+              cvssVersion = '3.1';
+            } else if (metric.cvssV3_0 && score === null) {
+              score = typeof metric.cvssV3_0.baseScore === 'number' ? metric.cvssV3_0.baseScore : null;
+              vector = metric.cvssV3_0.vectorString ?? null;
+              cvssVersion = '3.0';
+            } else if (metric.cvssV2_0 && score === null) {
+              score = typeof metric.cvssV2_0.baseScore === 'number' ? metric.cvssV2_0.baseScore : null;
+              vector = metric.cvssV2_0.vectorString ?? null;
+              cvssVersion = '2.0';
+            }
+          }
+        }
+        let cweVal: string | null = null;
+        for (const container of containers) {
+          for (const pt of container.problemTypes ?? []) {
+            for (const desc of pt.descriptions ?? []) {
+              if (desc.cweId && /^CWE-\d+/i.test(desc.cweId)) {
+                cweVal = desc.cweId.toUpperCase();
+                break;
+              }
+              const mCwe = desc.description?.match(/\bCWE-\d+\b/i);
+              if (mCwe) {
+                cweVal = mCwe[0].toUpperCase();
+                break;
+              }
+            }
+            if (cweVal) break;
+          }
+          if (cweVal) break;
+        }
+        const summary =
+          m.containers?.cna?.descriptions?.find((d) => (d.lang ?? '').toLowerCase().startsWith('en'))?.value ??
+          m.containers?.cna?.descriptions?.[0]?.value ??
+          null;
         const out: CveInternetCheck = {
           cveId,
           existsOnInternet: true,
-          source: 'circl-live',
-          publishedScore: Number(c.cvss3 ?? c.cvss) || null,
-          publishedVector: null,
-          cwe: c.cwe ?? null,
-          officialSummary: c.summary ?? null,
-          publishedAt: c.Published ?? null,
+          source: 'mitre-cve-live',
+          publishedScore: score,
+          publishedVector: vector,
+          cwe: cweVal,
+          officialSummary: summary,
+          publishedAt: m.cveMetadata?.datePublished ?? null,
           checkedAt: new Date().toISOString(),
+          sourcesChecked: [...sourcesChecked],
+          cvssVersion,
+          offlineReason: null,
         };
-        cveCache.set(cveId, { val: out, expiresAt: now + 24 * 60 * 60 * 1000 });
+        setLru(cveId, out, POSITIVE_TTL_MS, now);
         return out;
       }
+    } else {
+      lastOfflineReason = `MITRE CVE HTTP ${rm.status}`;
     }
-  } catch {
-    /* network unreachable */
+  } catch (err) {
+    lastOfflineReason = `MITRE CVE unreachable (${(err as Error).message || 'network error'})`;
   }
 
-  if (nvdSawZero) {
+  // 3. CIRCL CVE API
+  try {
+    sourcesChecked.push('circl');
+    const circlUrl = `https://cve.circl.lu/api/cve/${encodeURIComponent(cveId)}`;
+    const r2 = await safeAllowlistedFetch(activeFetch, circlUrl, { Accept: 'application/json' }, 3500);
+    if (r2.status === 404) {
+      circlSawNotFound = true;
+    } else if (r2.ok) {
+      const textBody = (await r2.text()).trim();
+      if (!textBody || textBody === 'null' || textBody === '{}') {
+        circlSawNotFound = true;
+      } else {
+        const c = JSON.parse(textBody) as {
+          cvss?: number;
+          cvss3?: number;
+          cvssVector?: string;
+          summary?: string;
+          cwe?: string;
+          Published?: string;
+        } | null;
+        if (c && (c.summary || c.cvss || c.cvss3)) {
+          const parsedScore = Number(c.cvss3 ?? c.cvss);
+          const out: CveInternetCheck = {
+            cveId,
+            existsOnInternet: true,
+            source: 'circl-live',
+            publishedScore: Number.isFinite(parsedScore) && parsedScore > 0 ? parsedScore : null,
+            publishedVector: c.cvssVector ?? null,
+            cwe: c.cwe ?? null,
+            officialSummary: c.summary ?? null,
+            publishedAt: c.Published ?? null,
+            checkedAt: new Date().toISOString(),
+            sourcesChecked: [...sourcesChecked],
+            cvssVersion: c.cvss3 != null ? '3.1' : c.cvss != null ? '2.0' : null,
+            offlineReason: null,
+          };
+          setLru(cveId, out, POSITIVE_TTL_MS, now);
+          return out;
+        }
+        circlSawNotFound = true;
+      }
+    } else {
+      lastOfflineReason = `CIRCL HTTP ${r2.status}`;
+    }
+  } catch (err) {
+    lastOfflineReason = `CIRCL unreachable (${(err as Error).message || 'network error'})`;
+  }
+
+  if (nvdSawZero || mitreSawNotFound || circlSawNotFound) {
+    const confirmedSource: CveInternetCheck['source'] = nvdSawZero
+      ? 'nvd-live'
+      : mitreSawNotFound
+        ? 'mitre-cve-live'
+        : 'circl-live';
     const notFound: CveInternetCheck = {
       cveId,
       existsOnInternet: false,
-      source: 'nvd-live',
+      source: confirmedSource,
       publishedScore: null,
       publishedVector: null,
       cwe: null,
       officialSummary: null,
       publishedAt: null,
       checkedAt: new Date().toISOString(),
+      sourcesChecked: [...sourcesChecked],
+      cvssVersion: null,
+      offlineReason: null,
     };
-    cveCache.set(cveId, { val: notFound, expiresAt: now + 6 * 60 * 60 * 1000 });
+    setLru(cveId, notFound, NEGATIVE_TTL_MS, now);
     return notFound;
   }
 
+  // Transient offline failure — never cache
   return {
     cveId,
     existsOnInternet: null,
@@ -157,14 +368,21 @@ export async function verifyCveOnline(rawCveId: string): Promise<CveInternetChec
     officialSummary: null,
     publishedAt: null,
     checkedAt: new Date().toISOString(),
+    sourcesChecked: [...sourcesChecked],
+    cvssVersion: null,
+    offlineReason: lastOfflineReason ?? 'Upstream CVE registries unreachable',
   };
 }
 
-export async function verifyCveBatch(cveIds: string[]): Promise<Map<string, CveInternetCheck>> {
+export async function verifyCveBatch(
+  cveIds: string[],
+  opts?: { fetchFn?: typeof fetch; bypassVitestGuard?: boolean },
+): Promise<Map<string, CveInternetCheck>> {
   const unique = [...new Set(cveIds.map((c) => c.trim().toUpperCase()).filter((c) => CVE_ID_RE.test(c)))].slice(0, 5);
   const out = new Map<string, CveInternetCheck>();
-  if (process.env.VITEST || unique.length === 0) return out;
-  const results = await Promise.allSettled(unique.map((id) => verifyCveOnline(id)));
+  const hasTestSeam = Boolean(opts?.fetchFn || testFetchOverride || opts?.bypassVitestGuard);
+  if ((process.env.VITEST && !hasTestSeam) || unique.length === 0) return out;
+  const results = await Promise.allSettled(unique.map((id) => verifyCveOnline(id, opts)));
   results.forEach((res, i) => {
     if (res.status === 'fulfilled') out.set(unique[i], res.value);
   });
@@ -185,7 +403,7 @@ export async function pollNvd(since?: string): Promise<{ advisories: CveAdvisory
   const headers: Record<string, string> = {};
   if (process.env.NVD_API_KEY) headers.apiKey = process.env.NVD_API_KEY;
   try {
-    const r = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
+    const r = await fetch(url, { headers, signal: AbortSignal.timeout(20000), redirect: 'error' });
     if (r.status === 403 || r.status === 429) throw new Error(`NVD throttled (HTTP ${r.status}) — set NVD_API_KEY or retry later`);
     if (!r.ok) throw new Error(`NVD HTTP ${r.status}`);
     const j = (await r.json()) as { totalResults?: number; vulnerabilities?: { cve: Record<string, unknown> }[] };

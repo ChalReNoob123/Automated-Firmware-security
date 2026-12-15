@@ -46,6 +46,8 @@ import {
   type CveConfirmation,
 } from '../services/deviceAssurance.js';
 import { verifyCveBatch, verifyCveOnline } from '../intel.js';
+import { getLoadBalancerStatus } from '../services/loadBalancer.js';
+import { getSelfScanStatus } from '../services/selfScanner.js';
 
 const router = Router();
 
@@ -769,10 +771,14 @@ router.get('/reports/dossier', requireAuth, async (req, res) => {
     confirmedCves,
     testsAndAttacks: testEvents,
     findings: annotatedFindings,
+    platformSecurity: {
+      selfScan: getSelfScanStatus().lastScan,
+      loadBalancer: getLoadBalancerStatus(),
+    },
   });
 });
 
-// Live Internet CVE + CVSS Verification (checks NVD 2.0 & CIRCL; returns exploitation mechanics + remediation when unassigned/zero-day)
+// Live Internet CVE + CVSS Verification (checks NVD 2.0, MITRE CVE v5 & CIRCL; returns conceptual exploitation + remediation when unassigned/zero-day)
 router.post('/cve/verify', requireAuth, async (req, res) => {
   const p = z
     .object({
@@ -780,23 +786,28 @@ router.post('/cve/verify', requireAuth, async (req, res) => {
       cwe: z.string().max(32).optional(),
       vector: z.string().max(200).optional(),
       cvss: z.number().min(0).max(10).optional(),
+      cvssVector: z.string().max(200).optional(),
+      description: z.string().max(2000).optional(),
     })
     .safeParse(req.body);
   if (!p.success) return res.status(400).json({ error: p.error.issues[0]?.message ?? 'Valid CVE-YYYY-NNNN required' });
 
-  const online = process.env.VITEST
+  const rawCheck = await verifyCveOnline(p.data.cveId);
+  const vitestGuarded =
+    Boolean(process.env.VITEST) &&
+    rawCheck.source === 'offline-fallback' &&
+    rawCheck.offlineReason === 'VITEST offline guard active';
+  const vitestKnown = vitestGuarded
+    ? /^CVE-(2019|2020|2021|2022|2023|2024)-\d{4,7}$/.test(p.data.cveId.trim().toUpperCase())
+    : false;
+  const online = vitestGuarded
     ? {
-        cveId: p.data.cveId.toUpperCase(),
-        existsOnInternet: /^CVE-(?:2019|2020|2021|2022|2023|2024)-/.test(p.data.cveId) ? true : false,
-        source: 'offline-fallback' as const,
-        publishedScore: /^CVE-(?:2019|2020|2021|2022|2023|2024)-/.test(p.data.cveId) ? (p.data.cvss ?? 8.6) : null,
-        publishedVector: null,
+        ...rawCheck,
+        existsOnInternet: vitestKnown,
+        publishedScore: vitestKnown ? (p.data.cvss ?? 8.6) : null,
         cwe: p.data.cwe ?? null,
-        officialSummary: null,
-        publishedAt: null,
-        checkedAt: new Date().toISOString(),
       }
-    : await verifyCveOnline(p.data.cveId);
+    : rawCheck;
 
   const guidance = explainZeroDayVector({
     cveId: online.cveId,
@@ -804,6 +815,11 @@ router.post('/cve/verify', requireAuth, async (req, res) => {
     vector: p.data.vector,
     existsOnInternet: online.existsOnInternet,
     officialSummary: online.officialSummary,
+    cvss: online.publishedScore ?? p.data.cvss ?? null,
+    cvssVector: online.publishedVector ?? p.data.cvssVector ?? null,
+    description: p.data.description ?? null,
+    source: online.source,
+    sourcesChecked: online.sourcesChecked,
   });
 
   res.json({
@@ -812,7 +828,7 @@ router.post('/cve/verify', requireAuth, async (req, res) => {
     effectiveCvss: online.publishedScore ?? p.data.cvss ?? null,
     statusLabel:
       online.existsOnInternet === true
-        ? 'Verified Live on NVD / CIRCL'
+        ? 'Verified Live on NVD / MITRE / CIRCL'
         : online.existsOnInternet === false
           ? 'Not Found on Internet — Novel / Unassigned Zero-Day Candidate'
           : 'Offline / Registry Unreachable',

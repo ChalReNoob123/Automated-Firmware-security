@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { useSafeReducedMotion } from './lib/useSafeReducedMotion';
 import { Badge, Card, Code, glassGlow } from './components/ui';
+import ProcessBanner from './components/ProcessBanner';
 import { apiFetch, getAccess } from './lib/auth';
 
 // Round 33 — firmware intake.
@@ -71,6 +72,35 @@ type RunDoc = {
       kernelHardeningScore: number;
       topActions: string[];
     };
+    zeroDayHeuristics?: {
+      riskScore: number;
+      factors: {
+        id: string;
+        category: string;
+        severity: 'critical' | 'high' | 'medium';
+        cwe: string;
+        title: string;
+        evidence: string;
+        lineNumber: number | null;
+        heuristicScore: number;
+        exploitationConcept: string;
+        remediation: string;
+      }[];
+      process: {
+        stage: string;
+        algorithm: string;
+        inputsAnalyzed: string[];
+        checksExecuted: number;
+        decisionRule: string;
+      };
+    };
+    processTrace?: {
+      stage: string;
+      algorithm: string;
+      inputsAnalyzed: string[];
+      checksExecuted: number;
+      decisionRule: string;
+    }[];
     sha256?: string;
   };
   stageStatus?: Record<string, string>;
@@ -179,9 +209,24 @@ export default function FirmwareIntake() {
   const run = result?.run;
 
   return (
-    <Card style={{ marginTop: 0 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <ProcessBanner
+        moduleTag="FIRMWARE INTAKE PIPELINE"
+        title="SHA-256 Ingestion, Unpack, ELF/Entropy, Crypto, Kernel & Symbolic Pipeline"
+        summary="Streams raw firmware bytes under an attestation token, computes SHA-256 integrity, enforces gzip-bomb protection, extracts CycloneDX SBOMs, and executes static, zero-day heuristic, crypto, kernel, and symbolic stages."
+        engines={['SHA-256 + Unpack', 'ELF & Entropy', 'Zero-Day Heuristics', 'Symbolic + Crypto']}
+        inputsLabel="Raw firmware binary (≤ 16 MB octet-stream), version tag & x-attestation-id"
+        outputsLabel="Persisted findings, CycloneDX SBOM, Zero-Day Heuristics & stage Process Trace"
+        steps={[
+          { label: 'Ingest & Hash', detail: 'Verify attestation scope, compute SHA-256 digest, and defend against decompression bombs.' },
+          { label: 'ELF & Entropy', detail: 'Inspect PIE/NX/RELRO hardening flags and detect packed/encrypted high-entropy windows.' },
+          { label: 'Heuristic & Taint', detail: 'Run zero-day pattern heuristics (CWE-78/120/367/502/190), crypto, and kernel checks.' },
+          { label: 'Corroborate', detail: 'Persist evidence-backed findings with explicit per-stage process metadata.' },
+        ]}
+      />
+      <Card style={{ marginTop: 0 }}>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
-        <h3 style={{ margin: 0, fontSize: 14, letterSpacing: 2, color: '#22d3ee', flex: 1 }}>FIRMWARE INTAKE</h3>
+        <h2 style={{ margin: 0, fontSize: 14, letterSpacing: 2, color: '#22d3ee', flex: 1 }}>FIRMWARE INTAKE</h2>
         <Badge tone="cyan">REAL BYTES</Badge>
       </div>
       <p style={{ color: '#94a3b8', fontSize: 12.5, lineHeight: 1.6, margin: '0 0 14px', maxWidth: 760 }}>
@@ -377,6 +422,95 @@ export default function FirmwareIntake() {
             </div>
           )}
 
+          {run?.artifacts?.zeroDayHeuristics && (
+            <div
+              style={{
+                marginTop: 12,
+                padding: '12px 14px',
+                borderRadius: 12,
+                background: 'rgba(15,23,42,0.72)',
+                border: '1px solid rgba(244,63,94,0.28)',
+                fontSize: 12,
+              }}
+            >
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
+                <b style={{ color: '#fda4af', letterSpacing: 1 }}>ZERO-DAY HEURISTIC ENGINE</b>
+                <Badge
+                  tone={
+                    run.artifacts.zeroDayHeuristics.riskScore >= 60
+                      ? 'rose'
+                      : run.artifacts.zeroDayHeuristics.riskScore >= 25
+                        ? 'amber'
+                        : 'green'
+                  }
+                >
+                  RISK {run.artifacts.zeroDayHeuristics.riskScore}/100
+                </Badge>
+                <span style={{ color: '#94a3b8' }}>
+                  {run.artifacts.zeroDayHeuristics.factors.length} factor(s) ·{' '}
+                  {run.artifacts.zeroDayHeuristics.process.checksExecuted} checks
+                </span>
+              </div>
+              {run.artifacts.zeroDayHeuristics.factors.length === 0 ? (
+                <p style={{ margin: 0, color: '#6ee7b7' }}>No zero-day heuristic risk patterns triggered.</p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {run.artifacts.zeroDayHeuristics.factors.map((fac) => (
+                    <div
+                      key={fac.id}
+                      style={{
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        background: 'rgba(2,6,23,0.65)',
+                        border: '1px solid rgba(148,163,184,0.14)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                        <Badge tone={fac.severity === 'critical' ? 'rose' : fac.severity === 'high' ? 'amber' : 'gray'}>
+                          {fac.severity.toUpperCase()}
+                        </Badge>
+                        <Badge tone="cyan">{fac.cwe}</Badge>
+                        <b style={{ color: '#f8fafc' }}>{fac.title}</b>
+                        <span style={{ color: '#94a3b8', marginLeft: 'auto' }}>
+                          score {fac.heuristicScore}/100{fac.lineNumber !== null ? ` · line ${fac.lineNumber}` : ''}
+                        </span>
+                      </div>
+                      <div style={{ color: '#cbd5e1', marginTop: 4, fontFamily: 'ui-monospace, monospace', fontSize: 11.5 }}>
+                        Evidence: {fac.evidence}
+                      </div>
+                      <div style={{ color: '#94a3b8', marginTop: 4 }}>
+                        <strong style={{ color: '#e2e8f0' }}>Exploit concept:</strong> {fac.exploitationConcept}
+                      </div>
+                      <div style={{ color: '#6ee7b7', marginTop: 3 }}>
+                        <strong>Remediation:</strong> {fac.remediation}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {run?.artifacts?.processTrace && run.artifacts.processTrace.length > 0 && (
+            <details style={{ marginTop: 12 }}>
+              <summary style={{ cursor: 'pointer', fontSize: 12, color: '#67e8f9', letterSpacing: 1 }}>
+                PER-STAGE PROCESS EXPLANATION TRACE ({run.artifacts.processTrace.length} STAGES)
+              </summary>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 8, marginTop: 8 }}>
+                {run.artifacts.processTrace.map((pt) => (
+                  <div key={pt.stage} className="sf-hw-card" style={{ padding: '9px 11px', fontSize: 11.5 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                      <strong style={{ color: '#67e8f9', fontFamily: 'monospace' }}>{pt.stage}</strong>
+                      <span style={{ color: '#94a3b8' }}>{pt.checksExecuted} checks</span>
+                    </div>
+                    <div style={{ color: '#e2e8f0', marginTop: 3 }}>{pt.algorithm}</div>
+                    <div style={{ color: '#94a3b8', marginTop: 3 }}>{pt.decisionRule}</div>
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
+
           {run?.findings?.length ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 12 }}>
               {run.findings.map((f, i) => (
@@ -429,5 +563,6 @@ export default function FirmwareIntake() {
         </div>
       )}
     </Card>
+    </div>
   );
 }

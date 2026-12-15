@@ -2,6 +2,8 @@
 // positives by verifying whether unsafe sinks carry bounds guards, safe
 // format specifiers, or integer-overflow multiplication hazards.
 
+import type { ProcessMetadata } from './zeroDayHeuristic.js';
+
 export type SymbolicStatus = 'exploitable' | 'guarded' | 'needs-review';
 
 export type SymbolicVerdict = {
@@ -21,6 +23,7 @@ export type SymbolicAnalysisResult = {
   overflowRisks: number;
   formatRisks: number;
   accuracyBoost: number; // percentage point precision lift from filtering guarded paths
+  process?: ProcessMetadata;
 };
 
 const BOUNDS_GUARD_RE = /\b(?:sizeof|strnlen|strlcpy|strlcat|snprintf_s|memcpy_s|min)\b/i;
@@ -92,7 +95,21 @@ export function verifySymbolicConstraints(
   taintSinks: readonly { sink: string; sanitized?: boolean }[] = [],
 ): SymbolicAnalysisResult {
   if (!text.trim()) {
-    return { verdicts: [], exploitableCount: 0, guardedCount: 0, overflowRisks: 0, formatRisks: 0, accuracyBoost: 0 };
+    return {
+      verdicts: [],
+      exploitableCount: 0,
+      guardedCount: 0,
+      overflowRisks: 0,
+      formatRisks: 0,
+      accuracyBoost: 0,
+      process: {
+        stage: 'symbolic',
+        algorithm: 'Local control-flow bounds-guard, format-arg & allocator-multiply constraint verifier',
+        inputsAnalyzed: ['empty', `taint-sinks(${taintSinks.length})`],
+        checksExecuted: SINK_NAMES.length,
+        decisionRule: 'No extractable text lines present; skipped sink path feasibility evaluation.',
+      },
+    };
   }
 
   const lines = text.split(/\r?\n/);
@@ -151,5 +168,20 @@ export function verifySymbolicConstraints(
   const formatRisks = verdicts.filter((v) => v.formatStringRisk).length;
   const accuracyBoost = verdicts.length > 0 ? Math.round(((guardedCount + exploitableCount) / verdicts.length) * 100) : 0;
 
-  return { verdicts, exploitableCount, guardedCount, overflowRisks, formatRisks, accuracyBoost };
+  return {
+    verdicts,
+    exploitableCount,
+    guardedCount,
+    overflowRisks,
+    formatRisks,
+    accuracyBoost,
+    process: {
+      stage: 'symbolic',
+      algorithm: 'Local control-flow bounds-guard, format-arg & allocator-multiply constraint verifier',
+      inputsAnalyzed: [`text(${text.length} chars, ${lines.length} lines)`, `taint-sinks(${taintSinks.length})`],
+      checksExecuted: SINK_NAMES.length + ALLOC_FNS.length + PRINTF_FNS.length,
+      decisionRule:
+        'Evaluates [-3,+1] line bounds guards (sizeof/strnlen/strlcpy), non-literal printf formats, alloc multiplication wraparound, and unsanitized taint reachability.',
+    },
+  };
 }

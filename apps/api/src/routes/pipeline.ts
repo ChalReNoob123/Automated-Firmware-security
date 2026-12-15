@@ -10,8 +10,10 @@ import {
   runPipeline,
   type CryptoAuditReport,
   type KernelAuditReport,
+  type ProcessMetadata,
   type RunMetrics,
   type SymbolicAnalysisResult,
+  type ZeroDayHeuristicReport,
 } from '@sentinelforge/workers';
 import { calibrateFirmwareThreatSummary, type ExecutiveThreatSummary } from '../services/threatCorrelation.js';
 
@@ -57,10 +59,13 @@ type QueuedRun = {
       attackSurfaceScore: number;
       exploitMitigationPosture: string;
       recommendations: string[];
+      process?: ProcessMetadata;
     };
     symbolic?: SymbolicAnalysisResult;
     crypto?: CryptoAuditReport;
     kernel?: KernelAuditReport;
+    zeroDayHeuristics?: ZeroDayHeuristicReport;
+    processTrace?: ProcessMetadata[];
     executiveSummary?: ExecutiveThreatSummary;
     sha256?: string;
   };
@@ -137,6 +142,16 @@ async function executeQueuedDemo(org: string, run: QueuedRun) {
       stageStatus: state.stages,
       metrics: state.metrics,
       findingsCount: state.consensus.length,
+      firmwareSha256: state.firmware.sha256,
+      artifacts: {
+        ...(state.artifacts.intel ? { intel: state.artifacts.intel } : {}),
+        ...(state.artifacts.symbolic ? { symbolic: state.artifacts.symbolic } : {}),
+        ...(state.artifacts.crypto ? { crypto: state.artifacts.crypto } : {}),
+        ...(state.artifacts.kernel ? { kernel: state.artifacts.kernel } : {}),
+        ...(state.artifacts.zeroDayHeuristics ? { zeroDayHeuristics: state.artifacts.zeroDayHeuristics } : {}),
+        ...(state.artifacts.processTrace ? { processTrace: state.artifacts.processTrace } : {}),
+        sha256: state.firmware.sha256,
+      },
     };
     await putRun(org, run.runId, done);
     rememberMetric(org, run.runId, state.metrics);
@@ -235,6 +250,8 @@ async function executeQueuedUpload(org: string, run: QueuedRun, data: Uint8Array
         ...(state.artifacts.symbolic ? { symbolic: state.artifacts.symbolic } : {}),
         ...(state.artifacts.crypto ? { crypto: state.artifacts.crypto } : {}),
         ...(state.artifacts.kernel ? { kernel: state.artifacts.kernel } : {}),
+        ...(state.artifacts.zeroDayHeuristics ? { zeroDayHeuristics: state.artifacts.zeroDayHeuristics } : {}),
+        ...(state.artifacts.processTrace ? { processTrace: state.artifacts.processTrace } : {}),
         executiveSummary: calibrateFirmwareThreatSummary({
           consensus: state.consensus,
           symbolic: state.artifacts.symbolic,

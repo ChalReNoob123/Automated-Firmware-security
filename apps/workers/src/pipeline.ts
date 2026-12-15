@@ -6,10 +6,11 @@ import { randomUUID } from 'node:crypto';
 import { publish } from './bus.js';
 import { acquire, type FirmwareRecord } from './stages/acquisition.js';
 import { planUnpack } from './stages/unpack.js';
-import { scanSecrets, scanSinks } from './stages/static.js';
+import { describeStaticProcess, scanSecrets, scanSinks } from './stages/static.js';
 import { buildSbom, buildVex, enrichSbomFromStrings, type Stage4Result } from './stages/sbom.js';
 import { analyzeBinaryIntelligence, type BinaryIntelProfile } from './stages/binaryIntel.js';
 import { verifySymbolicConstraints, type SymbolicAnalysisResult } from './stages/symbolic.js';
+import { analyzeZeroDayHeuristics, type ProcessMetadata, type ZeroDayHeuristicReport } from './stages/zeroDayHeuristic.js';
 import { auditFirmwareCrypto, type CryptoAuditReport } from './stages/cryptoAudit.js';
 import { auditKernelAndServices, type KernelAuditReport } from './stages/kernelAudit.js';
 import { verifyRootOfTrust, type RoTEvidence, type RoTReport } from './stages/rootOfTrust.js';
@@ -73,6 +74,8 @@ export type RunState = {
     symbolic?: SymbolicAnalysisResult;
     crypto?: CryptoAuditReport;
     kernel?: KernelAuditReport;
+    zeroDayHeuristics?: ZeroDayHeuristicReport;
+    processTrace?: ProcessMetadata[];
     binary?: {
       elf?: ElfInfo | { valid: false; reason: string };
       hardening?: ElfHardening | null;
@@ -374,6 +377,36 @@ export async function runPipeline(
     state.artifacts.symbolic = verifySymbolicConstraints(intelText, state.taintPaths);
     state.artifacts.crypto = auditFirmwareCrypto(intelText);
     state.artifacts.kernel = auditKernelAndServices(intelText);
+    state.artifacts.zeroDayHeuristics = analyzeZeroDayHeuristics({ text: intelText, binary: raw });
+
+    const trace: ProcessMetadata[] = [
+      {
+        stage: 'acquisition',
+        algorithm: 'SHA-256 firmware hashing & metadata indexing',
+        inputsAnalyzed: [`raw(${raw.length} bytes)`],
+        checksExecuted: 1,
+        decisionRule: 'Computes deterministic SHA-256 digest and binds firmware version/org metadata.',
+      },
+      {
+        stage: 'unpack',
+        algorithm: 'Container signature carving, ELF header/hardening parser & Shannon entropy profiler',
+        inputsAnalyzed: [`raw(${raw.length} bytes)`],
+        checksExecuted: 4,
+        decisionRule: 'Identifies embedded containers/gzip members, inspects ELF PIE/NX/RELRO, and flags high-entropy packing.',
+      },
+      describeStaticProcess(metrics.staticTextBytes),
+      {
+        stage: 'sbom',
+        algorithm: 'CycloneDX 1.5 SBOM & VEX builder from strings and container hits',
+        inputsAnalyzed: [`components(${state.artifacts.sbom?.components.length ?? 0})`],
+        checksExecuted: 1,
+        decisionRule: 'Infers embedded libraries and versions from carved binary banners.',
+      },
+    ];
+    if (state.artifacts.intel?.process) trace.push(state.artifacts.intel.process);
+    if (state.artifacts.symbolic?.process) trace.push(state.artifacts.symbolic.process);
+    if (state.artifacts.zeroDayHeuristics?.process) trace.push(state.artifacts.zeroDayHeuristics.process);
+    state.artifacts.processTrace = trace;
 
     // hand-off (Module 7+ owns graph/report — pipeline just sequences them per spec §5)
     state.handoff =
