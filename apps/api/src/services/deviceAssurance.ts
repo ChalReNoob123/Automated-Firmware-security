@@ -109,7 +109,7 @@ const EMBEDDED_SBOM_ADVISORIES: CveAdvisory[] = [
 
 type PrecedentRule = {
   key: string;
-  match: RegExp | ((s: string) => boolean);
+  matchesSignal: (s: string) => boolean;
   cveId: string;
   cwe: string;
   cvss: number;
@@ -139,7 +139,7 @@ function hasAllocMultiplyCall(text: string): boolean {
 const PRECEDENT_RULES: PrecedentRule[] = [
   {
     key: 'stack-overflow',
-    match: /strcpy|memcpy|tlv|stack[-_ ]overflow|cwe-119|cwe-120|bounds|overflow/i,
+    matchesSignal: (s: string) => /strcpy|memcpy|tlv|stack[-_ ]overflow|cwe-119|cwe-120|bounds|overflow/i.test(s),
     cveId: 'CVE-2020-11896',
     cwe: 'CWE-120',
     cvss: 9.1,
@@ -153,7 +153,7 @@ const PRECEDENT_RULES: PrecedentRule[] = [
   },
   {
     key: 'format-string',
-    match: /format[-_ ]string|%n\b|fmt_arg|cwe-134|sprintf\s*\(\s*[a-z_]/i,
+    matchesSignal: (s: string) => /format[-_ ]string|%n\b|fmt_arg|cwe-134|sprintf\s*\(\s*[a-z_]/i.test(s),
     cveId: 'CVE-2022-27943',
     cwe: 'CWE-134',
     cvss: 8.1,
@@ -167,7 +167,7 @@ const PRECEDENT_RULES: PrecedentRule[] = [
   },
   {
     key: 'heap-uaf',
-    match: /heap[-_ ]uaf|use[-_ ]after[-_ ]free|talloc_freed|ipc_session_free|cwe-416/i,
+    matchesSignal: (s: string) => /heap[-_ ]uaf|use[-_ ]after[-_ ]free|talloc_freed|ipc_session_free|cwe-416/i.test(s),
     cveId: 'CVE-2021-31572',
     cwe: 'CWE-416',
     cvss: 9.0,
@@ -181,7 +181,7 @@ const PRECEDENT_RULES: PrecedentRule[] = [
   },
   {
     key: 'ble-gatt-bypass',
-    match: (s: string) => /gatt|pre[-_ ]pairing|sweyntooth|auth[-_ ]bypass/i.test(s) || (/\bble\b/i.test(s) && /\bbypass\b/i.test(s)),
+    matchesSignal: (s: string) => /gatt|pre[-_ ]pairing|sweyntooth|auth[-_ ]bypass/i.test(s) || (/\bble\b/i.test(s) && /\bbypass\b/i.test(s)),
     cveId: 'CVE-2019-16336',
     cwe: 'CWE-287',
     cvss: 8.6,
@@ -195,7 +195,7 @@ const PRECEDENT_RULES: PrecedentRule[] = [
   },
   {
     key: 'mqtt-cmd-inject',
-    match: /mqtt|system\(|popen\(|shell[-_ ]inject|cwe-78|command[-_ ]injection/i,
+    matchesSignal: (s: string) => /mqtt|system\(|popen\(|shell[-_ ]inject|cwe-78|command[-_ ]injection/i.test(s),
     cveId: 'CVE-2021-34432',
     cwe: 'CWE-78',
     cvss: 8.8,
@@ -209,7 +209,7 @@ const PRECEDENT_RULES: PrecedentRule[] = [
   },
   {
     key: 'hardcoded-secret',
-    match: /hardcoded|secret|aws|priv_key|cwe-798|md5|rc4|cleartext/i,
+    matchesSignal: (s: string) => /hardcoded|secret|aws|priv_key|cwe-798|md5|rc4|cleartext/i.test(s),
     cveId: 'CVE-2021-31920',
     cwe: 'CWE-798',
     cvss: 8.4,
@@ -223,7 +223,7 @@ const PRECEDENT_RULES: PrecedentRule[] = [
   },
   {
     key: 'debug-port',
-    match: /telnet|5555|adb|uart|jtag|swd|debug[-_ ]interface|root shell/i,
+    matchesSignal: (s: string) => /telnet|5555|adb|uart|jtag|swd|debug[-_ ]interface|root shell/i.test(s),
     cveId: 'CVE-2019-13103',
     cwe: 'CWE-1258',
     cvss: 8.2,
@@ -237,7 +237,7 @@ const PRECEDENT_RULES: PrecedentRule[] = [
   },
   {
     key: 'ota-downgrade',
-    match: /downgrade|rollback|ota offer|anti-rollback|cwe-494/i,
+    matchesSignal: (s: string) => /downgrade|rollback|ota offer|anti-rollback|cwe-494/i.test(s),
     cveId: 'CVE-2020-12844',
     cwe: 'CWE-494',
     cvss: 8.5,
@@ -251,7 +251,7 @@ const PRECEDENT_RULES: PrecedentRule[] = [
   },
   {
     key: 'elf-hardening',
-    match: /no-pie|nx|relro|canary|packed|entropy/i,
+    matchesSignal: (s: string) => /no-pie|nx|relro|canary|packed|entropy/i.test(s),
     cveId: 'CVE-2022-3602',
     cwe: 'CWE-693',
     cvss: 7.8,
@@ -265,7 +265,7 @@ const PRECEDENT_RULES: PrecedentRule[] = [
   },
   {
     key: 'alloc-int-wrap',
-    match: (s: string) => /\b(?:cwe-190|integer[-_ ]overflow)\b/i.test(s) || hasAllocMultiplyCall(s),
+    matchesSignal: (s: string) => /\b(?:cwe-190|integer[-_ ]overflow)\b/i.test(s) || hasAllocMultiplyCall(s),
     cveId: 'CVE-2021-31571',
     cwe: 'CWE-190',
     cvss: 8.7,
@@ -279,7 +279,7 @@ const PRECEDENT_RULES: PrecedentRule[] = [
   },
   {
     key: 'path-traversal',
-    match: /\.\.[\\/]|zip[-_ ]slip|traversal|cgi_param|chmod\s+777|cwe-22/i,
+    matchesSignal: (s: string) => /\.\.[\\/]|zip[-_ ]slip|traversal|cgi_param|chmod\s+777|cwe-22/i.test(s),
     cveId: 'CVE-2018-1002105',
     cwe: 'CWE-22',
     cvss: 8.3,
@@ -305,7 +305,7 @@ export function explainZeroDayVector(input: {
     if (r.cveId.toLowerCase() === (input.cveId ?? '').toLowerCase() || r.cwe.toLowerCase() === (input.cwe ?? '').toLowerCase()) {
       return true;
     }
-    return typeof r.match === 'function' ? r.match(haystack) : r.match.test(haystack);
+    return r.matchesSignal(haystack);
   });
   if (matched) {
     return {
@@ -361,8 +361,7 @@ export function correlateCveSignals(input: {
   // 2. Confirmed Zero-Day class matches via observed test / attack / fuzzer signals
   const signalBlob = input.signalsText ?? '';
   for (const rule of PRECEDENT_RULES) {
-    const isHit = typeof rule.match === 'function' ? rule.match(signalBlob) : rule.match.test(signalBlob);
-    if (isHit) {
+    if (rule.matchesSignal(signalBlob)) {
       const key = `prec:${rule.cveId}`;
       if (!seen.has(key)) {
         seen.set(key, {
