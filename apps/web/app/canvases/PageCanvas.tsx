@@ -15,7 +15,6 @@ export type CanvasTheme =
   | 'emulator-twin'
   | 'lab-bench'
   | 'finding-evidence'
-  | 'xr-spatial'
   | 'audit-network'
   | 'intake-binary'
   | 'telemetry-siem';
@@ -33,7 +32,6 @@ const PALETTES: Record<CanvasTheme, { c1: string; c2: string; c3: string; mode: 
   'emulator-twin': { c1: '#22d3ee', c2: '#34d399', c3: '#020617', mode: 'grid' },
   'lab-bench': { c1: '#f59e0b', c2: '#22d3ee', c3: '#020617', mode: 'orbital' },
   'finding-evidence': { c1: '#f43f5e', c2: '#22d3ee', c3: '#020617', mode: 'sweep' },
-  'xr-spatial': { c1: '#22d3ee', c2: '#c084fc', c3: '#020617', mode: 'orbital' },
   'audit-network': { c1: '#34d399', c2: '#38bdf8', c3: '#020617', mode: 'sweep' },
   'intake-binary': { c1: '#38bdf8', c2: '#22d3ee', c3: '#020617', mode: 'grid' },
   'telemetry-siem': { c1: '#f43f5e', c2: '#22d3ee', c3: '#040816', mode: 'pulse' },

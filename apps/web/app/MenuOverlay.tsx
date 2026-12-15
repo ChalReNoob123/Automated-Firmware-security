@@ -14,7 +14,6 @@ const LINKS: [string, string, string][] = [
   ['Dashboard', '/dashboard', 'Fleet posture & throughput'],
   ['Firmware Intake', '/intake', 'Upload & dissect binaries'],
   ['SIEM & Watchdog', '/telemetry', 'Hash-chain alerts & health'],
-  ['XR Blocks', '/xr', 'Spatial 3D & WebXR workspace'],
   ['Devices', '/devices', 'Auto-detected, then attested'],
   ['Device Lab', '/lab', 'Bench hardware & ADB'],
   ['Emulator', '/emulator', 'Boot · break · replay'],

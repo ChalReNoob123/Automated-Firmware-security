@@ -2,6 +2,8 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Card, Badge, Empty, glassGlow } from '../components/ui';
+import ProcessBanner from '../components/ProcessBanner';
+import CveVerifyPanel from '../components/CveVerifyPanel';
 import { apiFetch, getAccess } from '../lib/auth';
 import { AttestField, SessionChip } from '../components/Gate';
 
@@ -177,6 +179,22 @@ export default function RadarClient() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <ProcessBanner
+        moduleTag="N-DAY CVE RADAR & PATCH PROOF"
+        title="Live NVD 2.0 Advisory Polling, Online Verification & Patch Diff Proof"
+        summary="Polls NVD 2.0 advisories against firmware SBOMs, checks any individual CVE/CVSS ID online to separate known disclosures from novel zero-days, and verifies binary patches remove sinks without introducing backdoors."
+        engines={['NVD 2.0 + CIRCL', 'SBOM Version Match', 'Binary Diff Proof', 'OTA Signature Guard']}
+        steps={[
+          { label: 'Poll or Verify', detail: 'Match fresh NVD 2.0 feeds against SBOM packages or verify single CVE IDs live.' },
+          { label: 'Zero-Day Fallback', detail: 'If a CVE does not exist online, inspects CWE mechanics and remediation controls.' },
+          { label: 'Patch Diff', detail: 'Compare original vs patched firmware to prove unsafe sinks were eliminated cleanly.' },
+          { label: 'Signed Manifest', detail: 'Validate Ed25519/anti-rollback envelope integrity on OTA update bundles.' },
+        ]}
+      />
+      <CveVerifyPanel
+        defaultCve="CVE-2023-0286"
+        title="LIVE INTERNET CVE / CVSS CHECKER + ZERO-DAY MECHANICS"
+      />
       <motion.div initial={false} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6 }}>
         <Card style={{ marginTop: 0 }}>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 6 }}>

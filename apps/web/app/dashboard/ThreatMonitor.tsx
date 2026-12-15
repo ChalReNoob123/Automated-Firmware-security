@@ -144,7 +144,7 @@ export default function ThreatMonitor() {
           <span style={{ fontSize: 13, color: '#fecdd3', flex: 1 }}>
             {criticals.length} elevated threat/anomaly event(s) in active SIEM window — latest: <code>{criticals[0].event}</code>
           </span>
-          <a href="/xr" className="sf-btn" style={{ fontSize: 11 }}>Inspect in XR Blocks</a>
+          <a href="/attacks" className="sf-btn" style={{ fontSize: 11 }}>Investigate in Attack Sim →</a>
         </motion.div>
       )}
 

@@ -49,10 +49,6 @@ export function FindingCanvas() {
   return <PageCanvas theme="finding-evidence" opacity={0.56} />;
 }
 
-export function XrCanvas() {
-  return <PageCanvas theme="xr-spatial" opacity={0.6} />;
-}
-
 export function AuditCanvas() {
   return <PageCanvas theme="audit-network" opacity={0.56} />;
 }

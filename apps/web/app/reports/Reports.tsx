@@ -2,6 +2,8 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Badge, Card, Code, Empty, glassGlow } from '../components/ui';
+import ProcessBanner from '../components/ProcessBanner';
+import CveVerifyPanel from '../components/CveVerifyPanel';
 import { apiFetch, getAccess } from '../lib/auth';
 import { priority } from '../lib/scoring';
 import { fmtUtcDateTime } from '../lib/time';
@@ -42,6 +44,12 @@ type CveConfirmationRow = {
   title: string;
   verificationTest: string;
   summary: string;
+  exploitationMechanics?: string;
+  remediation?: string;
+  existsOnInternet?: boolean | null;
+  verificationSource?: string;
+  publishedScore?: number | null;
+  publishedVector?: string | null;
   linkedFindingIds: string[];
   linkedTestIds: string[];
 };
@@ -125,12 +133,15 @@ function toMarkdown(
   ];
 
   if (cves.length > 0) {
-    lines.push('## Confirmed CVEs & Zero-Day Benchmarks', '| CVE | CWE | Classification | CVSS | Verified By | Finding / Class |', '|---|---|---|---|---|---|');
+    lines.push('## Confirmed CVEs & Zero-Day Benchmarks', '| CVE | CWE | Internet Check | Classification | CVSS | Verified By | Finding / Class |', '|---|---|---|---|---|---|---|');
     for (const c of cves) {
       const kind = c.matchKind === 'sbom-direct' ? 'N-Day SBOM Match' : 'Zero-Day (CWE Precedent)';
+      const inet = c.existsOnInternet === true ? `Verified (${c.verificationSource ?? 'live'})` : c.existsOnInternet === false ? 'Not in NVD (Novel 0-Day)' : 'Cached/Offline';
       lines.push(
-        `| ${escapeMdCell(c.cveId)} | ${escapeMdCell(c.cwe)} | ${kind} | ${c.cvss} | ${escapeMdCell(c.verificationTest)} | ${escapeMdCell(c.title)} |`,
+        `| ${escapeMdCell(c.cveId)} | ${escapeMdCell(c.cwe)} | ${inet} | ${kind} | ${c.publishedScore ?? c.cvss} | ${escapeMdCell(c.verificationTest)} | ${escapeMdCell(c.title)} |`,
       );
+      if (c.exploitationMechanics) lines.push(`> **Exploitation Mechanics:** ${c.exploitationMechanics.replace(/\r?\n/g, ' ')}`);
+      if (c.remediation) lines.push(`> **Remediation:** ${c.remediation.replace(/\r?\n/g, ' ')}`);
     }
     lines.push('');
   }
@@ -253,6 +264,18 @@ export default function Reports() {
 
   return (
     <motion.div initial={false} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45 }}>
+      <ProcessBanner
+        moduleTag="ASSURANCE & CVE REPORT ENGINE"
+        title="Live Internet CVE Verification, Zero-Day Evidence & Audit Exports"
+        summary="Aggregates every finding, firmware SBOM banner match, attack-simulator kill chain, emulator fuzz crash, and device lab probe into one tamper-evident compliance dossier checked online against NVD 2.0 & CIRCL."
+        engines={['NVD 2.0 + CIRCL Live', 'CycloneDX VEX 1.5', 'SIEM Hash Chain', 'Markdown / PDF']}
+        steps={[
+          { label: 'Device Aggregation', detail: 'Scopes findings, linked firmware artifacts, and attack/fuzz sessions to one device or full fleet.' },
+          { label: 'Internet CVE Check', detail: 'Confirms whether generated CVE/CVSS IDs exist in NVD 2.0 / CIRCL or are novel zero-days.' },
+          { label: 'Threat & Remediation', detail: 'Provides exact CWE exploitation mechanics and compile/protocol patches for every issue.' },
+          { label: 'Portable Export', detail: 'Outputs CycloneDX VEX 1.5, Enterprise Audit Markdown, full JSON dossiers, or print-ready PDFs.' },
+        ]}
+      />
       <Card style={{ marginTop: 0 }}>
         {signedIn === false ? (
           <div style={{ textAlign: 'center' }}>
@@ -399,11 +422,23 @@ export default function Reports() {
                         <Badge tone={c.confirmedZeroDay ? 'amber' : 'rose'}>
                           {c.confirmedZeroDay ? 'ZERO-DAY PRECEDENT' : 'N-DAY SBOM'}
                         </Badge>
-                        <span style={{ marginLeft: 'auto', fontSize: 11, color: '#fda4af', fontWeight: 700 }}>CVSS {c.cvss}</span>
+                        {c.existsOnInternet === true && <Badge tone="green">NVD ONLINE ✓</Badge>}
+                        {c.existsOnInternet === false && <Badge tone="rose">NOT IN NVD · NOVEL 0-DAY</Badge>}
+                        <span style={{ marginLeft: 'auto', fontSize: 11, color: '#fda4af', fontWeight: 700 }}>CVSS {c.publishedScore ?? c.cvss}</span>
                       </div>
                       <strong style={{ color: '#f8fafc', fontSize: 12.5 }}>{c.title}</strong>
                       <div style={{ fontSize: 11, color: '#67e8f9', marginTop: 3 }}>Verified by: {c.verificationTest}</div>
                       <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 4, lineHeight: 1.45 }}>{c.summary}</div>
+                      {c.exploitationMechanics && (
+                        <div style={{ fontSize: 11.5, color: '#fda4af', marginTop: 4, lineHeight: 1.45 }}>
+                          <b>How Exploited:</b> {c.exploitationMechanics}
+                        </div>
+                      )}
+                      {c.remediation && (
+                        <div style={{ fontSize: 11.5, color: '#6ee7b7', marginTop: 3, lineHeight: 1.45 }}>
+                          <b>Remediation:</b> {c.remediation}
+                        </div>
+                      )}
                       <div style={{ fontSize: 10.5, color: '#64748b', marginTop: 5 }}>
                         Linked: {c.linkedFindingIds.length} finding(s) · {c.linkedTestIds.length} test/attack run(s)
                       </div>
@@ -458,6 +493,12 @@ export default function Reports() {
                 </div>
               )}
             </div>
+
+            {/* Interactive On-Demand Internet CVE & CVSS Verifier */}
+            <CveVerifyPanel
+              suggestedCves={cves.map((c) => ({ cveId: c.cveId, cwe: c.cwe, cvss: c.publishedScore ?? c.cvss }))}
+              title="VERIFY ANY CVE / ZERO-DAY FINDING ONLINE (NVD 2.0 + CIRCL)"
+            />
 
             {/* Section 3: Findings Queue */}
             <h3 style={{ margin: '0 0 8px', fontSize: 13.5, letterSpacing: 1.4, color: '#e2e8f0' }}>

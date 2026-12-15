@@ -522,7 +522,7 @@ export default function Dashboard() {
               <a className="sf-btn sf-btn-accent" style={{ fontSize: 12, padding: '6px 12px' }} href="/intake">Firmware Intake →</a>
               <a className="sf-btn" style={{ fontSize: 12, padding: '6px 12px' }} href="/telemetry">SIEM &amp; Watchdog →</a>
               <a className="sf-btn" style={{ fontSize: 12, padding: '6px 12px' }} href="/lab">Device Lab →</a>
-              <a className="sf-btn" style={{ fontSize: 12, padding: '6px 12px' }} href="/xr">XR Blocks →</a>
+              <a className="sf-btn sf-btn-accent" style={{ fontSize: 12, padding: '6px 12px' }} href="/attacks">Attack Sim →</a>
             </div>
           </div>
           {signedIn && findings.length === 0 && !err && (
@@ -533,7 +533,7 @@ export default function Dashboard() {
               />
               <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 12, flexWrap: 'wrap' }}>
                 <a className="sf-btn sf-btn-accent" href="/devices">Register &amp; Attest Device</a>
-                <a className="sf-btn" href="/xr">Open XR Blocks</a>
+                <a className="sf-btn" href="/lab">Open Device Lab</a>
               </div>
             </Card>
           )}

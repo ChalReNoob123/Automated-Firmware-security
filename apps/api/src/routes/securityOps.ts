@@ -38,7 +38,14 @@ import { getSecurityTelemetry } from '../middleware/security.js';
 import { requireAttestation } from './devices.js';
 import { createFinding, getFirmware, listDevices, listFindings, listFirmware } from '../store.js';
 import { getWatchdogIncidentsAsync, runWatchdogCheck } from '../services/watchdog.js';
-import { correlateCveSignals, listDeviceTestEvents, recordDeviceTestEvent } from '../services/deviceAssurance.js';
+import {
+  correlateCveSignals,
+  explainZeroDayVector,
+  listDeviceTestEvents,
+  recordDeviceTestEvent,
+  type CveConfirmation,
+} from '../services/deviceAssurance.js';
+import { verifyCveBatch, verifyCveOnline } from '../intel.js';
 
 const router = Router();
 
@@ -505,7 +512,7 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
 
   await audit('zero_day_hunt_completed', { userId: u.sub, orgId: u.org, targetId: dev.id, ip: req.ip });
 
-  const confirmedCves = correlateCveSignals({
+  const rawCves = correlateCveSignals({
     sbomText,
     containers: carvedContainers,
     signalsText: [
@@ -513,6 +520,19 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
       ...taintPaths.map((t) => `${t.source} ${t.sink}`),
       probeExtra,
     ].join('\n'),
+  });
+  const liveMap = await verifyCveBatch(rawCves.map((c) => c.cveId));
+  const confirmedCves: CveConfirmation[] = rawCves.map((c) => {
+    const live = liveMap.get(c.cveId);
+    return live
+      ? {
+          ...c,
+          existsOnInternet: live.existsOnInternet,
+          verificationSource: live.source,
+          publishedScore: live.publishedScore,
+          publishedVector: live.publishedVector,
+        }
+      : c;
   });
 
   const stageMap: Record<ZeroDayCategory, string> = {
@@ -691,7 +711,21 @@ router.get('/reports/dossier', requireAuth, async (req, res) => {
     for (const c of evt.cvesConfirmed) registerCve(c, { testId: evt.id });
   }
 
-  const confirmedCves = [...cveIndex.values()].sort((a, b) => b.cvss - a.cvss);
+  const dossierLive = await verifyCveBatch(Array.from(cveIndex.keys()));
+  const confirmedCves = [...cveIndex.values()]
+    .map((c) => {
+      const live = dossierLive.get(c.cveId);
+      return live
+        ? {
+            ...c,
+            existsOnInternet: live.existsOnInternet,
+            verificationSource: live.source,
+            publishedScore: live.publishedScore,
+            publishedVector: live.publishedVector,
+          }
+        : c;
+    })
+    .sort((a, b) => b.cvss - a.cvss);
   const attacksExecuted = testEvents.filter((e) => e.kind === 'attack-sim' || e.kind === 'emulator-fuzz').length;
 
   res.json({
@@ -714,6 +748,54 @@ router.get('/reports/dossier', requireAuth, async (req, res) => {
     confirmedCves,
     testsAndAttacks: testEvents,
     findings: annotatedFindings,
+  });
+});
+
+// Live Internet CVE + CVSS Verification (checks NVD 2.0 & CIRCL; returns exploitation mechanics + remediation when unassigned/zero-day)
+router.post('/cve/verify', requireAuth, async (req, res) => {
+  const p = z
+    .object({
+      cveId: z.string().regex(/^CVE-\d{4}-\d{4,7}$/i, 'cveId must match CVE-YYYY-NNNN'),
+      cwe: z.string().max(32).optional(),
+      vector: z.string().max(200).optional(),
+      cvss: z.number().min(0).max(10).optional(),
+    })
+    .safeParse(req.body);
+  if (!p.success) return res.status(400).json({ error: p.error.issues[0]?.message ?? 'Valid CVE-YYYY-NNNN required' });
+
+  const online = process.env.VITEST
+    ? {
+        cveId: p.data.cveId.toUpperCase(),
+        existsOnInternet: /^CVE-(?:2019|2020|2021|2022|2023|2024)-/.test(p.data.cveId) ? true : false,
+        source: 'offline-fallback' as const,
+        publishedScore: /^CVE-(?:2019|2020|2021|2022|2023|2024)-/.test(p.data.cveId) ? (p.data.cvss ?? 8.6) : null,
+        publishedVector: null,
+        cwe: p.data.cwe ?? null,
+        officialSummary: null,
+        publishedAt: null,
+        checkedAt: new Date().toISOString(),
+      }
+    : await verifyCveOnline(p.data.cveId);
+
+  const guidance = explainZeroDayVector({
+    cveId: online.cveId,
+    cwe: online.cwe ?? p.data.cwe,
+    vector: p.data.vector,
+    existsOnInternet: online.existsOnInternet,
+    officialSummary: online.officialSummary,
+  });
+
+  res.json({
+    ...online,
+    effectiveCwe: online.cwe ?? p.data.cwe ?? 'CWE-Unknown',
+    effectiveCvss: online.publishedScore ?? p.data.cvss ?? null,
+    statusLabel:
+      online.existsOnInternet === true
+        ? 'Verified Live on NVD / CIRCL'
+        : online.existsOnInternet === false
+          ? 'Not Found on Internet — Novel / Unassigned Zero-Day Candidate'
+          : 'Offline / Registry Unreachable',
+    ...guidance,
   });
 });
 

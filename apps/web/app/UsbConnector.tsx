@@ -1,6 +1,8 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { Card, Badge, Empty, Code, glassGlow } from './components/ui';
+import ProcessBanner from './components/ProcessBanner';
+import CveVerifyPanel from './components/CveVerifyPanel';
 import { apiFetch, getAccess } from './lib/auth';
 import { fmtUtcDate } from './lib/time';
 
@@ -512,7 +514,20 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
   }
 
   return (
-    <Card>
+    <>
+      <ProcessBanner
+        moduleTag="HARDWARE & FLEET DISCOVERY"
+        title="USB + Wireless Onboarding, Owner Attestation & Fleet Sweep"
+        summary="Enumerates physical USB descriptors, host PnP bridges, Wi-Fi interfaces, and Web Bluetooth/BLE GATT links, binds hardware to uploaded firmware images, and sweeps the entire fleet for zero-day and known CVEs."
+        engines={['WebUSB + BLE', 'Chipset ID', 'Attestation Gate', 'Fleet Zero-Day']}
+        steps={[
+          { label: 'Bus Discovery', detail: 'Reads WebUSB descriptors, host USB trees, and WLAN/BLE radios concurrently.' },
+          { label: 'Scope Attestation', detail: 'Mints an org-isolated attestation token granting authorized test & fuzz access.' },
+          { label: 'Chipset Heuristic', detail: 'Flags ADB ports, Qualcomm EDL, SWD/JTAG probes, and UART serial exposed bridges.' },
+          { label: 'Sweep & Verify', detail: 'Hunts N-day SBOM + zero-day flaws across devices and verifies CVEs live online.' },
+        ]}
+      />
+      <Card>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         <Badge tone={device ? 'green' : 'gray'}>{device ? `${device.transport.toUpperCase()} SELECTED` : 'READY TO PAIR'}</Badge>
         {supported ? (
@@ -823,6 +838,11 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
       )}
       {err && <p style={{ color: '#f87171', fontSize: 13 }}>{err}</p>}
       {done && <p style={{ color: '#6ee7b7', fontSize: 13 }}>{done}</p>}
+      <CveVerifyPanel
+        suggestedCves={Object.values(huntResults).flatMap((h) => h.confirmedCves ?? []).slice(0, 6)}
+        title="CHECK DEVICE CVE / ZERO-DAY FINDINGS ON THE INTERNET"
+      />
     </Card>
+    </>
   );
 }

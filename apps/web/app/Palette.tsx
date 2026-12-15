@@ -14,7 +14,6 @@ const ITEMS: Item[] = [
   { eyebrow: 'PAGES', label: 'Dashboard', hint: 'Fleet posture & throughput', href: '/dashboard' },
   { eyebrow: 'PAGES', label: 'Firmware Intake', hint: 'Upload binaries, SBOM & ELF analysis', href: '/intake' },
   { eyebrow: 'PAGES', label: 'SIEM & Watchdog', hint: 'Real-time threat stream & diagnostics', href: '/telemetry' },
-  { eyebrow: 'PAGES', label: 'XR Blocks', hint: 'Spatial 3D & WebXR fleet workspace', href: '/xr' },
   { eyebrow: 'PAGES', label: 'Devices', hint: 'Connect real hardware', href: '/devices' },
   { eyebrow: 'PAGES', label: 'Device Lab', hint: 'Virtual bench hardware & ADB', href: '/lab' },
   { eyebrow: 'PAGES', label: 'Emulator', hint: 'Boot. Break. Replay.', href: '/emulator' },

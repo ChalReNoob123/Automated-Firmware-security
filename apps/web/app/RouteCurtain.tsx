@@ -12,12 +12,12 @@ import { usePathname, useRouter } from 'next/navigation';
 // usual escape hatches respected (modifier keys, new tabs, external links).
 // Reduced motion: the curtain never mounts and clicks pass through untouched.
 
-const COVER_MS = 120;
-const SETTLE_MS = 60;
-const REVEAL_MS = 380;
-const SAFETY_MS = 850; // guarantees the curtain never blocks/stalls a transition
+const COVER_MS = 95;
+const SETTLE_MS = 40;
+const REVEAL_MS = 300;
+const SAFETY_MS = 700; // guarantees the curtain never blocks/stalls a transition
 
-const ROUTE_ORDER = ['/', '/dashboard', '/intake', '/telemetry', '/xr', '/devices', '/lab', '/emulator', '/attacks', '/audit', '/radar', '/reports', '/copilot', '/account'];
+const ROUTE_ORDER = ['/', '/dashboard', '/intake', '/telemetry', '/devices', '/lab', '/emulator', '/attacks', '/audit', '/radar', '/reports', '/copilot', '/account'];
 
 function normalizePath(href: string): string {
   const base = href.split(/[?#]/)[0] || '/';

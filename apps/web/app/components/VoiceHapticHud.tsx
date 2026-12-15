@@ -14,9 +14,7 @@ type SpeechRec = {
   stop: () => void;
 };
 
-// Hands-free Voice Navigation + Haptic Feedback HUD.
-// Uses native Web Speech API (when browser-supported) and dispatches custom
-// `sf-xr-command` events to the XR Blocks spatial workspace.
+// Hands-free Voice Navigation + Haptic Feedback HUD using native Web Speech API.
 export default function VoiceHapticHud() {
   const router = useRouter();
   const [listening, setListening] = useState(false);
@@ -65,13 +63,8 @@ export default function VoiceHapticHud() {
         return;
       }
       triggerHaptic('success');
-      if (action.kind === 'navigate') {
-        setStatus(`Voice → ${action.label}`);
-        router.push(action.path);
-      } else {
-        setStatus(`XR cmd → ${action.command}`);
-        window.dispatchEvent(new CustomEvent('sf-xr-command', { detail: action.command }));
-      }
+      setStatus(`Voice → ${action.label}`);
+      router.push(action.path);
     };
     rec.onerror = () => setListening(false);
     rec.onend = () => setListening(false);
@@ -79,7 +72,7 @@ export default function VoiceHapticHud() {
     try {
       rec.start();
       setListening(true);
-      setStatus('Listening… ("open xr blocks", "go to dashboard")');
+      setStatus('Listening… ("go to dashboard", "open attacks")');
     } catch {
       setListening(false);
       setStatus('Voice unavailable or permission denied');

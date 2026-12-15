@@ -11,6 +11,166 @@ export function feedStatus(): FeedStatus {
   return { ...status };
 }
 
+export type CveInternetCheck = {
+  cveId: string;
+  existsOnInternet: boolean | null; // true = confirmed in NVD/CIRCL, false = unpublished / zero-day candidate, null = network unavailable
+  source: 'nvd-live' | 'circl-live' | 'cache' | 'offline-fallback';
+  publishedScore: number | null;
+  publishedVector: string | null;
+  cwe: string | null;
+  officialSummary: string | null;
+  publishedAt: string | null;
+  checkedAt: string;
+};
+
+const CVE_ID_RE = /^CVE-\d{4}-\d{4,7}$/i;
+const cveCache = new Map<string, { val: CveInternetCheck; expiresAt: number }>();
+
+export async function verifyCveOnline(rawCveId: string): Promise<CveInternetCheck> {
+  const cveId = rawCveId.trim().toUpperCase();
+  if (!CVE_ID_RE.test(cveId)) {
+    throw new Error('cveId must match CVE-YYYY-NNNN');
+  }
+
+  const now = Date.now();
+  const cached = cveCache.get(cveId);
+  if (cached && cached.expiresAt > now) {
+    return { ...cached.val, source: 'cache' };
+  }
+  if (cveCache.size > 500) cveCache.clear();
+
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (process.env.NVD_API_KEY) headers.apiKey = process.env.NVD_API_KEY;
+
+  let nvdSawZero = false;
+  try {
+    const nvdUrl = `https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=${encodeURIComponent(cveId)}`;
+    const r = await fetch(nvdUrl, { headers, signal: AbortSignal.timeout(4500), redirect: 'error' });
+    if (r.ok) {
+      const j = (await r.json()) as {
+        totalResults?: number;
+        vulnerabilities?: {
+          cve?: {
+            published?: string;
+            descriptions?: { lang: string; value: string }[];
+            weaknesses?: { description?: { lang: string; value: string }[] }[];
+            metrics?: {
+              cvssMetricV40?: { cvssData?: { baseScore?: number; vectorString?: string } }[];
+              cvssMetricV31?: { cvssData?: { baseScore?: number; vectorString?: string } }[];
+              cvssMetricV30?: { cvssData?: { baseScore?: number; vectorString?: string } }[];
+              cvssMetricV2?: { cvssData?: { baseScore?: number; vectorString?: string } }[];
+            };
+          };
+        }[];
+      };
+      const item = j.vulnerabilities?.[0]?.cve;
+      if (item) {
+        const m40 = item.metrics?.cvssMetricV40?.[0]?.cvssData;
+        const m31 = item.metrics?.cvssMetricV31?.[0]?.cvssData;
+        const m30 = item.metrics?.cvssMetricV30?.[0]?.cvssData;
+        const m2 = item.metrics?.cvssMetricV2?.[0]?.cvssData;
+        const picked = m40 ?? m31 ?? m30 ?? m2;
+        const cweVal = item.weaknesses?.[0]?.description?.find((d) => /^CWE-/i.test(d.value))?.value ?? null;
+        const out: CveInternetCheck = {
+          cveId,
+          existsOnInternet: true,
+          source: 'nvd-live',
+          publishedScore: typeof picked?.baseScore === 'number' ? picked.baseScore : null,
+          publishedVector: picked?.vectorString ?? null,
+          cwe: cweVal,
+          officialSummary: item.descriptions?.find((d) => d.lang === 'en')?.value ?? null,
+          publishedAt: item.published ?? null,
+          checkedAt: new Date().toISOString(),
+        };
+        cveCache.set(cveId, { val: out, expiresAt: now + 24 * 60 * 60 * 1000 });
+        return out;
+      }
+      if (j.totalResults === 0) nvdSawZero = true;
+    }
+  } catch {
+    /* try secondary CIRCL source below */
+  }
+
+  try {
+    const circlUrl = `https://cve.circl.lu/api/cve/${encodeURIComponent(cveId)}`;
+    const r2 = await fetch(circlUrl, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(3500), redirect: 'error' });
+    if (r2.status === 404 || (r2.ok && (await r2.clone().text()).trim() === 'null')) {
+      const missing: CveInternetCheck = {
+        cveId,
+        existsOnInternet: false,
+        source: nvdSawZero ? 'nvd-live' : 'circl-live',
+        publishedScore: null,
+        publishedVector: null,
+        cwe: null,
+        officialSummary: null,
+        publishedAt: null,
+        checkedAt: new Date().toISOString(),
+      };
+      cveCache.set(cveId, { val: missing, expiresAt: now + 6 * 60 * 60 * 1000 });
+      return missing;
+    }
+    if (r2.ok) {
+      const c = (await r2.json()) as { cvss?: number; cvss3?: number; summary?: string; cwe?: string; Published?: string } | null;
+      if (c && (c.summary || c.cvss || c.cvss3)) {
+        const out: CveInternetCheck = {
+          cveId,
+          existsOnInternet: true,
+          source: 'circl-live',
+          publishedScore: Number(c.cvss3 ?? c.cvss) || null,
+          publishedVector: null,
+          cwe: c.cwe ?? null,
+          officialSummary: c.summary ?? null,
+          publishedAt: c.Published ?? null,
+          checkedAt: new Date().toISOString(),
+        };
+        cveCache.set(cveId, { val: out, expiresAt: now + 24 * 60 * 60 * 1000 });
+        return out;
+      }
+    }
+  } catch {
+    /* network unreachable */
+  }
+
+  if (nvdSawZero) {
+    const notFound: CveInternetCheck = {
+      cveId,
+      existsOnInternet: false,
+      source: 'nvd-live',
+      publishedScore: null,
+      publishedVector: null,
+      cwe: null,
+      officialSummary: null,
+      publishedAt: null,
+      checkedAt: new Date().toISOString(),
+    };
+    cveCache.set(cveId, { val: notFound, expiresAt: now + 6 * 60 * 60 * 1000 });
+    return notFound;
+  }
+
+  return {
+    cveId,
+    existsOnInternet: null,
+    source: 'offline-fallback',
+    publishedScore: null,
+    publishedVector: null,
+    cwe: null,
+    officialSummary: null,
+    publishedAt: null,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+export async function verifyCveBatch(cveIds: string[]): Promise<Map<string, CveInternetCheck>> {
+  const unique = [...new Set(cveIds.map((c) => c.trim().toUpperCase()).filter((c) => CVE_ID_RE.test(c)))].slice(0, 5);
+  const out = new Map<string, CveInternetCheck>();
+  if (process.env.VITEST || unique.length === 0) return out;
+  const results = await Promise.allSettled(unique.map((id) => verifyCveOnline(id)));
+  results.forEach((res, i) => {
+    if (res.status === 'fulfilled') out.set(unique[i], res.value);
+  });
+  return out;
+}
+
 // Poll NVD for CVEs modified since `since` (ISO). NVD mandates BOTH bounds with
 // a ≤120-day window — we always send lastModEndDate=now and clamp the range.
 export async function pollNvd(since?: string): Promise<{ advisories: CveAdvisory[]; total: number }> {

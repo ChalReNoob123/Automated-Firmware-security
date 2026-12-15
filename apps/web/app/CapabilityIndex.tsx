@@ -14,7 +14,7 @@ const CAPS: [string, string, string[], string][] = [
   ['Taint Tracking', 'Attacker input to dangerous sinks, sanitizer-aware.', ['taint', 'sinks', 'sanitizers'], '/audit'],
   ['AI Fuzzing', 'Coverage-guided, novelty + sink-proximity mutation loop.', ['coverage', 'novelty', 'sinks'], '/attacks'],
   ['Consensus', 'Confirmed only on 2+ engines. No alert floods.', ['2+ engines', 'triage', 'reasoning'], '/dashboard'],
-  ['Attack Paths', 'Shortest exploit chains, ranked by attacker cost.', ['chains', 'graph', 'ranked'], '/xr'],
+  ['Attack Paths', 'Shortest exploit chains, ranked by attacker cost.', ['chains', 'graph', 'ranked'], '/attacks'],
   ['MCP + Copilot', 'Seven tool servers; chat grounded in live scan data.', ['mcp', '7 engines', 'grounded'], '/copilot'],
   ['N-Day Radar', 'New CVE hits your SBOM → verdict in minutes.', ['cve', 'sbom', 'minutes'], '/radar'],
   ['Patch Verify', 'Binary diff proves the vulnerable path is gone.', ['diff', 'sinks', 'proof'], '/lab'],

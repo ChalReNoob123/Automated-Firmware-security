@@ -11,7 +11,6 @@ type NavIconId =
   | 'dashboard'
   | 'intake'
   | 'telemetry'
-  | 'xr'
   | 'devices'
   | 'lab'
   | 'emulator'
@@ -35,7 +34,6 @@ const GROUPS: NavGroup[] = [
       { label: 'Dashboard', href: '/dashboard', icon: 'dashboard' },
       { label: 'Firmware Intake', href: '/intake', icon: 'intake' },
       { label: 'SIEM & Watchdog', href: '/telemetry', icon: 'telemetry', badge: 'Live' },
-      { label: 'XR Blocks', href: '/xr', icon: 'xr', badge: '3D' },
     ],
   },
   {
@@ -107,14 +105,6 @@ const NavIcon = memo(function NavIcon({ id }: { id: NavIconId }) {
       return (
         <svg {...common}>
           <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-        </svg>
-      );
-    case 'xr':
-      return (
-        <svg {...common}>
-          <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-          <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
-          <line x1="12" y1="22.08" x2="12" y2="12" />
         </svg>
       );
     case 'devices':
