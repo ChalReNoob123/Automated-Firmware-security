@@ -242,7 +242,9 @@ describe('M3 Copilot Automate Playbook (vulnerability-bug-zeroday-scan)', () => 
 describe('M3 SecurityOps CVE Verification & Dossier platformSecurity', () => {
   it('verifies confirmed online CVE via mock fetch without route-level VITEST short-circuit', async () => {
     setCveFetchForTest(async (url) => {
-      expect(String(url)).toContain('services.nvd.nist.gov');
+      const parsed = new URL(typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url);
+      expect(parsed.protocol).toBe('https:');
+      expect(parsed.hostname).toBe('services.nvd.nist.gov');
       return new Response(
         JSON.stringify({
           totalResults: 1,
