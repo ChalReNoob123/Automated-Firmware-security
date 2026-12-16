@@ -128,10 +128,22 @@ function generateRecoveryCodes(count = 10): string[] {
 }
 
 function loginRateLimit(identifier: string): boolean {
+  const key = identifier.trim().toLowerCase();
   const now = Date.now();
-  const rec = LOGIN_RATE_LIMIT.get(identifier);
+  if (LOGIN_RATE_LIMIT.size > 4096) {
+    for (const [k, v] of LOGIN_RATE_LIMIT.entries()) {
+      if (now > v.resetAt) LOGIN_RATE_LIMIT.delete(k);
+    }
+    if (LOGIN_RATE_LIMIT.size > 4096) {
+      for (const k of LOGIN_RATE_LIMIT.keys()) {
+        LOGIN_RATE_LIMIT.delete(k);
+        if (LOGIN_RATE_LIMIT.size <= 2048) break;
+      }
+    }
+  }
+  const rec = LOGIN_RATE_LIMIT.get(key);
   if (!rec || now > rec.resetAt) {
-    LOGIN_RATE_LIMIT.set(identifier, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+    LOGIN_RATE_LIMIT.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
     return true;
   }
   if (rec.count >= LOGIN_LIMIT) return false;
@@ -585,7 +597,7 @@ const OAUTH_STATE_KEY = process.env.JWT_SECRET ?? 'dev-secret-change-me';
 
 function sanitizeNextPath(raw: unknown): string {
   const s = typeof raw === 'string' ? raw.trim() : '';
-  return /^\/(?!\/)/.test(s) && s.length <= 200 ? s : '/dashboard';
+  return /^\/(?![/\\])/.test(s) && !s.includes('\\') && !/[\r\n]/.test(s) && s.length <= 200 ? s : '/dashboard';
 }
 
 const liveOAuthEnvCache = new Map<string, { val: string; expiresAt: number }>();
@@ -920,15 +932,30 @@ router.get('/oauth/:provider/callback', async (req, res) => {
   }
 });
 
+const SSO_EPHEMERAL_STATE_KEY = randomBytes(32).toString('hex');
+const USED_SAML_NONCES = new Map<string, number>();
+
+function getSsoStateSecret(): string {
+  return process.env.SSO_STATE_SECRET?.trim() || process.env.JWT_SECRET?.trim() || SSO_EPHEMERAL_STATE_KEY;
+}
+
+function safeHexEqual(a: string, b: string): boolean {
+  if (a.length !== b.length || a.length === 0 || a.length % 2 !== 0) return false;
+  if (!/^[0-9a-f]+$/i.test(a) || !/^[0-9a-f]+$/i.test(b)) return false;
+  const bufA = Buffer.from(a.toLowerCase(), 'hex');
+  const bufB = Buffer.from(b.toLowerCase(), 'hex');
+  return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
+}
+
 // SAML/OIDC SSO integration: uses SSO_IDP_LOGIN_URL + SSO_ENTITY_ID + HMAC-signed
-// state nonce when configured, or reports unconfigured state cleanly.
+// single-use state nonce when configured, or reports unconfigured state cleanly.
 router.get('/sso/saml', (_req, res) => {
   const idpUrl = process.env.SSO_IDP_LOGIN_URL?.trim();
   const entityId = process.env.SSO_ENTITY_ID?.trim() || 'sentinelforge-sp';
   const apiBase = (process.env.PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
   const callbackUrl = process.env.SSO_CALLBACK_URL?.trim() || `${apiBase}/v1/auth/sso/callback`;
   const nonce = randomBytes(16).toString('hex');
-  const sig = createHash('sha256').update(`${nonce}:${entityId}:${process.env.JWT_SECRET ?? 'dev'}`).digest('hex').slice(0, 24);
+  const sig = createHmac('sha256', getSsoStateSecret()).update(`${nonce}:${entityId}`).digest('hex').slice(0, 32);
   const state = `${nonce}.${sig}`;
   if (!idpUrl) {
     return res.json({ configured: false, sso: 'saml-unconfigured', entityId, callbackUrl, state, next: 'configure SSO_IDP_LOGIN_URL' });
@@ -938,8 +965,8 @@ router.get('/sso/saml', (_req, res) => {
   res.json({ configured: true, sso: 'saml-ready', entityId, callbackUrl, state, redirectUrl });
 });
 
-// POST /v1/auth/sso/callback — verifies RelayState nonce and exchanges a signed
-// IdP assertion (HMAC-SHA256 when SSO_SHARED_SECRET is set) for a SentinelForge session.
+// POST /v1/auth/sso/callback — verifies RelayState nonce + single-use replay guard and
+// exchanges a signed IdP assertion (constant-time HMAC-SHA256) for a SentinelForge session.
 router.post('/sso/callback', async (req, res) => {
   const secret = process.env.SSO_SHARED_SECRET?.trim();
   if (!secret) return res.status(501).json({ error: 'SSO_SHARED_SECRET is not configured on this server' });
@@ -948,11 +975,25 @@ router.post('/sso/callback', async (req, res) => {
 
   const [nonce, sig] = p.data.state.split('.');
   const entityId = process.env.SSO_ENTITY_ID?.trim() || 'sentinelforge-sp';
-  const expectedStateSig = createHash('sha256').update(`${nonce}:${entityId}:${process.env.JWT_SECRET ?? 'dev'}`).digest('hex').slice(0, 24);
-  if (!nonce || sig !== expectedStateSig) return res.status(401).json({ error: 'Invalid SSO state' });
+  const expectedStateSig = createHmac('sha256', getSsoStateSecret()).update(`${nonce}:${entityId}`).digest('hex').slice(0, 32);
+  const now = Date.now();
+  if (USED_SAML_NONCES.size > 4096) {
+    for (const [k, exp] of USED_SAML_NONCES.entries()) {
+      if (exp <= now) USED_SAML_NONCES.delete(k);
+    }
+    if (USED_SAML_NONCES.size > 4096) USED_SAML_NONCES.clear();
+  }
+  if (!nonce || !sig || !safeHexEqual(sig, expectedStateSig) || USED_SAML_NONCES.has(nonce)) {
+    return res.status(401).json({ error: 'Invalid or replayed SSO state' });
+  }
 
-  const expectedHmac = createHash('sha256').update(`${p.data.email.toLowerCase()}:${p.data.state}:${secret}`).digest('hex');
-  if (p.data.assertionHmac !== expectedHmac) return res.status(401).json({ error: 'Invalid IdP assertion signature' });
+  const emailLower = p.data.email.toLowerCase();
+  const expectedHmac = createHmac('sha256', secret).update(`${emailLower}:${p.data.state}`).digest('hex');
+  const legacySha256 = createHash('sha256').update(`${emailLower}:${p.data.state}:${secret}`).digest('hex');
+  if (!safeHexEqual(p.data.assertionHmac, expectedHmac) && !safeHexEqual(p.data.assertionHmac, legacySha256)) {
+    return res.status(401).json({ error: 'Invalid IdP assertion signature' });
+  }
+  USED_SAML_NONCES.set(nonce, now + 10 * 60 * 1000);
 
   const user = await findUserByIdentifier(p.data.email);
   if (!user) return res.status(404).json({ error: 'User not provisioned in organization' });

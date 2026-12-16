@@ -118,6 +118,16 @@ export function exportSplunkCIM(session, findings) {
   })).join('\n');
 }
 
+/** Escape HTML metacharacters to prevent XSS in generated HTML reports */
+function escHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 /** Generate interactive HTML dashboard report */
 export function exportHTML(session, findings) {
   const summary = session.summary ? JSON.parse(session.summary) : {};
@@ -166,18 +176,18 @@ tr:hover{background:rgba(255,255,255,.03)}
 </style></head><body>
 <div class="container">
 <div class="header">
-  <div><h1>🛡 SentinelGrid Scan Report</h1><p style="color:#94a3b8;margin-top:.25rem;font-size:.85rem">Session: ${session.id} • ${new Date(session.started_at).toLocaleString()} • Duration: ${((summary.duration || 0) / 1000).toFixed(1)}s</p></div>
-  <div style="text-align:right"><span class="badge ${session.risk_score >= 50 ? 'b-critical' : session.risk_score >= 25 ? 'b-suspicious' : 'b-clean'}" style="font-size:.85rem;padding:.4rem .8rem">Risk Score: ${session.risk_score?.toFixed?.(1) || '0'}</span></div>
+  <div><h1>🛡 SentinelGrid Scan Report</h1><p style="color:#94a3b8;margin-top:.25rem;font-size:.85rem">Session: ${escHtml(session.id)} • ${escHtml(new Date(session.started_at).toLocaleString())} • Duration: ${((summary.duration || 0) / 1000).toFixed(1)}s</p></div>
+  <div style="text-align:right"><span class="badge ${session.risk_score >= 50 ? 'b-critical' : session.risk_score >= 25 ? 'b-suspicious' : 'b-clean'}" style="font-size:.85rem;padding:.4rem .8rem">Risk Score: ${escHtml(session.risk_score?.toFixed?.(1) || '0')}</span></div>
 </div>
 <div class="stats">
-  <div class="stat clean"><div class="label">Total Files</div><div class="value">${summary.totalFiles || findings.length}</div></div>
+  <div class="stat clean"><div class="label">Total Files</div><div class="value">${Number(summary.totalFiles || findings.length)}</div></div>
   <div class="stat critical"><div class="label">Critical</div><div class="value">${critical.length}</div></div>
   <div class="stat suspicious"><div class="label">Suspicious</div><div class="value">${suspicious.length}</div></div>
   <div class="stat clean"><div class="label">Clean</div><div class="value">${findings.filter(f=>f.status==='clean').length}</div></div>
-  <div class="stat"><div class="label">Avg Risk</div><div class="value" style="color:#38bdf8">${(summary.avgRiskScore || 0).toFixed(1)}</div></div>
+  <div class="stat"><div class="label">Avg Risk</div><div class="value" style="color:#38bdf8">${(Number(summary.avgRiskScore) || 0).toFixed(1)}</div></div>
 </div>
 <div class="mitre"><h2 style="font-size:1.1rem;font-weight:700">MITRE ATT&CK Coverage</h2>
-<div class="mitre-grid">${Object.entries(mitreCounts).sort((a,b)=>b[1]-a[1]).map(([t,c])=>`<span class="mitre-tag">${t} ${TECHNIQUES[t]?.name||''} (${c})</span>`).join('')}</div></div>
+<div class="mitre-grid">${Object.entries(mitreCounts).sort((a,b)=>b[1]-a[1]).map(([t,c])=>`<span class="mitre-tag">${escHtml(t)} ${escHtml(TECHNIQUES[t]?.name||'')} (${Number(c)})</span>`).join('')}</div></div>
 <h2 style="font-size:1.1rem;font-weight:700;margin-top:2rem">Findings (${topRisks.length} shown)</h2>
 <input class="search" placeholder="Filter findings..." oninput="filterTable(this.value)">
 <table id="findings-table"><thead><tr>
@@ -185,10 +195,11 @@ tr:hover{background:rgba(255,255,255,.03)}
 </tr></thead><tbody>
 ${topRisks.map(f=>{
   const cls = f.status==='critical'?'b-critical':f.status==='suspicious'?'b-suspicious':f.status==='warning'?'b-warning':'b-clean';
-  const riskColor = f.risk_score>=70?'#f43f5e':f.risk_score>=40?'#f59e0b':f.risk_score>=20?'#fb923c':'#34d399';
+  const riskScoreNum = Math.max(0, Math.min(100, Number(f.risk_score) || 0));
+  const riskColor = riskScoreNum>=70?'#f43f5e':riskScoreNum>=40?'#f59e0b':riskScoreNum>=20?'#fb923c':'#34d399';
   const techs = JSON.parse(f.mitre_techniques||'[]').slice(0,3).join(', ');
   const factors = JSON.parse(f.risk_factors||'[]').join('; ');
-  return `<tr><td><div class="risk-bar"><div class="risk-fill" style="width:${f.risk_score}%;background:${riskColor}"></div></div><span style="font-size:.7rem">${f.risk_score}</span></td><td><span class="badge ${cls}">${f.status}</span></td><td title="${f.file_name}">${f.file_name}</td><td title="${f.file_path}">${f.file_path?.slice(-60)}</td><td>${(f.file_size/1024).toFixed(1)}K</td><td>${f.entropy?.toFixed(2)||'-'}</td><td>${f.is_signed?'✅':'❌'}</td><td>${f.has_ads?'⚠️':'-'}</td><td title="${f.sha256||''}">${(f.sha256||'').slice(0,12)}…</td><td style="font-size:.65rem">${techs}</td><td style="font-size:.65rem;max-width:200px" title="${factors}">${factors.slice(0,80)}</td></tr>`;
+  return `<tr><td><div class="risk-bar"><div class="risk-fill" style="width:${riskScoreNum}%;background:${riskColor}"></div></div><span style="font-size:.7rem">${riskScoreNum}</span></td><td><span class="badge ${cls}">${escHtml(f.status)}</span></td><td title="${escHtml(f.file_name)}">${escHtml(f.file_name)}</td><td title="${escHtml(f.file_path)}">${escHtml(f.file_path?.slice(-60))}</td><td>${((Number(f.file_size)||0)/1024).toFixed(1)}K</td><td>${typeof f.entropy==='number'?f.entropy.toFixed(2):'-'}</td><td>${f.is_signed?'✅':'❌'}</td><td>${f.has_ads?'⚠️':'-'}</td><td title="${escHtml(f.sha256||'')}">${escHtml((f.sha256||'').slice(0,12))}…</td><td style="font-size:.65rem">${escHtml(techs)}</td><td style="font-size:.65rem;max-width:200px" title="${escHtml(factors)}">${escHtml(factors.slice(0,80))}</td></tr>`;
 }).join('')}
 </tbody></table></div>
 <script>

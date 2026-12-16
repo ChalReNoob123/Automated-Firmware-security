@@ -33,7 +33,7 @@ router.post('/check', requireAuth, (req, res) => {
 
 // POST /v1/radar/ingest-nvd — map raw NVD 2.0 items to advisories (parser check).
 router.post('/ingest-nvd', requireAuth, (req, res) => {
-  const p = z.object({ items: z.array(z.record(z.string(), z.unknown())).min(1) }).safeParse(req.body);
+  const p = z.object({ items: z.array(z.record(z.string(), z.unknown())).min(1).max(500) }).safeParse(req.body);
   if (!p.success) return res.status(400).json({ error: 'items[] required' });
   try {
     res.json({ advisories: parseNvd(p.data.items as Parameters<typeof parseNvd>[0]) });

@@ -1,13 +1,14 @@
 import os from 'os';
 import crypto from 'crypto';
 import { promisify } from 'util';
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
 import db from '../config/db.js';
 import logger from '../utils/logger.js';
 import fs from 'fs';
 import path from 'path';
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
+const clampMaxEvents = (raw) => Math.max(1, Math.min(500, Math.trunc(Number(raw) || 100)));
 
 export const MITRE_MAP = {
   '4625': { id: 'T1110',     name: 'Brute Force',                  tactic: 'Credential Access' },
@@ -248,12 +249,13 @@ export const getWindowsLogs = async (maxEvents = 100, force = false) => {
     return cached.promise;
   }
 
+  const limit = clampMaxEvents(maxEvents);
   const promise = (async () => {
     const psScript = `
       try {
         $ProgressPreference = 'SilentlyContinue'
         $channels = @('Security', 'System', 'Application')
-        $evts = Get-WinEvent -LogName $channels -MaxEvents ${maxEvents} -ErrorAction SilentlyContinue
+        $evts = Get-WinEvent -LogName $channels -MaxEvents ${limit} -ErrorAction SilentlyContinue
         if ($null -eq $evts) { return '[]' }
         $arr = @($evts | Select-Object @{Name='Id';Expression={[int]$_.Id}}, TimeCreated, LevelDisplayName, TaskDisplayName, ProviderName, LogName, Message)
         return ($arr | ConvertTo-Json -Compress -Depth 2)
@@ -262,7 +264,7 @@ export const getWindowsLogs = async (maxEvents = 100, force = false) => {
 
     try {
       const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
-      const { stdout } = await execAsync(`powershell -NoProfile -NonInteractive -EncodedCommand ${encoded}`, { timeout: 15000 });
+      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { timeout: 15000 });
       
       const jsonStart = stdout.indexOf('[');
       const jsonEnd = stdout.lastIndexOf(']') + 1;
@@ -294,9 +296,10 @@ export const getLinuxLogs = async (maxEvents = 100, force = false) => {
     return cached.promise;
   }
 
+  const limit = clampMaxEvents(maxEvents);
   const promise = (async () => {
     try {
-      const { stdout } = await execAsync(`journalctl -n ${maxEvents} --no-pager -o json`, { timeout: 10000 });
+      const { stdout } = await execFileAsync('journalctl', ['-n', String(limit), '--no-pager', '-o', 'json'], { timeout: 10000 });
       const lines = stdout.trim().split('\n').filter(Boolean);
       return lines.map(line => {
         try {
@@ -328,9 +331,10 @@ export const getAndroidLogs = async (maxEvents = 100, force = false) => {
     return cached.promise;
   }
 
+  const limit = clampMaxEvents(maxEvents);
   const promise = (async () => {
     try {
-      const { stdout } = await execAsync(`adb logcat -d -v time -t ${maxEvents}`, { timeout: 5000 });
+      const { stdout } = await execFileAsync('adb', ['logcat', '-d', '-v', 'time', '-t', String(limit)], { timeout: 5000 });
       const lines = stdout.trim().split('\n').filter(Boolean);
       return lines.map((line, i) => ({
         Id: `ANDR-${i}`,

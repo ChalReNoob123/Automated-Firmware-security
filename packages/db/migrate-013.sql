@@ -4,8 +4,8 @@
 
 CREATE TABLE IF NOT EXISTS siem_events (
   seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  org_id UUID REFERENCES orgs(id) ON DELETE SET NULL,
-  user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  org_id UUID,
+  user_id UUID,
   target_id TEXT,
   event TEXT NOT NULL,
   severity TEXT NOT NULL,

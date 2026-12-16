@@ -51,7 +51,16 @@ app.use(cors({
   origin: (origin, callback) => {
     // Allow requests with no origin (like mobile apps or curl)
     if (!origin) return callback(null, true);
-    if (ALLOWED_ORIGINS.indexOf(origin) !== -1 || origin.includes('localhost') || origin.includes('127.0.0.1')) {
+    let isLocalOrigin = false;
+    try {
+      const parsed = new URL(origin);
+      isLocalOrigin =
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+        (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+    } catch {
+      isLocalOrigin = false;
+    }
+    if (ALLOWED_ORIGINS.includes(origin) || isLocalOrigin) {
       callback(null, true);
     } else {
       logger.warn({ origin }, 'CORS Blocked');
@@ -65,7 +74,11 @@ app.use(cors({
 
 app.use(morgan('dev'));
 app.use(express.json({ limit: '1mb' }));
-const CSRF_SECRET = process.env.CSRF_SECRET || process.env.JWT_SECRET || 'dev-csrf-secret-change-me';
+const EPHEMERAL_CSRF_FALLBACK = crypto.randomBytes(32).toString('hex');
+if (process.env.NODE_ENV === 'production' && !process.env.CSRF_SECRET && !process.env.JWT_SECRET) {
+  throw new Error('FATAL: CSRF_SECRET or JWT_SECRET must be set in production');
+}
+const CSRF_SECRET = process.env.CSRF_SECRET || process.env.JWT_SECRET || EPHEMERAL_CSRF_FALLBACK;
 const csrfCookieName = process.env.NODE_ENV === 'production' ? '__Host-sf.x-csrf-token' : 'sf.x-csrf-token';
 const csrfOptions = {
   cookie: {
@@ -95,14 +108,16 @@ const csrfOptions = {
       return { secret: CSRF_SECRET, token };
     },
     validate(req, presented) {
-      if (req.headers.authorization?.startsWith('Bearer ')) return true;
+      if (req.headers.authorization?.startsWith('Bearer ') && !req.cookies?.sg_refresh_token) return true;
       if (!req.cookies?.sg_refresh_token && (req.path === '/api/auth/login' || req.path === '/api/auth/register')) {
         return true;
       }
       const cookieTok = req.cookies?.[csrfCookieName];
       if (typeof cookieTok !== 'string' || typeof presented !== 'string') return false;
-      if (cookieTok.length !== presented.length) return false;
-      if (!crypto.timingSafeEqual(Buffer.from(cookieTok), Buffer.from(presented))) return false;
+      const cookieBuf = Buffer.from(cookieTok, 'utf8');
+      const presentedBuf = Buffer.from(presented, 'utf8');
+      if (cookieBuf.length !== presentedBuf.length) return false;
+      if (!crypto.timingSafeEqual(cookieBuf, presentedBuf)) return false;
       try {
         jwt.verify(presented, CSRF_SECRET, { algorithms: ['HS256'], issuer: 'sentinelgrid-csrf' });
         return true;

@@ -129,7 +129,8 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
   const gisSlotRef = useRef<HTMLDivElement>(null);
   const autoVerified = useRef(false);
 
-  const safeNextPath = (raw: string | null) => (raw && /^\/(?!\/)/.test(raw) ? raw : '/');
+  const safeNextPath = (raw: string | null) =>
+    raw && /^\/(?![/\\])/.test(raw) && !raw.includes('\\') && !/[\r\n]/.test(raw) ? raw : '/';
 
   const loadOAuthStatus = async () => {
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -529,7 +530,16 @@ export default function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
       const r = await fetch(`${API_URL}/v1/auth/sso/saml`);
       const j = (await r.json()) as { configured?: boolean; redirectUrl?: string };
       if (j.configured && j.redirectUrl) {
-        window.location.href = j.redirectUrl;
+        try {
+          const parsed = new URL(j.redirectUrl, window.location.origin);
+          if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+            window.location.href = parsed.toString();
+            return;
+          }
+        } catch {
+          /* ignore malformed redirectUrl */
+        }
+        setErr('Invalid SSO redirect target rejected by client guard.');
       } else {
         setSsoNote('Enterprise SAML/OIDC SSO is ready on the API — configure SSO_IDP_LOGIN_URL in deployment env.');
       }

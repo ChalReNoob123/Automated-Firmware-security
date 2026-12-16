@@ -11,6 +11,7 @@ import {
   revokeAccessToken,
   sealRefreshCookie,
   unsealRefreshCookie,
+  verifyJWT,
   verifyRefreshToken
 } from '../utils/auth.js';
 import speakeasy from 'speakeasy';
@@ -18,6 +19,28 @@ import QRCode from 'qrcode';
 
 const LOCKOUT_ATTEMPTS = 5;
 const LOCKOUT_DURATION = 30 * 60 * 1000; // 30 minutes
+const TOTP_FAIL_BUCKETS = new Map();
+const TOTP_MAX_FAILS = 5;
+const TOTP_WINDOW_MS = 5 * 60 * 1000;
+
+function totpAttemptsExceeded(userId) {
+  const now = Date.now();
+  const rec = TOTP_FAIL_BUCKETS.get(userId);
+  return Boolean(rec && now < rec.resetAt && rec.count >= TOTP_MAX_FAILS);
+}
+
+function recordTotpFailure(userId) {
+  const now = Date.now();
+  if (TOTP_FAIL_BUCKETS.size > 2048) {
+    for (const [k, v] of TOTP_FAIL_BUCKETS.entries()) {
+      if (now >= v.resetAt) TOTP_FAIL_BUCKETS.delete(k);
+    }
+    if (TOTP_FAIL_BUCKETS.size > 2048) TOTP_FAIL_BUCKETS.clear();
+  }
+  const rec = TOTP_FAIL_BUCKETS.get(userId);
+  if (!rec || now >= rec.resetAt) TOTP_FAIL_BUCKETS.set(userId, { count: 1, resetAt: now + TOTP_WINDOW_MS });
+  else rec.count++;
+}
 
 // Audit trail helper
 function auditLog(event, details, req) {
@@ -109,17 +132,13 @@ export const login = async (req, res) => {
       db.prepare('UPDATE users SET failed_attempts=?, locked_until=? WHERE id=?')
         .run(attempts, lockedUntil, user.id);
 
-      const msg = lockedUntil > 0 
-        ? `Too many attempts. Account locked for 30 minutes.`
-        : `Invalid credentials. ${LOCKOUT_ATTEMPTS - attempts} attempts remaining.`;
+      const msg = lockedUntil > 0
+        ? 'Account temporarily locked after repeated failed attempts.'
+        : 'Invalid credentials';
 
       auditLog('login_failed', { username: user.username, attempts, reason: 'wrong_password' }, req);
 
-      return res.status(401).json({ 
-        error: msg,
-        attemptsRemaining: Math.max(0, LOCKOUT_ATTEMPTS - attempts),
-        lockedUntil
-      });
+      return res.status(lockedUntil > 0 ? 403 : 401).json({ error: msg });
     }
 
     // Success: Reset failed attempts
@@ -146,6 +165,9 @@ export const verify2FA = async (req, res) => {
   const { tempToken, code, rememberMe } = req.body;
   try {
     const payload = verifyTempToken(tempToken);
+    if (totpAttemptsExceeded(payload.sub)) {
+      return res.status(429).json({ error: 'Too many failed 2FA attempts. Restart login flow.' });
+    }
     const user = db.prepare('SELECT * FROM users WHERE id=?').get(payload.sub);
     if (!user) return res.status(401).json({ error: 'User not found' });
 
@@ -157,9 +179,11 @@ export const verify2FA = async (req, res) => {
     });
 
     if (!valid) {
+      recordTotpFailure(user.id);
       auditLog('2fa_failed', { username: user.username }, req);
       return res.status(401).json({ error: 'Invalid 2FA code' });
     }
+    TOTP_FAIL_BUCKETS.delete(user.id);
 
     if (!user.totp_enrolled) {
       db.prepare('UPDATE users SET totp_enrolled=1 WHERE id=?').run(user.id);
@@ -242,7 +266,7 @@ export const logout = (req, res) => {
   const auth = req.headers.authorization;
   if (auth?.startsWith('Bearer ')) {
     try {
-      const p = verifyRefreshToken(auth.slice(7));
+      const p = verifyJWT(auth.slice(7));
       revokeAccessToken(p.jti, p.exp);
     } catch (e) {}
   }
