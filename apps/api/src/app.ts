@@ -22,7 +22,7 @@ import infraOpsRoutes from './routes/infraOps.js';
 import { loadBalancerMiddleware } from './services/loadBalancer.js';
 import { setSelfScannerApp } from './services/selfScanner.js';
 import { recordRequestSample } from './services/watchdog.js';
-import { requireAuth } from './middleware/rbac.js';
+import { requireAuth, requirePerm } from './middleware/rbac.js';
 import { createOriginGuard, enforceJsonContentType, isTrustedOrigin, pathAndHeaderGuard } from './middleware/security.js';
 import { hasForbiddenKeys, hasExcessiveDepth } from './sanitize.js';
 import { dbHealth } from './store.js';
@@ -166,16 +166,16 @@ app.use('/v1/firmware', mutationLimiter);
 // fragments containing '=' must survive intact.
 app.use((req, _res, next) => {
   const h = req.headers.cookie ?? '';
-  (req as unknown as { cookies: Record<string, string> }).cookies = Object.fromEntries(
-    h
-      .split(';')
-      .map((c) => c.trim())
-      .filter(Boolean)
-      .map((c) => {
-        const eq = c.indexOf('=');
-        return eq === -1 ? [c, ''] : [c.slice(0, eq), c.slice(eq + 1)];
-      })
-  );
+  const jar = Object.create(null) as Record<string, string>;
+  for (const raw of h.split(';')) {
+    const c = raw.trim();
+    if (!c) continue;
+    const eq = c.indexOf('=');
+    const k = eq === -1 ? c : c.slice(0, eq);
+    if (!k || k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    jar[k] = eq === -1 ? '' : c.slice(eq + 1);
+  }
+  (req as unknown as { cookies: Record<string, string> }).cookies = jar;
   next();
 });
 
@@ -234,7 +234,7 @@ app.use('/v1/ops', infraOpsRoutes);
 
 // Example gated pipeline entry — every future analysis route uses requireAttestation.
 // NOTE: requireAuth must run first — requireAttestation scopes the lookup to req.user.org.
-app.post('/v1/pipeline/run', requireAuth, requireAttestation, (_req, res) =>
+app.post('/v1/pipeline/run', requireAuth, requirePerm('scan:run'), requireAttestation, (_req, res) =>
   res.status(202).json({ status: 'queued', note: 'Module 2 workers pick this up' })
 );
 

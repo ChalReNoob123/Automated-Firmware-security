@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-const SMUGGLE_OR_TRAVERSAL_RE = /(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%00|\\|<script\b|169\.254\.169\.254/i;
+const SMUGGLE_OR_TRAVERSAL_RE = /(?:^|[\\/=])\.\.(?:[\\/]|$)|%2e%2e|%00|\\|<script\b|169\.254\.169\.254/i;
 const SENSITIVE_PROBE_RE = /(?:^|\/)\.(?:env|git|hg|svn|htaccess|htpasswd|aws|ssh)|(?:\.(?:sql|bak|swp|orig)|^\/(?:actuator|wp-admin|wp-login|phpinfo))(?:\?|\/|$)/i;
 const BLOCKED_EDGE_METHODS = new Set(['TRACE', 'TRACK', 'CONNECT']);
 

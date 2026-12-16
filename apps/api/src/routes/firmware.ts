@@ -2,7 +2,7 @@ import { Router, raw } from 'express';
 import { z } from 'zod';
 import { acquire } from '@sentinelforge/workers';
 import { firmwareEncryptionConfigured } from '../firmwareCrypto.js';
-import { requireAuth } from '../middleware/rbac.js';
+import { requireAuth, requirePerm } from '../middleware/rbac.js';
 import { requireAttestation } from './devices.js';
 import { audit } from '../db.js';
 import { listDevices, listFirmware, putFirmware } from '../store.js';
@@ -40,7 +40,7 @@ router.get('/', requireAuth, async (req, res) => {
 
 // POST /v1/firmware?version=1.4.2&deviceId=<uuid>
 // Body: the image. Content-Type: application/octet-stream.
-router.post('/', requireAuth, requireAttestation, bytesOnly, async (req, res) => {
+router.post('/', requireAuth, requirePerm('scan:run'), requireAttestation, bytesOnly, async (req, res) => {
   const u = (req as unknown as { user: { org: string; sub: string } }).user;
   const body = req.body as unknown;
   if (!Buffer.isBuffer(body) || body.length === 0) {

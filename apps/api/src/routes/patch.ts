@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { generateUpdateSigningKeys, signUpdateManifest, verifyPatch, verifyUpdatePackage } from '@sentinelforge/workers';
-import { requireAuth } from '../middleware/rbac.js';
+import { requireAuth, requirePerm } from '../middleware/rbac.js';
 import { requireAttestation } from './devices.js';
 import { audit } from '../db.js';
 
@@ -15,7 +15,7 @@ const hexBytes = (hex: string): Uint8Array => {
   return new Uint8Array(Buffer.from(hex, 'hex'));
 };
 
-router.post('/verify', requireAuth, requireAttestation, (req, res) => {
+router.post('/verify', requireAuth, requirePerm('scan:run'), requireAttestation, (req, res) => {
   const p = z
     .object({
       oldHex: z.string().min(2),
@@ -47,7 +47,7 @@ router.post('/verify', requireAuth, requireAttestation, (req, res) => {
 
 // POST /v1/patch/verify-package — verify Ed25519 signature, SHA-256 integrity,
 // anti-rollback counter, optional AES-256-GCM envelope, and backdoor scan.
-router.post('/verify-package', requireAuth, requireAttestation, async (req, res) => {
+router.post('/verify-package', requireAuth, requirePerm('scan:run'), requireAttestation, async (req, res) => {
   const p = z
     .object({
       payloadHex: z.string().min(2),
@@ -92,7 +92,7 @@ router.post('/verify-package', requireAuth, requireAttestation, async (req, res)
 
 // POST /v1/patch/keygen-sign — generate an ephemeral Ed25519 keypair or sign with
 // a caller-supplied privateKeyPem for CI/OTA manifest signing workflows.
-router.post('/sign-manifest', requireAuth, requireAttestation, (req, res) => {
+router.post('/sign-manifest', requireAuth, requirePerm('scan:run'), requireAttestation, (req, res) => {
   const p = z
     .object({
       payloadHex: z.string().min(2),

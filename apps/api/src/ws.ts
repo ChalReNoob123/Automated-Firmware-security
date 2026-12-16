@@ -7,7 +7,7 @@ import { onSiemEvent } from './db.js';
 import { onSpatialPresence, type SpatialPeer } from './routes/securityOps.js';
 import { isAccessRevoked } from './store.js';
 
-type ClientMeta = { orgId: string; userId: string; alive: boolean };
+type ClientMeta = { orgId: string; userId: string; canReadAudit: boolean; alive: boolean };
 
 const MAX_WS_CLIENTS = 250;
 const MAX_WS_BUFFERED_BYTES = 512 * 1024;
@@ -90,7 +90,8 @@ export function attachOpsWebSocket(server: HttpServer) {
       }
       if (socket.destroyed) return;
       wss.handleUpgrade(req, socket, head, (ws) => {
-        const meta: ClientMeta = { orgId: claims.org, userId: claims.sub, alive: true };
+        const canReadAudit = claims.role === 'Owner' || claims.role === 'Admin' || claims.role === 'Auditor';
+        const meta: ClientMeta = { orgId: claims.org, userId: claims.sub, canReadAudit, alive: true };
         clients.set(ws, meta);
         safeSend(ws, JSON.stringify({ type: 'ready', orgId: claims.org }), clients);
         ws.on('pong', () => {
@@ -138,6 +139,7 @@ export function attachOpsWebSocket(server: HttpServer) {
   const unsubSiem = onSiemEvent((rec) => {
     const msg = JSON.stringify({ type: 'siem.event', event: rec });
     for (const [sock, meta] of clients.entries()) {
+      if (!meta.canReadAudit) continue;
       if (rec.orgId && rec.orgId !== meta.orgId) continue;
       safeSend(sock, msg, clients);
     }

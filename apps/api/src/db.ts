@@ -199,7 +199,14 @@ export function verifyAuditChain(): { intact: boolean; checked: number; brokenAt
   return { intact: true, checked: siemRing.length };
 }
 
+let verifyChainCache: { val: { intact: boolean; checked: number; brokenAtSeq?: number }; expiresAt: number } | null = null;
+
 export async function verifyAuditChainAsync(): Promise<{ intact: boolean; checked: number; brokenAtSeq?: number }> {
+  const now = Date.now();
+  if (verifyChainCache && now < verifyChainCache.expiresAt) {
+    return verifyChainCache.val;
+  }
+  let res: { intact: boolean; checked: number; brokenAtSeq?: number };
   if (pool) {
     try {
       const r = await pool.query(
@@ -207,6 +214,8 @@ export async function verifyAuditChainAsync(): Promise<{ intact: boolean; checke
          FROM siem_events ORDER BY seq ASC LIMIT 2000`
       );
       const rows = r.rows;
+      let brokenAtSeq: number | undefined;
+      let checked = rows.length;
       for (let i = 0; i < rows.length; i++) {
         if (i > 0 && i % 64 === 0) {
           await new Promise<void>((r) => setImmediate(r));
@@ -222,15 +231,22 @@ export async function verifyAuditChainAsync(): Promise<{ intact: boolean; checke
           at: new Date(row.created_at as string | Date).toISOString(),
           prevHash: String(row.prev_hash),
         });
-        if (expected !== String(row.entry_hash)) return { intact: false, checked: i + 1, brokenAtSeq: Number(row.seq) };
-        if (i > 0 && String(row.prev_hash) !== String(rows[i - 1].entry_hash)) return { intact: false, checked: i + 1, brokenAtSeq: Number(row.seq) };
+        if (expected !== String(row.entry_hash) || (i > 0 && String(row.prev_hash) !== String(rows[i - 1].entry_hash))) {
+          checked = i + 1;
+          brokenAtSeq = Number(row.seq);
+          break;
+        }
       }
-      return { intact: true, checked: rows.length };
+      res = brokenAtSeq !== undefined ? { intact: false, checked, brokenAtSeq } : { intact: true, checked };
+      verifyChainCache = { val: res, expiresAt: Date.now() + 3000 };
+      return res;
     } catch {
       /* fallback when table isn't migrated */
     }
   }
-  return verifyAuditChain();
+  res = verifyAuditChain();
+  verifyChainCache = { val: res, expiresAt: Date.now() + 3000 };
+  return res;
 }
 
 let auditChainLock: Promise<void> = Promise.resolve();
@@ -239,6 +255,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const isUuid = (v?: string | null): v is string => typeof v === 'string' && UUID_RE.test(v);
 
 export async function audit(event: string, meta: { orgId?: string; userId?: string; targetId?: string; ip?: string }) {
+  verifyChainCache = null;
   let release!: () => void;
   const prevLock = auditChainLock;
   auditChainLock = new Promise<void>((r) => (release = r));
