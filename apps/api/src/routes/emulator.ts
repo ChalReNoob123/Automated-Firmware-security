@@ -1,6 +1,6 @@
 import { Router, type Request } from 'express';
 import { z } from 'zod';
-import { requireAuth } from '../middleware/rbac.js';
+import { requireAuth, requirePerm } from '../middleware/rbac.js';
 import { requireAttestation } from './devices.js';
 import { audit } from '../db.js';
 import { getFirmware, getSessionDoc, putSession } from '../store.js';
@@ -100,7 +100,7 @@ const createSchema = z.object({
 // persisted as `booting` and returned immediately; the qemu run continues in the
 // background and the GET endpoint shows the captured console when it lands. A
 // slow or hung boot therefore costs one session row, not an 8-second HTTP hang.
-router.post('/sessions', requireAuth, requireAttestation, async (req, res) => {
+router.post('/sessions', requireAuth, requirePerm('scan:run'), requireAttestation, async (req, res) => {
   const p = createSchema.safeParse(req.body);
   if (!p.success) return res.status(400).json({ error: p.error.issues[0]?.message });
 
@@ -162,7 +162,7 @@ router.get('/sessions/:id', requireAuth, async (req, res) => {
 });
 
 // POST …/input — feed console input (a test action → attestation required)
-router.post('/sessions/:id/input', requireAuth, requireAttestation, async (req, res) => {
+router.post('/sessions/:id/input', requireAuth, requirePerm('scan:run'), requireAttestation, async (req, res) => {
   const s = await loadSession(orgOf(req), paramId(req));
   if (!s) return res.status(404).json({ error: 'session not found' });
   const p = z.object({ input: z.string().min(1).max(4096) }).safeParse(req.body);
@@ -178,7 +178,7 @@ router.post('/sessions/:id/input', requireAuth, requireAttestation, async (req, 
 });
 
 // POST …/snapshots — capture reproducible state.
-router.post('/sessions/:id/snapshots', requireAuth, requireAttestation, async (req, res) => {
+router.post('/sessions/:id/snapshots', requireAuth, requirePerm('scan:run'), requireAttestation, async (req, res) => {
   const s = await loadSession(orgOf(req), paramId(req));
   if (!s) return res.status(404).json({ error: 'session not found' });
   const note = typeof req.body?.note === 'string' ? req.body.note.slice(0, 200) : undefined;
@@ -193,7 +193,7 @@ router.post('/sessions/:id/snapshots', requireAuth, requireAttestation, async (r
 });
 
 // POST …/replay — step-by-step replay of a snapshot's input trace.
-router.post('/sessions/:id/replay', requireAuth, requireAttestation, async (req, res) => {
+router.post('/sessions/:id/replay', requireAuth, requirePerm('scan:run'), requireAttestation, async (req, res) => {
   const s = await loadSession(orgOf(req), paramId(req));
   if (!s) return res.status(404).json({ error: 'session not found' });
   const p = z.object({ snapshotId: z.string().min(1) }).safeParse(req.body);
@@ -208,7 +208,7 @@ router.post('/sessions/:id/replay', requireAuth, requireAttestation, async (req,
 });
 
 // POST …/crash — record an anomaly with an auto-snapshot repro bundle.
-router.post('/sessions/:id/crash', requireAuth, requireAttestation, async (req, res) => {
+router.post('/sessions/:id/crash', requireAuth, requirePerm('scan:run'), requireAttestation, async (req, res) => {
   const s = await loadSession(orgOf(req), paramId(req));
   if (!s) return res.status(404).json({ error: 'session not found' });
   const p = z.object({ reason: z.string().min(1).max(512) }).safeParse(req.body);
@@ -220,7 +220,7 @@ router.post('/sessions/:id/crash', requireAuth, requireAttestation, async (req, 
 });
 
 // POST …/fuzz-zero-day — deterministic boundary/memory/protocol zero-day fault probe + firmware binary inspection
-router.post('/sessions/:id/fuzz-zero-day', requireAuth, requireAttestation, async (req, res) => {
+router.post('/sessions/:id/fuzz-zero-day', requireAuth, requirePerm('scan:run'), requireAttestation, async (req, res) => {
   const s = await loadSession(orgOf(req), paramId(req));
   if (!s) return res.status(404).json({ error: 'session not found' });
   const p = z

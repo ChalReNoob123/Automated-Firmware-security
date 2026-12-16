@@ -14,10 +14,9 @@ import { startTelemetryBroadcaster } from './tasks/telemetryBroadcaster.js';
 const PORT = parseInt(process.env.PORT || '3001', 10);
 
 app.post('/api/log-error', (req, res) => {
-  console.error('\n\n--- UI ERROR REPORT ---');
-  console.error(req.body.stack);
-  console.error(req.body.info);
-  console.error('-----------------------\n\n');
+  const stack = typeof req.body?.stack === 'string' ? req.body.stack.replace(/[\r\n]+/g, ' ').slice(0, 1000) : '';
+  const info = typeof req.body?.info === 'string' ? req.body.info.replace(/[\r\n]+/g, ' ').slice(0, 1000) : '';
+  logger.warn({ stack, info }, 'UI error report received');
   res.sendStatus(200);
 });
 
@@ -52,7 +51,7 @@ server.listen(PORT, async () => {
   logger.info('Launching Python Virtualization Orchestrator (port 3002)...');
   const pyProc = spawn('python', ['backend/virtualization_server.py'], {
     stdio: 'inherit',
-    shell: true
+    shell: false
   });
   pyProc.on('error', (err) => {
     logger.error(`CRITICAL: Failed to launch Python Virtualization Server: ${err.message}`);

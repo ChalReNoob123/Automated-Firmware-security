@@ -73,7 +73,7 @@ export function onSpatialPresence(fn: (orgId: string, peer: SpatialPeer) => void
 }
 
 // ── SIEM & Tamper-Evident Audit Chain ──
-router.get('/siem/stream', requireAuth, async (req, res) => {
+router.get('/siem/stream', requireAuth, requirePerm('read:audit'), async (req, res) => {
   const u = userOf(req);
   const limit = Math.min(200, Math.max(1, Number(req.query.limit ?? 60) || 60));
   const [events, chain] = await Promise.all([getSiemEventsAsync(u.org, limit), verifyAuditChainAsync()]);
@@ -86,7 +86,7 @@ router.get('/siem/stream', requireAuth, async (req, res) => {
 });
 
 // Real-time Server-Sent Events (SSE) push for SIEM alerts
-router.get('/siem/live', requireAuth, (req, res) => {
+router.get('/siem/live', requireAuth, requirePerm('read:audit'), (req, res) => {
   const u = userOf(req);
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');

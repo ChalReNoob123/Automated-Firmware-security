@@ -229,6 +229,7 @@ async function main() {
     SF_PG_PASSWORD: existing.SF_PG_PASSWORD || randomBytes(18).toString('base64url'),
     JWT_SECRET: existing.JWT_SECRET || randomBytes(32).toString('base64url'),
     JWT_REFRESH_SECRET: existing.JWT_REFRESH_SECRET || randomBytes(32).toString('base64url'),
+    FIRMWARE_ENC_KEY: existing.FIRMWARE_ENC_KEY || randomBytes(32).toString('hex'),
     PUBLIC_API_URL: publicApi,
     NEXT_PUBLIC_API_URL: existing.NEXT_PUBLIC_API_URL || publicApi,
     PUBLIC_WEB_URL: publicWeb,

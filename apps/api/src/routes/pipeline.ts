@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
-import { requireAuth } from '../middleware/rbac.js';
+import { requireAuth, requirePerm } from '../middleware/rbac.js';
 import { requireAttestation } from './devices.js';
 import { getFirmware, getRunDoc, nextAnalysisRunSeq, persistAnalysisRun, putRun } from '../store.js';
 import {
@@ -274,7 +274,7 @@ async function executeQueuedUpload(org: string, run: QueuedRun, data: Uint8Array
 // Gated by BOTH auth and the attestation row (no test without logged authorization).
 // profile:'demo' additionally launches the pooled engine on the labeled
 // synthetic image so throughput is real, measured, and pollable.
-router.post('/runs', requireAuth, requireAttestation, async (req, res) => {
+router.post('/runs', requireAuth, requirePerm('scan:run'), requireAttestation, async (req, res) => {
   const p = z
     .object({
       firmwareId: z.string().min(1).max(64).optional(),

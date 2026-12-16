@@ -4,7 +4,7 @@ import { firmwareEncryptionConfigured } from '../firmwareCrypto.js';
 
 // URL-level traversal, smuggling, and query injection signatures (scoped to URL/query,
 // never inspecting JSON request bodies where firmware analysis strings legitimately live).
-const TRAVERSAL_RE = /(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%00|\\x00/i;
+const TRAVERSAL_RE = /(?:^|[\\/=])\.\.(?:[\\/]|$)|%2e%2e|%00|\\x00/i;
 const QUERY_PROBE_RE = /(?:<script\b|union\s+select\b|<!entity\b|169\.254\.169\.254)/i;
 const BAD_HOST_HEADER_RE = /[\s@\r\n,\\/]/;
 const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH']);
@@ -70,7 +70,24 @@ export function pathAndHeaderGuard(req: Request, res: Response, next: NextFuncti
     blockedProbes += 1;
     return res.status(414).json({ error: 'URI Too Long' });
   }
-  if (TRAVERSAL_RE.test(rawUrl) || QUERY_PROBE_RE.test(rawUrl)) {
+  let decodedUrl = rawUrl;
+  for (let pass = 0; pass < 2; pass++) {
+    try {
+      const next = decodeURIComponent(decodedUrl);
+      if (next === decodedUrl) break;
+      decodedUrl = next;
+    } catch {
+      blockedProbes += 1;
+      void audit('waf_url_probe_blocked', { ip: req.ip });
+      return res.status(400).json({ error: 'Malformed percent-encoding rejected' });
+    }
+  }
+  if (
+    TRAVERSAL_RE.test(rawUrl) ||
+    QUERY_PROBE_RE.test(rawUrl) ||
+    TRAVERSAL_RE.test(decodedUrl) ||
+    QUERY_PROBE_RE.test(decodedUrl)
+  ) {
     blockedProbes += 1;
     void audit('waf_url_probe_blocked', { ip: req.ip });
     return res.status(400).json({ error: 'Malformed or unsafe request URI rejected' });
