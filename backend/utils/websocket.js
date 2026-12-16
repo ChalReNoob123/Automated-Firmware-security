@@ -65,45 +65,10 @@ export const initWebSocket = (wss) => {
           return;
         }
 
-        // Terminal logic for TryHackMe VM equivalent
-        if (msg.event === 'terminal_start' && ws.isAuthed) {
-          if (ws.shellProcess) return; // already running
-          const shellPath = os.platform() === 'win32' ? 'powershell.exe' : 'bash';
-          logger.info(`Starting interactive VM shell: ${shellPath}`);
-          ws.shellProcess = spawn(shellPath, [], {
-            cwd: process.cwd(),
-            env: process.env
-          });
-
-          ws.shellProcess.stdout.on('data', (data) => {
-            if (ws.readyState === 1) {
-              ws.send(JSON.stringify({ event: 'terminal_output', data: data.toString() }));
-            }
-          });
-
-          ws.shellProcess.stderr.on('data', (data) => {
-            if (ws.readyState === 1) {
-              ws.send(JSON.stringify({ event: 'terminal_output', data: data.toString() }));
-            }
-          });
-
-          ws.shellProcess.on('close', (code) => {
-            logger.info(`VM shell exited with code ${code}`);
-            ws.shellProcess = null;
-            if (ws.readyState === 1) {
-               ws.send(JSON.stringify({ event: 'terminal_exit', code }));
-            }
-          });
-          return;
-        }
-
-        if (msg.event === 'terminal_input' && ws.isAuthed && ws.shellProcess) {
-          ws.shellProcess.stdin.write(msg.data);
-          return;
-        }
-
-        if (msg.event === 'terminal_stop' && ws.isAuthed && ws.shellProcess) {
-          ws.shellProcess.kill();
+        // Interactive host shell spawn is disabled by security policy (defense against WS RCE)
+        if (msg.event === 'terminal_start' || msg.event === 'terminal_input' || msg.event === 'terminal_stop') {
+          ws.send(JSON.stringify({ event: 'terminal_error', error: 'Interactive host shell execution is disabled by security policy.' }));
+          ws.close(1008, 'Host shell disabled');
           return;
         }
 

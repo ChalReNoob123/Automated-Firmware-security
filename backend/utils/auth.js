@@ -6,8 +6,13 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
-const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
-const JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || 'dev-refresh-secret-change-me';
+const EPHEMERAL_ACCESS_FALLBACK = crypto.randomBytes(32).toString('hex');
+const EPHEMERAL_REFRESH_FALLBACK = crypto.randomBytes(32).toString('hex');
+if (process.env.NODE_ENV === 'production' && (!process.env.JWT_SECRET || !process.env.JWT_REFRESH_SECRET)) {
+  throw new Error('FATAL: JWT_SECRET and JWT_REFRESH_SECRET must be set in production');
+}
+const JWT_SECRET = process.env.JWT_SECRET || EPHEMERAL_ACCESS_FALLBACK;
+const JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || EPHEMERAL_REFRESH_FALLBACK;
 
 export const hashPassword = async (pw) => {
   return await bcrypt.hash(pw, 14);
@@ -22,7 +27,7 @@ export const signAccessToken = (user) => {
   const token = jwt.sign(
     { sub: user.id, username: user.username, role: user.role, jti },
     JWT_SECRET,
-    { expiresIn: '15m', issuer: 'sentinelgrid' }
+    { algorithm: 'HS256', expiresIn: '15m', issuer: 'sentinelgrid' }
   );
   return { token, jti };
 };
@@ -33,7 +38,7 @@ export const signRefreshToken = (user, days = 7) => {
   const token = jwt.sign(
     { sub: user.id, username: user.username, jti },
     JWT_REFRESH_SECRET,
-    { expiresIn: `${days}d` }
+    { algorithm: 'HS256', expiresIn: `${days}d` }
   );
   
   db.prepare('INSERT INTO refresh_tokens (jti, user_id, username, expires_at) VALUES (?, ?, ?, ?)')
@@ -43,19 +48,19 @@ export const signRefreshToken = (user, days = 7) => {
 };
 
 export const verifyJWT = (token) => {
-  return jwt.verify(token, JWT_SECRET, { issuer: 'sentinelgrid' });
+  return jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'], issuer: 'sentinelgrid' });
 };
 
 export const verifyRefreshToken = (token) => {
-  return jwt.verify(token, JWT_REFRESH_SECRET);
+  return jwt.verify(token, JWT_REFRESH_SECRET, { algorithms: ['HS256'] });
 };
 
 export const signTempToken = (userId) => {
-  return jwt.sign({ sub: userId, type: 'temp' }, JWT_SECRET, { expiresIn: '5m' });
+  return jwt.sign({ sub: userId, type: 'temp' }, JWT_SECRET, { algorithm: 'HS256', expiresIn: '5m' });
 };
 
 export const verifyTempToken = (token) => {
-  const p = jwt.verify(token, JWT_SECRET);
+  const p = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
   if (p.type !== 'temp') throw new Error('Not a temp token');
   return p;
 };

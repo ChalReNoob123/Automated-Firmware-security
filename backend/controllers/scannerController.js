@@ -122,8 +122,13 @@ export const exportFindings = (req, res) => {
       html: 'text/html' 
     };
     
+    const safeSessionId = String(sessionId).replace(/[^a-zA-Z0-9._-]/g, '_');
     res.setHeader('Content-Type', types[format]);
-    res.setHeader('Content-Disposition', `attachment; filename="scan-${sessionId}.${format === 'html' ? 'html' : format === 'splunk' ? 'ndjson' : format}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (format === 'html') {
+      res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
+    }
+    res.setHeader('Content-Disposition', `attachment; filename="scan-${safeSessionId}.${format === 'html' ? 'html' : format === 'splunk' ? 'ndjson' : format}"`);
     res.send(content);
   } catch (err) {
     res.status(500).json({ error: 'Export failed' });

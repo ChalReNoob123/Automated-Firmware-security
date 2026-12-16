@@ -109,9 +109,11 @@ export type GzipMember = {
 const GZ_OS: Record<number, string> = { 0: 'FAT', 3: 'Unix', 7: 'Macintosh', 11: 'NTFS' };
 const INFLATE_CAP = 32 * 1024 * 1024;
 const MAX_INFLATE_OUTPUT = 32 * 1024 * 1024;
+const MAX_CUMULATIVE_INFLATE = 64 * 1024 * 1024;
 
 export function carveGzip(buf: Uint8Array): GzipMember[] {
   const out: GzipMember[] = [];
+  let totalInflated = 0;
   for (let off = 0; off + 10 <= buf.length; off++) {
     if (!(buf[off] === 0x1f && buf[off + 1] === 0x8b && buf[off + 2] === 0x08)) continue;
     const flg = buf[off + 3];
@@ -141,13 +143,19 @@ export function carveGzip(buf: Uint8Array): GzipMember[] {
     }
     let inflatedBytes: number | null = null;
     let bombSuspected = false;
-    try {
-      const slice = Buffer.from(buf.subarray(off, Math.min(buf.length, off + INFLATE_CAP)));
-      inflatedBytes = gunzipSync(slice, { maxOutputLength: MAX_INFLATE_OUTPUT }).length;
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException | null)?.code;
-      if (code === 'ERR_BUFFER_TOO_LARGE') bombSuspected = true;
-      inflatedBytes = null;
+    if (totalInflated < MAX_CUMULATIVE_INFLATE) {
+      try {
+        const remainingBudget = Math.max(1024, Math.min(MAX_INFLATE_OUTPUT, MAX_CUMULATIVE_INFLATE - totalInflated));
+        const slice = Buffer.from(buf.subarray(off, Math.min(buf.length, off + INFLATE_CAP)));
+        inflatedBytes = gunzipSync(slice, { maxOutputLength: remainingBudget }).length;
+        totalInflated += inflatedBytes;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException | null)?.code;
+        if (code === 'ERR_BUFFER_TOO_LARGE') bombSuspected = true;
+        inflatedBytes = null;
+      }
+    } else {
+      bombSuspected = true;
     }
     out.push({
       offset: off,

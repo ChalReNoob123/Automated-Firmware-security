@@ -50,7 +50,13 @@ function checkProxyRateLimit(ip: string): { allowed: boolean; remaining: number;
     for (const [k, v] of proxyRateBuckets) {
       if (v.resetAt <= now) proxyRateBuckets.delete(k);
     }
-    if (proxyRateBuckets.size > 2048) proxyRateBuckets.clear();
+    if (proxyRateBuckets.size > 2048) {
+      // Evict oldest entries instead of clearing all active rate-limit state.
+      for (const k of proxyRateBuckets.keys()) {
+        proxyRateBuckets.delete(k);
+        if (proxyRateBuckets.size <= 1024) break;
+      }
+    }
   }
   const existing = proxyRateBuckets.get(ip);
   if (!existing || existing.resetAt <= now) {
@@ -94,7 +100,10 @@ async function handleProxy(req: NextRequest, context: { params: Promise<{ path: 
     }
   }
 
-  const clientIp = (req.headers.get('x-forwarded-for') ?? 'local').split(',')[0].trim() || 'local';
+  const clientIp =
+    (req.headers.get('cf-connecting-ip') ?? req.headers.get('x-real-ip') ?? req.headers.get('x-forwarded-for') ?? 'local')
+      .split(',')[0]
+      .trim() || 'local';
   const rate = checkProxyRateLimit(clientIp);
   if (!rate.allowed) {
     return NextResponse.json(
@@ -161,6 +170,10 @@ async function handleProxy(req: NextRequest, context: { params: Promise<{ path: 
 
   let body: ArrayBuffer | undefined;
   if (method !== 'GET' && method !== 'HEAD') {
+    const contentLen = Number(req.headers.get('content-length') ?? '0');
+    if (Number.isFinite(contentLen) && contentLen > 16 * 1024 * 1024) {
+      return NextResponse.json({ error: 'Payload exceeds 16 MB proxy guard limit' }, { status: 413 });
+    }
     body = await req.arrayBuffer();
     if (body.byteLength > 16 * 1024 * 1024) {
       return NextResponse.json({ error: 'Payload exceeds 16 MB proxy guard limit' }, { status: 413 });
@@ -206,7 +219,14 @@ async function handleProxy(req: NextRequest, context: { params: Promise<{ path: 
     outHeaders.set('x-dns-prefetch-control', 'off');
     outHeaders.set('cache-control', 'no-store');
 
+    const upstreamLen = Number(upstreamRes.headers.get('content-length') ?? '0');
+    if (Number.isFinite(upstreamLen) && upstreamLen > 32 * 1024 * 1024) {
+      return NextResponse.json({ error: 'Upstream response exceeds 32 MB proxy guard limit' }, { status: 502 });
+    }
     const payload = method === 'HEAD' ? null : await upstreamRes.arrayBuffer();
+    if (payload && payload.byteLength > 32 * 1024 * 1024) {
+      return NextResponse.json({ error: 'Upstream response exceeds 32 MB proxy guard limit' }, { status: 502 });
+    }
     return new NextResponse(payload, {
       status: upstreamRes.status,
       statusText: upstreamRes.statusText,

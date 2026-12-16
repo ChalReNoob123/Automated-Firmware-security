@@ -246,29 +246,90 @@ export async function audit(event: string, meta: { orgId?: string; userId?: stri
   try {
     const at = new Date().toISOString();
     const severity = classifyEventSeverity(event);
+    let record: SiemAuditRecord;
+
     if (pool) {
+      const orgParam = isUuid(meta.orgId) ? meta.orgId : null;
+      const userParam = isUuid(meta.userId) ? meta.userId : null;
+      const targetUserParam = isUuid(meta.targetId) ? meta.targetId : null;
+      const client = await pool.connect();
       try {
-        const head = await pool.query(`SELECT entry_hash FROM siem_events ORDER BY seq DESC LIMIT 1`);
-        if (head.rows[0]?.entry_hash) siemHeadHash = String(head.rows[0].entry_hash);
-      } catch {
-        /* ignore before migrate-013 */
+        await client.query('BEGIN');
+        await client.query('SELECT pg_advisory_xact_lock(73910421)');
+        let siemAvailable = true;
+        try {
+          await client.query('SAVEPOINT sp_siem_head');
+          const head = await client.query(`SELECT entry_hash FROM siem_events ORDER BY seq DESC LIMIT 1`);
+          await client.query('RELEASE SAVEPOINT sp_siem_head');
+          if (head.rows[0]?.entry_hash) siemHeadHash = String(head.rows[0].entry_hash);
+        } catch {
+          await client.query('ROLLBACK TO SAVEPOINT sp_siem_head').catch(() => undefined);
+          siemAvailable = false;
+        }
+        const seq = ++siemSeq;
+        const base: Omit<SiemAuditRecord, 'entryHash'> = {
+          seq,
+          event,
+          severity,
+          orgId: orgParam,
+          userId: userParam,
+          targetId: meta.targetId ?? null,
+          ip: meta.ip ?? null,
+          at,
+          prevHash: siemHeadHash,
+        };
+        const entryHash = hashSiemEntry(base);
+        siemHeadHash = entryHash;
+        record = { ...base, entryHash };
+        await client.query(
+          `INSERT INTO auth_audit (org_id, user_id, target_id, event, ip)
+           VALUES ($1, (SELECT id FROM users WHERE id=$2::uuid), (SELECT id FROM users WHERE id=$3::uuid), $4, $5)`,
+          [orgParam, userParam, targetUserParam, event, meta.ip ?? null]
+        );
+        if (siemAvailable) {
+          try {
+            await client.query('SAVEPOINT sp_siem_insert');
+            await client.query(
+              `INSERT INTO siem_events (org_id, user_id, target_id, event, severity, ip, prev_hash, entry_hash, created_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+              [orgParam, userParam, meta.targetId ?? null, event, severity, meta.ip ?? null, record.prevHash, record.entryHash, at]
+            );
+            await client.query('RELEASE SAVEPOINT sp_siem_insert');
+          } catch {
+            await client.query('ROLLBACK TO SAVEPOINT sp_siem_insert').catch(() => undefined);
+          }
+        }
+        await client.query('COMMIT');
+      } catch (txErr) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        throw txErr;
+      } finally {
+        client.release();
       }
+    } else {
+      const seq = ++siemSeq;
+      const base: Omit<SiemAuditRecord, 'entryHash'> = {
+        seq,
+        event,
+        severity,
+        orgId: meta.orgId ?? null,
+        userId: meta.userId ?? null,
+        targetId: meta.targetId ?? null,
+        ip: meta.ip ?? null,
+        at,
+        prevHash: siemHeadHash,
+      };
+      const entryHash = hashSiemEntry(base);
+      siemHeadHash = entryHash;
+      record = { ...base, entryHash };
+      await query(`INSERT INTO auth_audit (org_id, user_id, target_id, event, ip) VALUES ($1,$2,$3,$4,$5)`, [
+        meta.orgId ?? null,
+        meta.userId ?? null,
+        meta.targetId ?? null,
+        event,
+        meta.ip ?? null,
+      ]);
     }
-    const seq = ++siemSeq;
-    const base: Omit<SiemAuditRecord, 'entryHash'> = {
-      seq,
-      event,
-      severity,
-      orgId: meta.orgId ?? null,
-      userId: meta.userId ?? null,
-      targetId: meta.targetId ?? null,
-      ip: meta.ip ?? null,
-      at,
-      prevHash: siemHeadHash,
-    };
-    const entryHash = hashSiemEntry(base);
-    siemHeadHash = entryHash;
-    const record: SiemAuditRecord = { ...base, entryHash };
     siemRing.push(record);
     if (siemRing.length > SIEM_RING_MAX) siemRing.shift();
     for (const fn of siemListeners) {
@@ -286,33 +347,6 @@ export async function audit(event: string, meta: { orgId?: string; userId?: stri
           /* listener failure never blocks audit */
         }
       }
-    }
-
-    if (pool) {
-      const orgParam = isUuid(meta.orgId) ? meta.orgId : null;
-      const targetUserParam = isUuid(meta.targetId) ? meta.targetId : null;
-      await pool.query(
-        `INSERT INTO auth_audit (org_id, user_id, target_id, event, ip)
-         VALUES ($1, (SELECT id FROM users WHERE id=$2::uuid), (SELECT id FROM users WHERE id=$3::uuid), $4, $5)`,
-        [orgParam, isUuid(meta.userId) ? meta.userId : null, targetUserParam, event, meta.ip ?? null]
-      );
-      try {
-        await pool.query(
-          `INSERT INTO siem_events (org_id, user_id, target_id, event, severity, ip, prev_hash, entry_hash, created_at)
-           VALUES ($1, (SELECT id FROM users WHERE id=$2::uuid), $3, $4, $5, $6, $7, $8, $9)`,
-          [orgParam, isUuid(meta.userId) ? meta.userId : null, meta.targetId ?? null, event, severity, meta.ip ?? null, record.prevHash, record.entryHash, at]
-        );
-      } catch {
-        /* ignore before migrate-013 */
-      }
-    } else {
-      await query(`INSERT INTO auth_audit (org_id, user_id, target_id, event, ip) VALUES ($1,$2,$3,$4,$5)`, [
-        meta.orgId ?? null,
-        meta.userId ?? null,
-        meta.targetId ?? null,
-        event,
-        meta.ip ?? null,
-      ]);
     }
     // Audit shipping: best-effort POST to AUDIT_WEBHOOK / SIEM_WEBHOOK_URL (SIEM/Slack/etc).
     // Fire-and-forget with a short timeout — shipping never blocks auth flows.
