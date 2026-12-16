@@ -81,6 +81,23 @@ export type SelfScanStatus = {
 
 export const MAX_SCAN_HISTORY = 30;
 const TOTAL_CHECKS = 7;
+const MIN_RUNTIME_SCAN_MS = 5_000;
+const MIN_TEST_SCAN_MS = 50;
+const MAX_SCAN_INTERVAL_MS = 3_600_000;
+const SELF_SCAN_PRESETS_MS = [5_000, 10_000, 15_000, 30_000, 60_000, 120_000, 300_000, 600_000, 1_800_000, 3_600_000] as const;
+
+export function resolveSelfScanPresetMs(requestedMs: number): number {
+  let best: number = 60_000;
+  let bestDiff = Infinity;
+  for (const preset of SELF_SCAN_PRESETS_MS) {
+    const diff = Math.abs(preset - requestedMs);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = preset;
+    }
+  }
+  return best;
+}
 
 // Explicit allowlist of the 15 intentionally public /v1/* endpoints.
 const PUBLIC_V1_ALLOWLIST = new Set<string>([
@@ -117,8 +134,14 @@ let probeOverrides: SelfScanProbeOverrides | null = null;
 const registeredProbes = new Map<string, ProbeCallback>();
 const scanHistory: SelfScanReport[] = [];
 
+function clampScanInterval(raw: number): number {
+  const floor = process.env.NODE_ENV === 'test' ? MIN_TEST_SCAN_MS : MIN_RUNTIME_SCAN_MS;
+  if (!Number.isFinite(raw) || raw <= 0) return 60_000;
+  return Math.min(MAX_SCAN_INTERVAL_MS, Math.max(floor, Math.trunc(raw)));
+}
+
 let scannerEnabled = true;
-let scanIntervalMs = Number(process.env.SELF_SCAN_INTERVAL_MS ?? 60_000) || 60_000;
+let scanIntervalMs = clampScanInterval(Number(process.env.SELF_SCAN_INTERVAL_MS ?? 60_000));
 let scanTimer: NodeJS.Timeout | null = null;
 let scanInFlight = false;
 let previousStatus: SelfScanReport['status'] | null = null;
@@ -693,7 +716,7 @@ function scheduleTimer(): void {
     scanTimer = null;
   }
   if (!scannerEnabled) return;
-  const safeMs = Math.max(50, scanIntervalMs || 60_000);
+  const safeMs = clampScanInterval(scanIntervalMs);
   scanTimer = setInterval(() => {
     if (!scannerEnabled || scanInFlight) return;
     scanInFlight = true;
@@ -706,7 +729,7 @@ function scheduleTimer(): void {
 
 export function startSelfScannerLoop(intervalMs?: number): void {
   if (intervalMs !== undefined && Number.isFinite(intervalMs) && intervalMs > 0) {
-    scanIntervalMs = Math.max(50, Math.trunc(intervalMs));
+    scanIntervalMs = clampScanInterval(intervalMs);
   }
   scannerEnabled = true;
   scheduleTimer();
@@ -722,7 +745,7 @@ export function pauseSelfScanner(): void {
 
 export function resumeSelfScanner(intervalMs?: number): void {
   if (intervalMs !== undefined && Number.isFinite(intervalMs) && intervalMs > 0) {
-    scanIntervalMs = Math.max(50, Math.trunc(intervalMs));
+    scanIntervalMs = clampScanInterval(intervalMs);
   }
   scannerEnabled = true;
   scheduleTimer();

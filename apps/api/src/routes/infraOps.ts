@@ -14,6 +14,7 @@ import {
 import {
   getSelfScanStatus,
   pauseSelfScanner,
+  resolveSelfScanPresetMs,
   resumeSelfScanner,
   runSelfScan,
 } from '../services/selfScanner.js';
@@ -96,7 +97,8 @@ router.post('/self-scan/toggle', requireAuth, requirePerm('scan:run'), async (re
 
   const u = userOf(req);
   if (parsed.data.enabled) {
-    resumeSelfScanner(parsed.data.intervalMs);
+    const safePreset = parsed.data.intervalMs !== undefined ? resolveSelfScanPresetMs(parsed.data.intervalMs) : undefined;
+    resumeSelfScanner(safePreset);
   } else {
     pauseSelfScanner();
   }

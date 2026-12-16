@@ -9,6 +9,11 @@ function jsonRes(body: unknown, status = 200): Response {
   });
 }
 
+function parseMockUrl(input: string | URL | Request): URL {
+  const raw = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+  return new URL(raw);
+}
+
 describe('Online CVE/CVSS Verification & Zero-Day Guidance', () => {
   beforeEach(() => {
     clearCveCacheForTest();
@@ -37,8 +42,11 @@ describe('Online CVE/CVSS Verification & Zero-Day Guidance', () => {
     let calls = 0;
     const mockFetch: typeof fetch = async (input, init) => {
       calls++;
-      const url = String(input);
-      expect(url.startsWith('https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=CVE-2020-11896')).toBe(true);
+      const parsed = parseMockUrl(input);
+      expect(parsed.protocol).toBe('https:');
+      expect(parsed.hostname).toBe('services.nvd.nist.gov');
+      expect(parsed.pathname).toBe('/rest/json/cves/2.0');
+      expect(parsed.searchParams.get('cveId')).toBe('CVE-2020-11896');
       expect(init?.redirect).toBe('error');
       return jsonRes({
         totalResults: 1,
@@ -77,11 +85,11 @@ describe('Online CVE/CVSS Verification & Zero-Day Guidance', () => {
 
   it('falls back to MITRE CVE Services v5 and CIRCL when earlier registries miss or fail', async () => {
     const mitreFetch: typeof fetch = async (input) => {
-      const url = String(input);
-      if (url.includes('services.nvd.nist.gov')) {
+      const parsed = parseMockUrl(input);
+      if (parsed.protocol === 'https:' && parsed.hostname === 'services.nvd.nist.gov') {
         throw new Error('NVD timeout');
       }
-      if (url.includes('cveawg.mitre.org')) {
+      if (parsed.protocol === 'https:' && parsed.hostname === 'cveawg.mitre.org') {
         return jsonRes({
           cveMetadata: { state: 'PUBLISHED', datePublished: '2024-02-01T12:00:00Z' },
           containers: {
@@ -105,16 +113,22 @@ describe('Online CVE/CVSS Verification & Zero-Day Guidance', () => {
     expect(mitreHit.sourcesChecked).toEqual(['nvd', 'mitre-cve']);
 
     const circlFetch: typeof fetch = async (input) => {
-      const url = String(input);
-      if (url.includes('services.nvd.nist.gov') || url.includes('cveawg.mitre.org')) {
+      const parsed = parseMockUrl(input);
+      if (
+        parsed.protocol === 'https:' &&
+        (parsed.hostname === 'services.nvd.nist.gov' || parsed.hostname === 'cveawg.mitre.org')
+      ) {
         return new Response('upstream error', { status: 503 });
       }
-      return jsonRes({
-        cvss3: 8.1,
-        cwe: 'CWE-78',
-        summary: 'Command injection in router web CGI.',
-        Published: '2023-05-01T00:00:00Z',
-      });
+      if (parsed.protocol === 'https:' && parsed.hostname === 'cve.circl.lu') {
+        return jsonRes({
+          cvss3: 8.1,
+          cwe: 'CWE-78',
+          summary: 'Command injection in router web CGI.',
+          Published: '2023-05-01T00:00:00Z',
+        });
+      }
+      return new Response('unexpected', { status: 500 });
     };
 
     const circlHit = await verifyCveOnline('CVE-2023-9991', { fetchFn: circlFetch });
@@ -129,8 +143,10 @@ describe('Online CVE/CVSS Verification & Zero-Day Guidance', () => {
     let notFoundCalls = 0;
     const notFoundFetch: typeof fetch = async (input) => {
       notFoundCalls++;
-      const url = String(input);
-      if (url.includes('services.nvd.nist.gov')) return jsonRes({ totalResults: 0, vulnerabilities: [] });
+      const parsed = parseMockUrl(input);
+      if (parsed.protocol === 'https:' && parsed.hostname === 'services.nvd.nist.gov') {
+        return jsonRes({ totalResults: 0, vulnerabilities: [] });
+      }
       return new Response('null', { status: 404 });
     };
 
@@ -149,7 +165,8 @@ describe('Online CVE/CVSS Verification & Zero-Day Guidance', () => {
     const flakyFetch: typeof fetch = async (input) => {
       attempt++;
       if (attempt <= 3) throw new Error('ECONNREFUSED');
-      if (String(input).includes('services.nvd.nist.gov')) {
+      const parsed = parseMockUrl(input);
+      if (parsed.protocol === 'https:' && parsed.hostname === 'services.nvd.nist.gov') {
         return jsonRes({
           totalResults: 1,
           vulnerabilities: [{ cve: { descriptions: [{ lang: 'en', value: 'Recovered entry' }] } }],
