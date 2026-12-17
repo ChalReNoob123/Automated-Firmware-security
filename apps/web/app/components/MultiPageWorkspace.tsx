@@ -66,12 +66,26 @@ export default function MultiPageWorkspace({
   );
   const [internalId, setInternalId] = useState<string>(fallbackId);
   const activeId = activePage !== undefined && pages.some((p) => p.id === activePage) ? activePage : internalId;
-  const [showAll, setShowAll] = useState(false);
+  const [viewMode, setViewMode] = useState<'single' | 'all' | 'index'>('single');
+  const showAll = viewMode === 'all';
+  const showIndex = viewMode === 'index';
   const [layout, setLayout] = useState<'topbar' | 'sidebar'>(defaultLayout);
   const [filterText, setFilterText] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
 
   const pageIdsKey = useMemo(() => pages.map((p) => p.id).join('|'), [pages]);
+
+  // Restore saved layout preference client-side without touching SSR markup
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem('sf_mp_layout_v1');
+      if (defaultLayout === 'topbar' && (saved === 'topbar' || saved === 'sidebar')) {
+        setLayout(saved);
+      }
+    } catch {
+      /* ignore storage errors */
+    }
+  }, [defaultLayout]);
 
   // Synchronize initial ?view= query parameter and browser back/forward history
   useEffect(() => {
@@ -82,7 +96,7 @@ export default function MultiPageWorkspace({
         if (fromUrl && pages.some((p) => p.id === fromUrl)) {
           setInternalId(fromUrl);
           onPageChange?.(fromUrl);
-          setShowAll(false);
+          setViewMode('single');
         }
       } catch {
         /* ignore URL read issues */
@@ -101,7 +115,7 @@ export default function MultiPageWorkspace({
       sfxSelect();
       setInternalId(id);
       onPageChange?.(id);
-      setShowAll(false);
+      setViewMode('single');
       try {
         const url = new URL(window.location.href);
         url.searchParams.set(queryParam, id);
@@ -169,7 +183,20 @@ export default function MultiPageWorkspace({
 
   if (pages.length === 0) return null;
 
-  const isSidebar = layout === 'sidebar' && !showAll;
+  const isSidebar = layout === 'sidebar' && viewMode === 'single';
+
+  const toggleLayout = () => {
+    triggerHaptic('tap');
+    setLayout((prev) => {
+      const next = prev === 'topbar' ? 'sidebar' : 'topbar';
+      try {
+        window.localStorage.setItem('sf_mp_layout_v1', next);
+      } catch {
+        /* ignore storage errors */
+      }
+      return next;
+    });
+  };
 
   return (
     <div className={isSidebar ? 'sf-mp-root sf-mp-layout-sidebar' : 'sf-mp-root'}>
@@ -244,12 +271,21 @@ export default function MultiPageWorkspace({
             className="sf-mp-all"
             title={layout === 'sidebar' ? 'Switch to Top Tabs layout' : 'Switch to Left Directory Sidebar layout'}
             aria-pressed={layout === 'sidebar'}
-            onClick={() => {
-              triggerHaptic('tap');
-              setLayout((l) => (l === 'topbar' ? 'sidebar' : 'topbar'));
-            }}
+            onClick={toggleLayout}
           >
             {layout === 'sidebar' ? 'Top Tabs' : 'Sidebar Index'}
+          </button>
+          <button
+            type="button"
+            className={showIndex ? 'sf-mp-all active' : 'sf-mp-all'}
+            aria-pressed={showIndex}
+            title="Show interactive card map of all sub-pages in this workspace"
+            onClick={() => {
+              triggerHaptic('tap');
+              setViewMode((m) => (m === 'index' ? 'single' : 'index'));
+            }}
+          >
+            {showIndex ? 'Close Index' : 'Page Index'}
           </button>
           <button
             type="button"
@@ -257,7 +293,7 @@ export default function MultiPageWorkspace({
             aria-pressed={showAll}
             onClick={() => {
               triggerHaptic('tap');
-              setShowAll((v) => !v);
+              setViewMode((m) => (m === 'all' ? 'single' : 'all'));
             }}
           >
             {showAll ? 'Single Page View' : `All Pages (${pages.length})`}
@@ -267,7 +303,54 @@ export default function MultiPageWorkspace({
 
       {/* Main Content Stage */}
       <div className="sf-mp-main">
-        {showAll ? (
+        {showIndex ? (
+          <motion.div
+            initial={reduced ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: reduced ? 0 : 0.2 }}
+            className="sf-mp-index-grid"
+            aria-label={`${label} directory overview`}
+          >
+            {visiblePages.map((p) => {
+              const globalIdx = pages.findIndex((pg) => pg.id === p.id);
+              const dotColor = p.tone ? TONE_COLOR[p.tone] : '#38bdf8';
+              const selected = p.id === current?.id;
+              return (
+                <button
+                  key={`idx-${p.id}`}
+                  type="button"
+                  onClick={() => selectPage(p.id)}
+                  className={selected ? 'sf-mp-index-card active' : 'sf-mp-index-card'}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
+                    <span className="sf-mp-num">{String(globalIdx + 1).padStart(2, '0')}</span>
+                    <span className="sf-mp-dot" style={{ background: dotColor, boxShadow: `0 0 8px ${dotColor}` }} aria-hidden />
+                    {p.category && <span className="sf-mp-cat">{p.category}</span>}
+                    {p.badge !== undefined && p.badge !== '' && (
+                      <span className="sf-mp-badge" style={{ marginLeft: 'auto' }}>{p.badge}</span>
+                    )}
+                  </div>
+                  <strong style={{ color: '#f8fafc', fontSize: 14, textAlign: 'left' }}>{p.label}</strong>
+                  {p.summary && (
+                    <span style={{ color: '#94a3b8', fontSize: 12, lineHeight: 1.45, textAlign: 'left' }}>{p.summary}</span>
+                  )}
+                  {p.kpis && p.kpis.length > 0 && (
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                      {p.kpis.map((k) => (
+                        <span key={k.label} className="sf-mp-kpi">
+                          {k.label}: <b>{k.value}</b>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <span style={{ color: '#38bdf8', fontSize: 11.5, marginTop: 'auto', textAlign: 'left', fontWeight: 600 }}>
+                    {selected ? 'Active Page ● Open →' : 'Open Sub-Page →'}
+                  </span>
+                </button>
+              );
+            })}
+          </motion.div>
+        ) : showAll ? (
           <div className="sf-mp-stack">
             {pages.map((p, idx) => (
               <section

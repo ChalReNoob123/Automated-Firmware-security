@@ -214,6 +214,9 @@ test('MultiPageWorkspace partitions dense workspaces into URL-synced accessible 
   assert.match(mp, /RenderBoundary/);
   assert.match(mp, /Copy View Link/);
   assert.match(mp, /Sidebar Index/);
+  assert.match(mp, /Page Index/);
+  assert.match(mp, /sf_mp_layout_v1/);
+  assert.match(mp, /sf-mp-index-grid/);
   assert.match(mp, /queryParam = 'view'/);
   assert.match(mp, /window\.history\.replaceState/);
   assert.match(mp, /sf-print-all-pages/);
@@ -224,6 +227,7 @@ test('MultiPageWorkspace partitions dense workspaces into URL-synced accessible 
   assert.match(css, /\.sf-mp-layout-sidebar/);
   assert.match(css, /\.sf-mp-breadcrumb/);
   assert.match(css, /\.sf-mp-kpi/);
+  assert.match(css, /\.sf-mp-index-grid/);
   assert.match(css, /\.sf-mp-tab\.active/);
   assert.match(css, /\.sf-print-all-pages\s*\{/);
 
@@ -233,13 +237,14 @@ test('MultiPageWorkspace partitions dense workspaces into URL-synced accessible 
     { file: 'dashboard/ThreatMonitor.tsx', ids: ['siem', 'watchdog', 'balancer'] },
     { file: 'FirmwareIntake.tsx', ids: ['upload', 'intelligence', 'zeroday', 'cli'] },
     { file: 'CopilotPanel.tsx', ids: ['scan', 'playbooks', 'console', 'guides'] },
-    { file: 'attacks/AttackRunner.tsx', ids: ['campaign', 'hunt', 'cli'] },
+    { file: 'attacks/AttackRunner.tsx', ids: ['campaign', 'hunt', 'matrix', 'cli'] },
     { file: 'EmulatorPanel.tsx', ids: ['console', 'fuzzer', 'snapshots', 'verify'] },
     { file: 'radar/RadarClient.tsx', ids: ['cve-check', 'nvd-radar', 'patch-proof', 'cli'] },
     { file: 'audit/AuditConsole.tsx', ids: ['endpoint', 'network', 'cli'] },
     { file: 'UsbConnector.tsx', ids: ['buses', 'fleet', 'manual', 'cve'] },
     { file: 'account/AccountClient.tsx', ids: ['credentials', 'teammates', 'sessions'] },
     { file: 'lab/AndroidLab.tsx', ids: ['targets', 'screen', 'zeroday', 'log', 'adb', 'snaps', 'sec', 'cli'] },
+    { file: 'findings/[id]/FindingDetail.tsx', ids: ['arithmetic', 'timeline', 'reasoning', 'repro'] },
   ];
 
   for (const { file, ids } of consumers) {

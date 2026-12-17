@@ -13,6 +13,8 @@ export type TerminalFrame = {
   text: string;
 };
 
+export type ScenarioCategory = 'memory' | 'boot-ota' | 'wireless-proto' | 'auth-crypto' | 'web-ipc';
+
 export type Scenario = {
   id: string;
   name: string;
@@ -22,6 +24,8 @@ export type Scenario = {
   cwe: string;
   cvePrecedent: string;
   cvss: number;
+  category?: ScenarioCategory;
+  zeroDayClass?: boolean;
   fixtureTarget: string;
   description: string;
   remediationSteps: string[];
@@ -349,6 +353,270 @@ export const SCENARIOS: Scenario[] = [
       { kind: 'snapshot', label: 'Pre-token PRNG state', note: 'pre-prng-seed' },
       { kind: 'input', label: 'Sample epoch-seeded session tokens', input: 'AUTH_PRNG_SAMPLE SEED=epoch_stub' },
       { kind: 'crash', label: 'Predictable session token verified', reason: 'CWE-330 weak srand(time) PRNG token forged (simulated)' },
+    ],
+  },
+  {
+    id: 'heap-integer-overflow-rce',
+    name: 'UPnP chunk integer-wrap heap overflow',
+    emb3d: 'EMB3D: CWE-190 integer wraparound leading to heap corruption',
+    severity: 'critical',
+    arch: 'arm',
+    cwe: 'CWE-190',
+    cvePrecedent: 'CVE-2023-26801',
+    cvss: 9.8,
+    category: 'memory',
+    zeroDayClass: true,
+    fixtureTarget: 'internal://fixture/arm-upnp-chunked-httpd',
+    description:
+      'Trigger 32-bit unsigned integer wraparound in chunked header allocation (size = hdr_len + 0x20 == 0x08) to uncover zero-day pre-auth heap overflow RCE.',
+    remediationSteps: [
+      'Use checked arithmetic helpers (__builtin_add_overflow / ck_add_size_t) before malloc() or calloc().',
+      'Reject UPnP/HTTP Content-Length headers exceeding strict upper bounds (e.g. 64 KB) at parser ingress.',
+      'Enable hardened heap metadata integrity + guard pages for network-facing daemons.',
+    ],
+    terminalFrames: [
+      { kind: 'sys', text: '[fixture] target=internal://fixture/arm-upnp-chunked-httpd arch=armv7l allocator=dlmalloc' },
+      { kind: 'cmd', text: 'sim@sandbox:~$ upnp-sim send-chunk --content-len 0xFFFFFFE8 --hdr-pad 0x20' },
+      { kind: 'ok', text: '  alloc_size = (0xFFFFFFE8 + 0x20) mod 2^32 = 8 bytes allocated at 0x21048' },
+      { kind: 'hit', text: '  ✖ HEAP CORRUPTION ZERO-DAY: memcpy(..., 0xFFFFFFE8) smashed chunk fd/bk pointers (CWE-190)' },
+      { kind: 'ok', text: '  ✓ remediation: validate size bounds with overflow-checked size_t arithmetic' },
+    ],
+    steps: [
+      { kind: 'boot', label: 'Boot UPnP daemon twin (armv7l)' },
+      { kind: 'snapshot', label: 'Baseline dlmalloc heap state', note: 'pre-upnp-intwrap' },
+      { kind: 'input', label: 'Send 32-bit integer wrap chunk length', input: 'UPNP_CHUNK_LEN=0xFFFFFFE8 HDR_PAD=0x20' },
+      { kind: 'crash', label: 'Heap unlink metadata corrupted', reason: 'CWE-190 uint32 wraparound caused arbitrary heap overwrite (simulated)' },
+    ],
+  },
+  {
+    id: 'format-string-aslr-leak',
+    name: 'Syslog diagnostic format-string & GOT overwrite',
+    emb3d: 'EMB3D: CWE-134 externally controlled format specifier zero-day',
+    severity: 'critical',
+    arch: 'aarch64',
+    cwe: 'CWE-134',
+    cvePrecedent: 'CVE-2022-30525',
+    cvss: 9.6,
+    category: 'memory',
+    zeroDayClass: true,
+    fixtureTarget: 'internal://fixture/aarch64-diag-syslogd',
+    description:
+      'Inject %p and %n specifiers into an unauthenticated telemetry hostname field passed straight to syslog(LOG_INFO, msg) to expose ASLR leak and arbitrary write primitives.',
+    remediationSteps: [
+      'Always pass explicit format strings: syslog(LOG_INFO, "%s", user_str) and compile with -Wformat-security -Werror.',
+      'Enable full RELRO (-Wl,-z,relro,-z,now) and FORTIFY_SOURCE=2 to block GOT writes and %n writes from writable segments.',
+      'Sanitize control and format characters on diagnostic telemetry ingress.',
+    ],
+    terminalFrames: [
+      { kind: 'sys', text: '[fixture] target=internal://fixture/aarch64-diag-syslogd relro=partial fortify=0' },
+      { kind: 'cmd', text: 'sim@sandbox:~$ fmt-sim telemetry --device-id "%p.%p.%p.%p.%n"' },
+      { kind: 'ok', text: '  leaked stack pointers=[0x7fb8c014a0, 0x55a9e21048] libc_base_exposed=true' },
+      { kind: 'hit', text: '  ✖ FORMAT STRING WRITE: syslog() dereferenced %n against GOT entry (CWE-134)' },
+      { kind: 'ok', text: '  ✓ remediation: compile -Werror=format-security + Full RELRO + FORTIFY_SOURCE=2' },
+    ],
+    steps: [
+      { kind: 'boot', label: 'Boot diagnostic syslogd twin (aarch64)' },
+      { kind: 'snapshot', label: 'Baseline GOT & stack pointers', note: 'pre-fmt-syslog' },
+      { kind: 'input', label: 'Submit format specifier telemetry probe', input: 'DIAG_LOG DEVICE_ID="%p.%p.%p.%n"' },
+      { kind: 'crash', label: 'ASLR leak & GOT write trapped', reason: 'CWE-134 unsanitized syslog format string arbitrary write (simulated)' },
+    ],
+  },
+  {
+    id: 'deserialization-rce-gadget',
+    name: 'Management RPC binary deserialization RCE',
+    emb3d: 'EMB3D: CWE-502 untrusted object deserialization gadget chain',
+    severity: 'critical',
+    arch: 'aarch64',
+    cwe: 'CWE-502',
+    cvePrecedent: 'CVE-2023-20198',
+    cvss: 9.8,
+    category: 'web-ipc',
+    zeroDayClass: true,
+    fixtureTarget: 'internal://fixture/aarch64-rpc-mgmt',
+    description:
+      'Feed an unauthenticated RPC TLV stream containing polymorphic gadget type tags to validate whether strict type allowlisting blocks zero-day remote code execution.',
+    remediationSteps: [
+      'Eliminate polymorphic/untyped binary serialization; use typed Protobuf or JSON schema validation.',
+      'Enforce explicit class/type allowlists prior to instantiating any RPC payload handler.',
+      'Terminate TLS + mutual auth at a separate reverse proxy before parsing management RPC frames.',
+    ],
+    terminalFrames: [
+      { kind: 'sys', text: '[fixture] target=internal://fixture/aarch64-rpc-mgmt endpoint=/rpc/config' },
+      { kind: 'cmd', text: 'sim@sandbox:~$ rpc-sim craft-gadget --tag EXEC_DISPATCH --payload "id; echo GADGET_OK"' },
+      { kind: 'ok', text: '  decoder resolved polymorphic class_id=0x8F02 without allowlist guard' },
+      { kind: 'hit', text: '  ✖ GADGET CHAIN RCE: invoke("ExecInvoker::run") reached zero-day shell sink (CWE-502)' },
+      { kind: 'ok', text: '  ✓ remediation: replace polymorphic decoder with signed Protobuf schema' },
+    ],
+    steps: [
+      { kind: 'boot', label: 'Boot RPC management portal twin (aarch64)' },
+      { kind: 'snapshot', label: 'Baseline RPC handler table', note: 'pre-rpc-deser' },
+      { kind: 'input', label: 'Transmit untrusted polymorphic gadget payload', input: 'RPC_DECODE CLASS=0x8F02 CMD="id"' },
+      { kind: 'crash', label: 'Gadget RCE sink reached', reason: 'CWE-502 unsafe binary deserialization gadget execution (simulated)' },
+    ],
+  },
+  {
+    id: 'toctou-flash-verify-race',
+    name: 'OTA staging TOCTOU signature verify race',
+    emb3d: 'EMB3D: CWE-367 time-of-check to time-of-use flash swap race',
+    severity: 'critical',
+    arch: 'arm',
+    cwe: 'CWE-367',
+    cvePrecedent: 'CVE-2021-3449',
+    cvss: 9.2,
+    category: 'boot-ota',
+    zeroDayClass: true,
+    fixtureTarget: 'internal://fixture/arm-ota-flasher',
+    description:
+      'Race /tmp/ota_stage.bin in the window between RSA/Ed25519 signature check and mtd flash burner open() to expose TOCTOU unsigned firmware installation zero-days.',
+    remediationSteps: [
+      'Hold an open O_RDONLY file descriptor across both verify_signature(fd) and mtd_write(fd) without re-opening by path.',
+      'Stage OTA payloads exclusively inside a root-owned 0700 directory on tmpfs or sealed partition.',
+      'Perform hash + Ed25519 verification on streamed chunks inside RAM before committing to flash blocks.',
+    ],
+    terminalFrames: [
+      { kind: 'sys', text: '[fixture] target=internal://fixture/arm-ota-flasher stage=/tmp/ota_stage.bin' },
+      { kind: 'cmd', text: 'sim@sandbox:~$ toctou-sim race --check verify_sig --swap /tmp/ota_evil.bin' },
+      { kind: 'ok', text: '  window=14ms between verify_sig(path) and flash_write(open(path))' },
+      { kind: 'hit', text: '  ✖ TOCTOU RACE WON: unsigned flash image committed after valid verify_sig() (CWE-367)' },
+      { kind: 'ok', text: '  ✓ remediation: verify & flash from immutable open file descriptor / memfd' },
+    ],
+    steps: [
+      { kind: 'boot', label: 'Boot OTA flash daemon twin (arm)' },
+      { kind: 'snapshot', label: 'Clean OTA stage partition', note: 'pre-ota-toctou' },
+      { kind: 'input', label: 'Trigger signature verify + symlink swap race', input: 'OTA_RACE_SWAP PATH=/tmp/ota_stage.bin' },
+      { kind: 'crash', label: 'Unsigned block written after verify', reason: 'CWE-367 TOCTOU window bypassed OTA Ed25519 verification (simulated)' },
+    ],
+  },
+  {
+    id: 'secureboot-dma-pcie-bypass',
+    name: 'External DMA / IOMMU TrustZone key extraction',
+    emb3d: 'EMB3D: CWE-1188 unmasked peripheral DMA ring aperture',
+    severity: 'critical',
+    arch: 'aarch64',
+    cwe: 'CWE-1188',
+    cvePrecedent: 'CVE-2020-24572',
+    cvss: 9.3,
+    category: 'boot-ota',
+    zeroDayClass: true,
+    fixtureTarget: 'internal://fixture/aarch64-tz-iommu',
+    description:
+      'Audit whether early SoC boot stages configure SMMU/IOMMU and TZASC memory firewalls before initializing PCIe/USB peripheral DMA descriptors.',
+    remediationSteps: [
+      'Enable ARM SMMU/IOMMU isolation and strict DMAR mappings prior to enabling bus mastering on PCIe/USB bridges.',
+      'Lock down TrustZone Address Space Controller (TZASC) apertures over key storage SRAM before HLOS handoff.',
+      'Zeroize bootloader cryptographic scratch buffers immediately upon handoff.',
+    ],
+    terminalFrames: [
+      { kind: 'sys', text: '[fixture] target=internal://fixture/aarch64-tz-iommu smmu=bypass tzasc=open' },
+      { kind: 'cmd', text: 'sim@sandbox:~$ dma-sim peek --aperture 0x09000000 --len 64' },
+      { kind: 'ok', text: '  bus-master PCIe descriptor read SRAM window without SMMU translation fault' },
+      { kind: 'hit', text: '  ✖ KEY MATERIAL EXPOSED: DMA ring read 32-byte AES-GCM root key from SRAM (CWE-1188)' },
+      { kind: 'ok', text: '  ✓ remediation: lock SMMU/TZASC regions before peripheral bus initialization' },
+    ],
+    steps: [
+      { kind: 'boot', label: 'Boot SoC firmware twin with PCIe/SMMU model' },
+      { kind: 'snapshot', label: 'Pre-DMA aperture isolation check', note: 'pre-dma-peek' },
+      { kind: 'input', label: 'Issue peripheral DMA descriptor read', input: 'DMA_PEEK ADDR=0x09000000 LEN=64' },
+      { kind: 'crash', label: 'Unmasked SRAM key region read', reason: 'CWE-1188 unmasked peripheral DMA extracted TrustZone key (simulated)' },
+    ],
+  },
+  {
+    id: 'bootloader-env-cmd-inject',
+    name: 'U-Boot FIT config bootargs injection',
+    emb3d: 'EMB3D: CWE-94 unsigned bootloader environment splicing',
+    severity: 'critical',
+    arch: 'arm',
+    cwe: 'CWE-94',
+    cvePrecedent: 'CVE-2022-34835',
+    cvss: 9.1,
+    category: 'boot-ota',
+    zeroDayClass: true,
+    fixtureTarget: 'internal://fixture/arm-uboot-fit',
+    description:
+      'Verify whether mutable U-Boot flash environment partitions allow appending init=/bin/sh bootargs even when the kernel FIT image uses RSA-2048 signatures.',
+    remediationSteps: [
+      'Compile U-Boot with CONFIG_ENV_WRITEABLE_LIST=y and CONFIG_FIT_SIGNATURE=y forcing signed kernel cmdlines.',
+      'Enable CONFIG_BOOTCOMMAND hardening and ignore flash-stored bootargs in production builds.',
+      'Bind rootfs dm-verity hashes directly inside the signed initramfs / FIT config.',
+    ],
+    terminalFrames: [
+      { kind: 'sys', text: '[fixture] target=internal://fixture/arm-uboot-fit fit_sig=RSA2048 env_auth=NONE' },
+      { kind: 'cmd', text: 'sim@sandbox:~$ uboot-sim splice-env --var bootargs --append "init=/bin/sh"' },
+      { kind: 'ok', text: '  FIT signature=VALID; mutable flash env override accepted bootargs' },
+      { kind: 'hit', text: '  ✖ SECURE BOOT BYPASS: kernel spawned /bin/sh via unsigned env bootargs (CWE-94)' },
+      { kind: 'ok', text: '  ✓ remediation: lock cmdline inside signed FIT + enable CONFIG_ENV_WRITEABLE_LIST' },
+    ],
+    steps: [
+      { kind: 'boot', label: 'Boot U-Boot FIT verification twin (arm)' },
+      { kind: 'snapshot', label: 'Clean signed FIT environment baseline', note: 'pre-uboot-env' },
+      { kind: 'input', label: 'Splice unsigned bootargs override', input: 'UBOOT_ENV_SET bootargs="console=ttyS0 init=/bin/sh"' },
+      { kind: 'crash', label: 'Signed FIT booted with untrusted init', reason: 'CWE-94 unsigned U-Boot env injection bypassed Verified Boot (simulated)' },
+    ],
+  },
+  {
+    id: 'kernel-ioctl-oob-write',
+    name: 'Vendor kernel ioctl() out-of-bounds slab write',
+    emb3d: 'EMB3D: CWE-787 missing copy_from_user bounds check',
+    severity: 'critical',
+    arch: 'aarch64',
+    cwe: 'CWE-787',
+    cvePrecedent: 'CVE-2023-2163',
+    cvss: 9.7,
+    category: 'memory',
+    zeroDayClass: true,
+    fixtureTarget: 'internal://fixture/aarch64-kernel-ioctl',
+    description:
+      'Fuzz proprietary vendor character device ioctl commands (/dev/sf_rf_ctrl) with unvalidated user pointer length fields to surface kernel slab LPE zero-days.',
+    remediationSteps: [
+      'Validate caller-supplied struct lengths against sizeof(kbuf) before copy_from_user().',
+      'Enforce CAP_SYS_ADMIN checks and strict SELinux ioctl whitelisting (allowxperm) on /dev/sf_rf_ctrl.',
+      'Build kernels with CONFIG_SLAB_FREELIST_HARDENED=y and KASAN/KFENCE regression testing.',
+    ],
+    terminalFrames: [
+      { kind: 'sys', text: '[fixture] target=internal://fixture/aarch64-kernel-ioctl dev=/dev/sf_rf_ctrl' },
+      { kind: 'cmd', text: 'sim@sandbox:~$ kfuzz-sim ioctl --dev /dev/sf_rf_ctrl --cmd 0xC0085201 --len 4096' },
+      { kind: 'ok', text: '  driver kmalloc-256 slab buffer called copy_from_user(kbuf, arg, 4096)' },
+      { kind: 'hit', text: '  ✖ KASAN PANIC ZERO-DAY: slab-out-of-bounds write at kmalloc-256+0x100 (CWE-787)' },
+      { kind: 'ok', text: '  ✓ remediation: cap user size <= sizeof(kbuf) + SELinux ioctl allowxperm' },
+    ],
+    steps: [
+      { kind: 'boot', label: 'Boot vendor kernel module twin (aarch64)' },
+      { kind: 'snapshot', label: 'Clean kmalloc-256 kernel slab baseline', note: 'pre-ioctl-oob' },
+      { kind: 'input', label: 'Send oversized ioctl length payload', input: 'IOCTL_RF_CTRL CMD=0xC0085201 LEN=4096' },
+      { kind: 'crash', label: 'KASAN slab OOB write trapped', reason: 'CWE-787 vendor ioctl kernel slab overflow LPE zero-day (simulated)' },
+    ],
+  },
+  {
+    id: 'wifi-krack-nonce-reuse',
+    name: 'WPA2 4-way handshake PTK nonce reinstall',
+    emb3d: 'EMB3D: CWE-323 EAPOL-Key Msg3 replay forcing key reuse',
+    severity: 'high',
+    arch: 'mipsel',
+    cwe: 'CWE-323',
+    cvePrecedent: 'CVE-2017-13077',
+    cvss: 8.6,
+    category: 'wireless-proto',
+    zeroDayClass: true,
+    fixtureTarget: 'internal://fixture/mipsel-wpa-supplicant',
+    description:
+      'Replay EAPOL-Key Message 3 in a stateful wireless supplicant fixture to check if pairwise transient key (PTK) nonces reset to zero under WPA2 CCMP.',
+    remediationSteps: [
+      'Patch wpa_supplicant to install PTK/GTK keys at most once per 4-way handshake.',
+      'Zeroize TK from driver memory immediately after initial key installation and enable WPA3-SAE / PMF (802.11w).',
+      'Enforce strict replay counter monotonicity across EAPOL-Key state transitions.',
+    ],
+    terminalFrames: [
+      { kind: 'sys', text: '[fixture] target=internal://fixture/mipsel-wpa-supplicant iface=wlan0' },
+      { kind: 'cmd', text: 'sim@sandbox:~$ eapol-sim replay-msg3 --handshake-id 0x12 --reset-rsc' },
+      { kind: 'ok', text: '  supplicant state=PTKINITDONE processed duplicate Msg3 replay_cnt=2' },
+      { kind: 'hit', text: '  ✖ NONCE RESET DETECTED: CCMP TX packet number PN=1 reused under existing PTK (CWE-323)' },
+      { kind: 'ok', text: '  ✓ remediation: block duplicate PTK installation + enable WPA3-SAE / 802.11w PMF' },
+    ],
+    steps: [
+      { kind: 'boot', label: 'Boot MIPS Wi-Fi supplicant twin' },
+      { kind: 'snapshot', label: 'Post-Msg2 handshake state', note: 'pre-eapol-msg3-replay' },
+      { kind: 'input', label: 'Replay EAPOL-Key Message 3 frame', input: 'EAPOL_REPLAY MSG=3 REPLAY_CNT=2' },
+      { kind: 'crash', label: 'PTK nonce zeroed & reused', reason: 'CWE-323 WPA2 KRACK nonce reinstallation vulnerability (simulated)' },
     ],
   },
 ];
