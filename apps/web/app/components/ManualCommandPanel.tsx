@@ -43,7 +43,7 @@ export default function ManualCommandPanel({
         borderColor: 'rgba(148, 163, 184, 0.2)',
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
         <div>
           <div style={{ fontSize: 10.5, letterSpacing: 1.4, color: '#38bdf8', fontWeight: 700, fontFamily: 'var(--font-mono), monospace' }}>
             MANUAL CLI &amp; API COMMANDS
@@ -52,7 +52,7 @@ export default function ManualCommandPanel({
             Run &amp; verify {guide?.title ?? moduleKey} directly from your terminal
           </div>
         </div>
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           {guide && (
             <a href={guide.guideHref} className="sf-btn" style={{ padding: '5px 11px', fontSize: 11.5, minHeight: 30 }}>
               Architecture &amp; Playbook Guide →

@@ -296,4 +296,9 @@ test('MultiPageWorkspace partitions dense workspaces into URL-synced accessible 
   assert.match(storyStage, /sf-spatial-brackets/);
   const menuSrc = readAppFile('MenuOverlay.tsx');
   assert.match(menuSrc, /sf-menu-search/);
+
+  const bannerSrc = readAppFile('components/ProcessBanner.tsx');
+  assert.match(bannerSrc, /sf-process-head/);
+  assert.match(bannerSrc, /sf-process-engines/);
+  assert.match(bannerSrc, /sf-process-summary/);
 });
