@@ -5,6 +5,7 @@ import { Badge, Card, Code, Empty, glassGlow } from '../components/ui';
 import ProcessBanner from '../components/ProcessBanner';
 import CveVerifyPanel from '../components/CveVerifyPanel';
 import ManualCommandPanel from '../components/ManualCommandPanel';
+import MultiPageWorkspace from '../components/MultiPageWorkspace';
 import type { LbStatusResponse, SelfScanReport, SelfScanStatusResponse } from '../components/SelfScanAndBalancerPanel';
 import { apiFetch, getAccess } from '../lib/auth';
 import { priority } from '../lib/scoring';
@@ -719,276 +720,320 @@ export default function Reports() {
           </div>
         </div>
 
-        {/* Section 1: Simulated Attack Findings & Remediations (Always Rendered) */}
-        <section aria-label="Simulated Attack Findings and Remediations" style={{ marginBottom: 20 }}>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
-            <h2 style={{ margin: 0, fontSize: 14, letterSpacing: 1.3, color: '#c4b5fd' }}>
-              SIMULATED ATTACK FINDINGS &amp; REMEDIATIONS · EXECUTED TESTS ({simRuns.length + tests.length})
-            </h2>
-            <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <a href="/attacks" className="sf-btn" style={{ padding: '4px 10px', fontSize: 11.5 }}>
-                Run Attack Simulator →
-              </a>
-              {simRuns.length > 0 && (
-                <button type="button" className="sf-btn" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => clearSimRuns()}>
-                  Clear Local Simulations
-                </button>
-              )}
-            </div>
-          </div>
-
-          {simRuns.length === 0 && tests.length === 0 ? (
-            <Empty
-              title="No attack simulations recorded yet"
-              hint="Open the Safe Terminal Attack Simulator (/attacks) and run any fixture or twin scenario to generate findings and remediations here."
-            />
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {simRuns.map((run) => (
-                <div key={run.id} className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 12, padding: '12px 14px', fontSize: 12.5 }}>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <Badge tone={run.severity === 'critical' ? 'rose' : run.severity === 'high' ? 'amber' : 'cyan'}>
-                      {run.severity.toUpperCase()}
-                    </Badge>
-                    <Badge tone={run.mode === 'sandboxed-fixture' ? 'green' : 'violet'}>
-                      {run.mode === 'sandboxed-fixture' ? 'SAFE INTERNAL FIXTURE' : 'ATTESTED DIGITAL TWIN'}
-                    </Badge>
-                    <strong style={{ color: '#f8fafc' }}>{run.targetLabel}</strong>
-                    <span style={{ marginLeft: 'auto', fontSize: 11, color: '#94a3b8' }}>{fmtUtcDateTime(run.timestamp)}</span>
+        <MultiPageWorkspace
+          printAll
+          label="Report dossier pages"
+          pages={[
+            {
+              id: 'simulations',
+              label: 'Simulations & Tests',
+              badge: simRuns.length + tests.length,
+              summary: 'Sandboxed terminal attack runs, attested digital twin tests, and generated remediations.',
+              render: () => (
+                <section aria-label="Simulated Attack Findings and Remediations">
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
+                    <h2 style={{ margin: 0, fontSize: 14, letterSpacing: 1.3, color: '#c4b5fd' }}>
+                      SIMULATED ATTACK FINDINGS &amp; REMEDIATIONS · EXECUTED TESTS ({simRuns.length + tests.length})
+                    </h2>
+                    <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <a href="/attacks" className="sf-btn" style={{ padding: '4px 10px', fontSize: 11.5 }}>
+                        Run Attack Simulator →
+                      </a>
+                      {simRuns.length > 0 && (
+                        <button type="button" className="sf-btn" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => clearSimRuns()}>
+                          Clear Local Simulations
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div style={{ color: '#fda4af', marginTop: 6 }}>{run.verdict}</div>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 8, marginTop: 10 }}>
-                    {run.scenarios.map((sc) => (
-                      <div key={sc.id} className="sf-hw-card" style={{ padding: '10px 12px' }}>
-                        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 4 }}>
-                          <Badge tone={sc.severity === 'critical' ? 'rose' : sc.severity === 'high' ? 'amber' : 'gray'}>
-                            {sc.severity.toUpperCase()}
-                          </Badge>
-                          <Badge tone="violet">{sc.cwe}</Badge>
-                          <Badge tone="cyan">{sc.cvePrecedent}</Badge>
-                          <span style={{ marginLeft: 'auto', fontSize: 11, color: '#fda4af', fontWeight: 700 }}>CVSS {sc.cvss}</span>
+                  {simRuns.length === 0 && tests.length === 0 ? (
+                    <Empty
+                      title="No attack simulations recorded yet"
+                      hint="Open the Safe Terminal Attack Simulator (/attacks) and run any fixture or twin scenario to generate findings and remediations here."
+                    />
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      {simRuns.map((run) => (
+                        <div key={run.id} className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 12, padding: '12px 14px', fontSize: 12.5 }}>
+                          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                            <Badge tone={run.severity === 'critical' ? 'rose' : run.severity === 'high' ? 'amber' : 'cyan'}>
+                              {run.severity.toUpperCase()}
+                            </Badge>
+                            <Badge tone={run.mode === 'sandboxed-fixture' ? 'green' : 'violet'}>
+                              {run.mode === 'sandboxed-fixture' ? 'SAFE INTERNAL FIXTURE' : 'ATTESTED DIGITAL TWIN'}
+                            </Badge>
+                            <strong style={{ color: '#f8fafc' }}>{run.targetLabel}</strong>
+                            <span style={{ marginLeft: 'auto', fontSize: 11, color: '#94a3b8' }}>{fmtUtcDateTime(run.timestamp)}</span>
+                          </div>
+                          <div style={{ color: '#fda4af', marginTop: 6 }}>{run.verdict}</div>
+
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 8, marginTop: 10 }}>
+                            {run.scenarios.map((sc) => (
+                              <div key={sc.id} className="sf-hw-card" style={{ padding: '10px 12px' }}>
+                                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 4 }}>
+                                  <Badge tone={sc.severity === 'critical' ? 'rose' : sc.severity === 'high' ? 'amber' : 'gray'}>
+                                    {sc.severity.toUpperCase()}
+                                  </Badge>
+                                  <Badge tone="violet">{sc.cwe}</Badge>
+                                  <Badge tone="cyan">{sc.cvePrecedent}</Badge>
+                                  <span style={{ marginLeft: 'auto', fontSize: 11, color: '#fda4af', fontWeight: 700 }}>CVSS {sc.cvss}</span>
+                                </div>
+                                <strong style={{ color: '#f8fafc', fontSize: 12.5 }}>{sc.name}</strong>
+                                <div style={{ fontSize: 11, color: '#67e8f9', marginTop: 2 }}>
+                                  Target: <Code>{sc.fixtureTarget}</Code>
+                                </div>
+                                <div style={{ fontSize: 11.5, color: '#cbd5e1', marginTop: 4 }}>{sc.verdict}</div>
+                                {sc.stepsExecuted.length > 0 && (
+                                  <details style={{ marginTop: 6 }}>
+                                    <summary style={{ cursor: 'pointer', fontSize: 11, color: '#94a3b8' }}>
+                                      Terminal trace ({sc.stepsExecuted.length} lines)
+                                    </summary>
+                                    <ul style={{ margin: '4px 0 0', paddingLeft: 16, fontSize: 11, color: '#94a3b8', fontFamily: 'monospace' }}>
+                                      {sc.stepsExecuted.slice(0, 8).map((line, i) => (
+                                        <li key={i}>{line}</li>
+                                      ))}
+                                    </ul>
+                                  </details>
+                                )}
+                                <div style={{ marginTop: 6, fontSize: 11.5, color: '#6ee7b7' }}>
+                                  <strong>Remediations:</strong>
+                                  <ul style={{ margin: '3px 0 0', paddingLeft: 16, color: '#a7f3d0', lineHeight: 1.45 }}>
+                                    {sc.remediationSteps.map((step) => (
+                                      <li key={step}>{step}</li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
                         </div>
-                        <strong style={{ color: '#f8fafc', fontSize: 12.5 }}>{sc.name}</strong>
-                        <div style={{ fontSize: 11, color: '#67e8f9', marginTop: 2 }}>
-                          Target: <Code>{sc.fixtureTarget}</Code>
-                        </div>
-                        <div style={{ fontSize: 11.5, color: '#cbd5e1', marginTop: 4 }}>{sc.verdict}</div>
-                        {sc.stepsExecuted.length > 0 && (
-                          <details style={{ marginTop: 6 }}>
-                            <summary style={{ cursor: 'pointer', fontSize: 11, color: '#94a3b8' }}>
-                              Terminal trace ({sc.stepsExecuted.length} lines)
-                            </summary>
-                            <ul style={{ margin: '4px 0 0', paddingLeft: 16, fontSize: 11, color: '#94a3b8', fontFamily: 'monospace' }}>
-                              {sc.stepsExecuted.slice(0, 8).map((line, i) => (
-                                <li key={i}>{line}</li>
+                      ))}
+
+                      {tests.map((t) => (
+                        <div key={t.id} className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 10, padding: '10px 14px', fontSize: 12.5 }}>
+                          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                            <Badge tone={t.severity === 'critical' ? 'rose' : t.severity === 'high' ? 'amber' : 'cyan'}>
+                              {t.severity.toUpperCase()}
+                            </Badge>
+                            <Badge tone="violet">{KIND_LABEL[t.kind]}</Badge>
+                            <b style={{ color: '#f8fafc' }}>{t.name}</b>
+                            <span style={{ marginLeft: 'auto', fontSize: 11, color: '#94a3b8' }}>{fmtUtcDateTime(t.createdAt)}</span>
+                          </div>
+                          <div style={{ color: '#6ee7b7', marginTop: 4 }}>Verdict: {t.verdict}</div>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 5, alignItems: 'center' }}>
+                            {t.cvesConfirmed.map((c) => (
+                              <Badge key={c.cveId} tone="cyan">
+                                {c.cveId} ({c.cwe})
+                              </Badge>
+                            ))}
+                            {t.sessionId && (
+                              <a href={`/emulator?session=${encodeURIComponent(t.sessionId)}`} style={{ fontSize: 11, color: '#a5f3fc' }}>
+                                Twin <Code>{t.sessionId.slice(0, 10)}</Code> →
+                              </a>
+                            )}
+                          </div>
+                          {t.steps.length > 0 && (
+                            <ul style={{ margin: '6px 0 0', paddingLeft: 18, color: '#94a3b8', fontSize: 11.5, lineHeight: 1.5 }}>
+                              {t.steps.slice(0, 5).map((st, idx) => (
+                                <li key={idx}>{st}</li>
                               ))}
                             </ul>
-                          </details>
-                        )}
-                        <div style={{ marginTop: 6, fontSize: 11.5, color: '#6ee7b7' }}>
-                          <strong>Remediations:</strong>
-                          <ul style={{ margin: '3px 0 0', paddingLeft: 16, color: '#a7f3d0', lineHeight: 1.45 }}>
-                            {sc.remediationSteps.map((step) => (
-                              <li key={step}>{step}</li>
-                            ))}
-                          </ul>
+                          )}
                         </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
-
-              {tests.map((t) => (
-                <div key={t.id} className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 10, padding: '10px 14px', fontSize: 12.5 }}>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <Badge tone={t.severity === 'critical' ? 'rose' : t.severity === 'high' ? 'amber' : 'cyan'}>
-                      {t.severity.toUpperCase()}
-                    </Badge>
-                    <Badge tone="violet">{KIND_LABEL[t.kind]}</Badge>
-                    <b style={{ color: '#f8fafc' }}>{t.name}</b>
-                    <span style={{ marginLeft: 'auto', fontSize: 11, color: '#94a3b8' }}>{fmtUtcDateTime(t.createdAt)}</span>
-                  </div>
-                  <div style={{ color: '#6ee7b7', marginTop: 4 }}>Verdict: {t.verdict}</div>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 5, alignItems: 'center' }}>
-                    {t.cvesConfirmed.map((c) => (
-                      <Badge key={c.cveId} tone="cyan">
-                        {c.cveId} ({c.cwe})
-                      </Badge>
-                    ))}
-                    {t.sessionId && (
-                      <a href={`/emulator?session=${encodeURIComponent(t.sessionId)}`} style={{ fontSize: 11, color: '#a5f3fc' }}>
-                        Twin <Code>{t.sessionId.slice(0, 10)}</Code> →
-                      </a>
-                    )}
-                  </div>
-                  {t.steps.length > 0 && (
-                    <ul style={{ margin: '6px 0 0', paddingLeft: 18, color: '#94a3b8', fontSize: 11.5, lineHeight: 1.5 }}>
-                      {t.steps.slice(0, 5).map((st, idx) => (
-                        <li key={idx}>{st}</li>
                       ))}
-                    </ul>
+                    </div>
+                  )}
+                </section>
+              ),
+            },
+            {
+              id: 'cves',
+              label: 'CVE & Zero-Day Verify',
+              badge: cves.length,
+              summary: 'Confirmed NVD SBOM matches, CWE zero-day precedents, exploitation mechanics, and live NVD/MITRE verifier.',
+              render: () => (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                  {signedIn === true ? (
+                    <>
+                      <section aria-label="Confirmed CVEs and Zero-Day Benchmarks">
+                        <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+                          <h2 style={{ margin: 0, fontSize: 14, letterSpacing: 1.3, color: '#67e8f9' }}>
+                            CONFIRMED CVEs &amp; ZERO-DAY CWE VALIDATION ({cves.length})
+                          </h2>
+                          <a href="/radar" className="sf-btn" style={{ marginLeft: 'auto', padding: '3px 9px', fontSize: 11 }}>
+                            Open NVD CVE Radar →
+                          </a>
+                        </div>
+                        {cves.length === 0 ? (
+                          <Empty
+                            title="No CVE confirmations linked to this scope yet"
+                            hint="Run Zero-Day Hunter (/devices or /lab), Boundary Fuzzer (/emulator), or Attack Simulator (/attacks) to correlate SBOM CVEs and CWE zero-day precedents."
+                          />
+                        ) : (
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 10 }}>
+                            {cves.map((c) => (
+                              <div
+                                key={`${c.matchKind}-${c.cveId}`}
+                                className="sf-glass"
+                                onPointerMove={glassGlow}
+                                style={{ borderRadius: 12, padding: 12, borderColor: c.matchKind === 'sbom-direct' ? 'rgba(244,63,94,0.45)' : 'rgba(56,189,248,0.3)' }}
+                              >
+                                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 4 }}>
+                                  <Badge tone={c.matchKind === 'sbom-direct' ? 'rose' : 'cyan'}>{c.cveId}</Badge>
+                                  <Badge tone="violet">{c.cwe}</Badge>
+                                  <Badge tone={c.confirmedZeroDay ? 'amber' : 'rose'}>
+                                    {c.confirmedZeroDay ? 'ZERO-DAY PRECEDENT' : 'N-DAY SBOM'}
+                                  </Badge>
+                                  {c.existsOnInternet === true && <Badge tone="green">VERIFIED ONLINE ✓</Badge>}
+                                  {c.existsOnInternet === false && <Badge tone="rose">NOT IN NVD · NOVEL 0-DAY</Badge>}
+                                  <span style={{ marginLeft: 'auto', fontSize: 11, color: '#fda4af', fontWeight: 700 }}>CVSS {c.publishedScore ?? c.cvss}</span>
+                                </div>
+                                <strong style={{ color: '#f8fafc', fontSize: 12.5 }}>{c.title}</strong>
+                                <div style={{ fontSize: 11, color: '#67e8f9', marginTop: 3 }}>Verified by: {c.verificationTest}</div>
+                                <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 4, lineHeight: 1.45 }}>{c.summary}</div>
+                                {c.exploitationMechanics && (
+                                  <div style={{ fontSize: 11.5, color: '#fda4af', marginTop: 4, lineHeight: 1.45 }}>
+                                    <b>How Exploited:</b> {c.exploitationMechanics}
+                                  </div>
+                                )}
+                                {c.remediation && (
+                                  <div style={{ fontSize: 11.5, color: '#6ee7b7', marginTop: 3, lineHeight: 1.45 }}>
+                                    <b>Remediation:</b> {c.remediation}
+                                  </div>
+                                )}
+                                <div style={{ fontSize: 10.5, color: '#64748b', marginTop: 5 }}>
+                                  Linked: {c.linkedFindingIds.length} finding(s) · {c.linkedTestIds.length} test/attack run(s)
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </section>
+
+                      {/* Interactive On-Demand Internet CVE & CVSS Verifier */}
+                      <div className="sf-no-print">
+                        <CveVerifyPanel suggestedCves={suggestedVerifyCves} title="Verify Any CVE or Zero-Day Online (NVD 2.0, MITRE & CIRCL)" />
+                      </div>
+                    </>
+                  ) : (
+                    <Empty
+                      title="Sign in to correlate confirmed CVEs"
+                      hint="Authenticate to load device CVE dossier records and verify advisories against NVD 2.0, MITRE, and CIRCL."
+                    />
                   )}
                 </div>
-              ))}
-            </div>
-          )}
-        </section>
+              ),
+            },
+            {
+              id: 'findings',
+              label: 'Findings & Self-Audit',
+              badge: findings.length,
+              summary: 'Platform 24/7 security self-audit, load balancer health, and persisted evidence-backed firmware findings.',
+              render: () => (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+                  {signedIn === true ? (
+                    <>
+                      {/* Section 2: Platform Self-Audit & Load Balancer Summary (Authenticated) */}
+                      <section aria-label="Platform Self-Audit and Load Balancer Summary">
+                        <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
+                          <h2 style={{ margin: 0, fontSize: 14, letterSpacing: 1.3, color: '#a855f7' }}>
+                            PLATFORM SELF-AUDIT &amp; LOAD BALANCER SUMMARY
+                          </h2>
+                          <a href="/telemetry" className="sf-btn" style={{ marginLeft: 'auto', padding: '4px 10px', fontSize: 11.5 }}>
+                            Open Live Ops Telemetry →
+                          </a>
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 10 }}>
+                          <div className="sf-hw-card">
+                            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 4 }}>
+                              <strong style={{ color: '#f8fafc', fontSize: 12.5 }}>24/7 Security Self-Scanner</strong>
+                              {selfScan && (
+                                <Badge tone={selfScan.status === 'secure' ? 'green' : selfScan.status === 'warnings' ? 'amber' : 'rose'}>
+                                  {selfScan.status.toUpperCase()} · {selfScan.score}/100
+                                </Badge>
+                              )}
+                            </div>
+                            {selfScan ? (
+                              <>
+                                <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.45 }}>{selfScan.processSummary}</div>
+                                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
+                                  {selfScan.checksPassed}/{selfScan.checksRun} checks passed · {selfScan.findings.filter((f) => f.status === 'open').length} open finding(s)
+                                </div>
+                              </>
+                            ) : (
+                              <div style={{ fontSize: 12, color: '#94a3b8' }}>No self-scan snapshot yet — trigger one in /telemetry.</div>
+                            )}
+                          </div>
 
-        {/* Section 2: Platform Self-Audit & Load Balancer Summary (Authenticated) */}
-        {signedIn === true && (
-          <section aria-label="Platform Self-Audit and Load Balancer Summary" style={{ marginBottom: 20 }}>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
-              <h2 style={{ margin: 0, fontSize: 14, letterSpacing: 1.3, color: '#a855f7' }}>
-                PLATFORM SELF-AUDIT &amp; LOAD BALANCER SUMMARY
-              </h2>
-              <a href="/telemetry" className="sf-btn" style={{ marginLeft: 'auto', padding: '4px 10px', fontSize: 11.5 }}>
-                Open Live Ops Telemetry →
-              </a>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 10 }}>
-              <div className="sf-hw-card">
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 4 }}>
-                  <strong style={{ color: '#f8fafc', fontSize: 12.5 }}>24/7 Security Self-Scanner</strong>
-                  {selfScan && (
-                    <Badge tone={selfScan.status === 'secure' ? 'green' : selfScan.status === 'warnings' ? 'amber' : 'rose'}>
-                      {selfScan.status.toUpperCase()} · {selfScan.score}/100
-                    </Badge>
+                          <div className="sf-hw-card">
+                            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 4 }}>
+                              <strong style={{ color: '#f8fafc', fontSize: 12.5 }}>Application Load Balancer</strong>
+                              {loadBalancer && <Badge tone="cyan">{loadBalancer.strategy}</Badge>}
+                            </div>
+                            {loadBalancer ? (
+                              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                                {loadBalancer.nodes.map((n) => (
+                                  <Badge key={n.id} tone={n.status === 'healthy' ? 'green' : n.status === 'degraded' ? 'amber' : 'rose'}>
+                                    {n.id}: {n.status} ({n.totalRequests} reqs)
+                                  </Badge>
+                                ))}
+                              </div>
+                            ) : (
+                              <div style={{ fontSize: 12, color: '#94a3b8' }}>Load balancer telemetry loads when authenticated.</div>
+                            )}
+                          </div>
+                        </div>
+                      </section>
+
+                      {/* Section 4: Findings Queue (Authenticated) */}
+                      <section aria-label="Evidence-Backed Findings Queue">
+                        <h2 style={{ margin: '0 0 8px', fontSize: 14, letterSpacing: 1.3, color: '#e2e8f0' }}>
+                          EVIDENCE-BACKED FINDINGS QUEUE ({findings.length})
+                        </h2>
+                        {findings.length === 0 ? (
+                          <Empty title="No persisted findings in this device filter yet" hint="Upload a firmware image on /intake or click ⚡ Zero-Day on /devices to populate findings." />
+                        ) : (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                            {findings.map((f) => (
+                              <div key={f.id} className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 10, padding: '10px 14px', fontSize: 13 }}>
+                                <a href={`/findings/${f.id}`} style={{ color: '#fff', fontWeight: 700, textDecoration: 'none' }}>
+                                  {f.title}
+                                </a>
+                                <div style={{ marginTop: 4, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                                  <Badge tone={f.confidence === 'Confirmed' ? 'green' : f.confidence === 'Likely' ? 'amber' : 'gray'}>{f.confidence.toUpperCase()}</Badge>
+                                  {(f.cves ?? []).map((c) => (
+                                    <Badge key={c.cveId} tone="cyan">
+                                      {c.cveId}
+                                    </Badge>
+                                  ))}
+                                  <span style={{ color: '#64748b', fontSize: 11.5 }}>{(f.corroborating_engines ?? []).join(' + ')}</span>
+                                  {f.snapshot_ref && <span style={{ color: '#22d3ee', fontSize: 11.5 }}>⎋ {f.snapshot_ref}</span>}
+                                </div>
+                                {f.why_flagged && <div style={{ color: '#94a3b8', marginTop: 4, fontSize: 12.5 }}>{f.why_flagged}</div>}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </section>
+                    </>
+                  ) : (
+                    <Empty
+                      title="Sign in to view persisted findings and self-audit"
+                      hint="Authenticate to load platform self-scan diagnostics and device findings."
+                    />
                   )}
                 </div>
-                {selfScan ? (
-                  <>
-                    <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.45 }}>{selfScan.processSummary}</div>
-                    <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
-                      {selfScan.checksPassed}/{selfScan.checksRun} checks passed · {selfScan.findings.filter((f) => f.status === 'open').length} open finding(s)
-                    </div>
-                  </>
-                ) : (
-                  <div style={{ fontSize: 12, color: '#94a3b8' }}>No self-scan snapshot yet — trigger one in /telemetry.</div>
-                )}
-              </div>
-
-              <div className="sf-hw-card">
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 4 }}>
-                  <strong style={{ color: '#f8fafc', fontSize: 12.5 }}>Application Load Balancer</strong>
-                  {loadBalancer && <Badge tone="cyan">{loadBalancer.strategy}</Badge>}
-                </div>
-                {loadBalancer ? (
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
-                    {loadBalancer.nodes.map((n) => (
-                      <Badge key={n.id} tone={n.status === 'healthy' ? 'green' : n.status === 'degraded' ? 'amber' : 'rose'}>
-                        {n.id}: {n.status} ({n.totalRequests} reqs)
-                      </Badge>
-                    ))}
-                  </div>
-                ) : (
-                  <div style={{ fontSize: 12, color: '#94a3b8' }}>Load balancer telemetry loads when authenticated.</div>
-                )}
-              </div>
-            </div>
-          </section>
-        )}
-
-        {/* Section 3: Confirmed CVEs & Zero-Day Benchmarks */}
-        {signedIn === true && (
-          <section aria-label="Confirmed CVEs and Zero-Day Benchmarks" style={{ marginBottom: 18 }}>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
-              <h2 style={{ margin: 0, fontSize: 14, letterSpacing: 1.3, color: '#67e8f9' }}>
-                CONFIRMED CVEs &amp; ZERO-DAY CWE VALIDATION ({cves.length})
-              </h2>
-              <a href="/radar" className="sf-btn" style={{ marginLeft: 'auto', padding: '3px 9px', fontSize: 11 }}>
-                Open NVD CVE Radar →
-              </a>
-            </div>
-            {cves.length === 0 ? (
-              <Empty
-                title="No CVE confirmations linked to this scope yet"
-                hint="Run Zero-Day Hunter (/devices or /lab), Boundary Fuzzer (/emulator), or Attack Simulator (/attacks) to correlate SBOM CVEs and CWE zero-day precedents."
-              />
-            ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 10 }}>
-                {cves.map((c) => (
-                  <div
-                    key={`${c.matchKind}-${c.cveId}`}
-                    className="sf-glass"
-                    onPointerMove={glassGlow}
-                    style={{ borderRadius: 12, padding: 12, borderColor: c.matchKind === 'sbom-direct' ? 'rgba(244,63,94,0.45)' : 'rgba(56,189,248,0.3)' }}
-                  >
-                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 4 }}>
-                      <Badge tone={c.matchKind === 'sbom-direct' ? 'rose' : 'cyan'}>{c.cveId}</Badge>
-                      <Badge tone="violet">{c.cwe}</Badge>
-                      <Badge tone={c.confirmedZeroDay ? 'amber' : 'rose'}>
-                        {c.confirmedZeroDay ? 'ZERO-DAY PRECEDENT' : 'N-DAY SBOM'}
-                      </Badge>
-                      {c.existsOnInternet === true && <Badge tone="green">VERIFIED ONLINE ✓</Badge>}
-                      {c.existsOnInternet === false && <Badge tone="rose">NOT IN NVD · NOVEL 0-DAY</Badge>}
-                      <span style={{ marginLeft: 'auto', fontSize: 11, color: '#fda4af', fontWeight: 700 }}>CVSS {c.publishedScore ?? c.cvss}</span>
-                    </div>
-                    <strong style={{ color: '#f8fafc', fontSize: 12.5 }}>{c.title}</strong>
-                    <div style={{ fontSize: 11, color: '#67e8f9', marginTop: 3 }}>Verified by: {c.verificationTest}</div>
-                    <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 4, lineHeight: 1.45 }}>{c.summary}</div>
-                    {c.exploitationMechanics && (
-                      <div style={{ fontSize: 11.5, color: '#fda4af', marginTop: 4, lineHeight: 1.45 }}>
-                        <b>How Exploited:</b> {c.exploitationMechanics}
-                      </div>
-                    )}
-                    {c.remediation && (
-                      <div style={{ fontSize: 11.5, color: '#6ee7b7', marginTop: 3, lineHeight: 1.45 }}>
-                        <b>Remediation:</b> {c.remediation}
-                      </div>
-                    )}
-                    <div style={{ fontSize: 10.5, color: '#64748b', marginTop: 5 }}>
-                      Linked: {c.linkedFindingIds.length} finding(s) · {c.linkedTestIds.length} test/attack run(s)
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* Interactive On-Demand Internet CVE & CVSS Verifier */}
-        {signedIn === true && (
-          <div className="sf-no-print">
-            <CveVerifyPanel suggestedCves={suggestedVerifyCves} title="Verify Any CVE or Zero-Day Online (NVD 2.0, MITRE & CIRCL)" />
-          </div>
-        )}
-
-        <ManualCommandPanel compact moduleKey="reports" />
-
-        {/* Section 4: Findings Queue (Authenticated) */}
-        {signedIn === true && (
-          <section aria-label="Evidence-Backed Findings Queue" style={{ marginTop: 18 }}>
-            <h2 style={{ margin: '0 0 8px', fontSize: 14, letterSpacing: 1.3, color: '#e2e8f0' }}>
-              EVIDENCE-BACKED FINDINGS QUEUE ({findings.length})
-            </h2>
-            {findings.length === 0 ? (
-              <Empty title="No persisted findings in this device filter yet" hint="Upload a firmware image on /intake or click ⚡ Zero-Day on /devices to populate findings." />
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {findings.map((f) => (
-                  <div key={f.id} className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 10, padding: '10px 14px', fontSize: 13 }}>
-                    <a href={`/findings/${f.id}`} style={{ color: '#fff', fontWeight: 700, textDecoration: 'none' }}>
-                      {f.title}
-                    </a>
-                    <div style={{ marginTop: 4, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                      <Badge tone={f.confidence === 'Confirmed' ? 'green' : f.confidence === 'Likely' ? 'amber' : 'gray'}>{f.confidence.toUpperCase()}</Badge>
-                      {(f.cves ?? []).map((c) => (
-                        <Badge key={c.cveId} tone="cyan">
-                          {c.cveId}
-                        </Badge>
-                      ))}
-                      <span style={{ color: '#64748b', fontSize: 11.5 }}>{(f.corroborating_engines ?? []).join(' + ')}</span>
-                      {f.snapshot_ref && <span style={{ color: '#22d3ee', fontSize: 11.5 }}>⎋ {f.snapshot_ref}</span>}
-                    </div>
-                    {f.why_flagged && <div style={{ color: '#94a3b8', marginTop: 4, fontSize: 12.5 }}>{f.why_flagged}</div>}
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
+              ),
+            },
+            {
+              id: 'commands',
+              label: 'CLI & Manual Verify',
+              summary: 'Copyable curl, CycloneDX VEX, and dossier verification commands to reproduce every export manually.',
+              render: () => <ManualCommandPanel compact moduleKey="reports" />,
+            },
+          ]}
+        />
       </Card>
     </motion.div>
   );

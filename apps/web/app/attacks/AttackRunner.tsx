@@ -5,6 +5,7 @@ import { Badge, Card, Code, glassGlow } from '../components/ui';
 import ProcessBanner from '../components/ProcessBanner';
 import CveVerifyPanel from '../components/CveVerifyPanel';
 import ManualCommandPanel from '../components/ManualCommandPanel';
+import MultiPageWorkspace from '../components/MultiPageWorkspace';
 import { AttestField, SessionChip } from '../components/Gate';
 import { apiFetch, getAccess } from '../lib/auth';
 import { recordSimRun, type SimCvePrecedent, type SimExecutionMode, type SimScenarioOutcome } from '../lib/simSessionStore';
@@ -598,7 +599,16 @@ export default function AttackRunner() {
         ]}
       />
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: 16, alignItems: 'start' }}>
+      <MultiPageWorkspace
+        label="Attack simulator workspace pages"
+        pages={[
+          {
+            id: 'campaign',
+            label: 'Attack Terminal',
+            badge: multiIds.length,
+            summary: '10-vector adversary queue, interactive sandbox/twin terminal, and post-campaign verdicts.',
+            render: () => (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: 16, alignItems: 'start' }}>
         <Card style={{ marginTop: 0 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 6, flexWrap: 'wrap' }}>
             <h2 style={{ margin: 0, fontSize: 12, letterSpacing: 1.5, color: '#67e8f9' }}>
@@ -940,36 +950,58 @@ export default function AttackRunner() {
               </div>
             </motion.div>
           )}
-
-          {huntResult && (
-            <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 12, padding: 14, marginTop: 12, borderColor: 'rgba(244,63,94,0.35)' }}>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
-                <Badge tone="rose">ZERO-DAY HUNT · {huntResult.candidates.length} HIT(S)</Badge>
-                <Badge tone="cyan">Risk {huntResult.riskScore}/100</Badge>
-                <Badge tone="violet">Persisted {huntResult.persistedFindingsCount}</Badge>
-                <Code>{huntResult.huntId}</Code>
-              </div>
-              {huntResult.killChainStages && huntResult.killChainStages.length > 0 && (
-                <div style={{ display: 'grid', gap: 4, marginBottom: 6 }}>
-                  {huntResult.killChainStages.slice(0, 4).map((k, idx) => (
-                    <div key={idx} style={{ fontSize: 12, color: '#cbd5e1' }}>
-                      <strong style={{ color: '#67e8f9' }}>{k.stage}</strong>: {k.vector} <span style={{ color: '#fda4af' }}>(CVSS {k.cvssV4})</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {huntResult.taintPaths && huntResult.taintPaths.length > 0 && (
-                <div style={{ fontSize: 11.5, color: '#fecdd3', fontFamily: 'monospace' }}>
-                  Taint sample: {huntResult.taintPaths[0].path.join(' → ')}
-                </div>
-              )}
-            </div>
-          )}
-
-          <CveVerifyPanel suggestedCves={suggestedCves} title="CHECK ATTACK CVE / ZERO-DAY ON THE INTERNET" />
-          <ManualCommandPanel compact moduleKey="attacks" />
         </Card>
       </div>
+            ),
+          },
+          {
+            id: 'hunt',
+            label: 'Zero-Day & CVE Check',
+            badge: huntResult ? `${huntResult.candidates.length} hits` : allCves.length || undefined,
+            summary: 'Attested zero-day kill-chain hunt results, taint paths, and online NVD/MITRE/CIRCL CVE verification.',
+            render: () => (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                {huntResult ? (
+                  <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 12, padding: 14, borderColor: 'rgba(244,63,94,0.35)' }}>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
+                      <Badge tone="rose">ZERO-DAY HUNT · {huntResult.candidates.length} HIT(S)</Badge>
+                      <Badge tone="cyan">Risk {huntResult.riskScore}/100</Badge>
+                      <Badge tone="violet">Persisted {huntResult.persistedFindingsCount}</Badge>
+                      <Code>{huntResult.huntId}</Code>
+                    </div>
+                    {huntResult.killChainStages && huntResult.killChainStages.length > 0 && (
+                      <div style={{ display: 'grid', gap: 4, marginBottom: 6 }}>
+                        {huntResult.killChainStages.slice(0, 4).map((k, idx) => (
+                          <div key={idx} style={{ fontSize: 12, color: '#cbd5e1' }}>
+                            <strong style={{ color: '#67e8f9' }}>{k.stage}</strong>: {k.vector} <span style={{ color: '#fda4af' }}>(CVSS {k.cvssV4})</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {huntResult.taintPaths && huntResult.taintPaths.length > 0 && (
+                      <div style={{ fontSize: 11.5, color: '#fecdd3', fontFamily: 'monospace' }}>
+                        Taint sample: {huntResult.taintPaths[0].path.join(' → ')}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="sf-glass" style={{ borderRadius: 12, padding: 14, fontSize: 12.5, color: '#94a3b8' }}>
+                    Run an Attack Campaign or Attested Zero-Day Hunt on the Attack Terminal sub-page to populate kill-chain and taint findings here.
+                  </div>
+                )}
+
+                <CveVerifyPanel suggestedCves={suggestedCves} title="CHECK ATTACK CVE / ZERO-DAY ON THE INTERNET" />
+              </div>
+            ),
+          },
+          {
+            id: 'cli',
+            label: 'Manual Attack CLI',
+            summary: 'Executable curl and payload snippets to reproduce each adversary simulation from a local shell.',
+            render: () => <ManualCommandPanel compact moduleKey="attacks" />,
+          },
+        ]}
+      />
     </>
   );
 }
