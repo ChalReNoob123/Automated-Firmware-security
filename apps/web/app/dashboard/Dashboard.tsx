@@ -9,6 +9,7 @@ import { apiFetch, getAccess, API_URL } from '../lib/auth';
 import { priority } from '../lib/scoring';
 import { sfxBlip, sfxPing } from '../audio/sfx';
 import Interactive3DModelStage from '../components/Interactive3DModelStage';
+import MultiPageWorkspace from '../components/MultiPageWorkspace';
 import Throughput from './Throughput';
 
 // Fleet dashboard: findings queue health, confidence mix, priority trend,
@@ -416,217 +417,259 @@ export default function Dashboard() {
           <a className="sf-btn sf-btn-accent" href="/login">Sign in</a>
         </Card>
       ) : (
-        <>
-          <motion.div
-            initial={reduced ? false : 'hidden'}
-            animate="show"
-            variants={{ hidden: {}, show: { transition: { staggerChildren: 0.08 } } }}
-            style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}
-          >
-            {(
-              [
-                { label: 'OPEN FINDINGS', v: <CountUp to={findings.length} />, sub: `${counts.Confirmed} confirmed` },
-                { label: 'AVG PRIORITY', v: <CountUp to={avgPrio} />, sub: 'confidence + EPSS weighted' },
-                { label: 'ENGINES ACTIVE', v: engines.length ? <CountUp to={engines.length} /> : '—', sub: persistence || 'probing…' },
-                { label: 'MODULES', v: modules.length ? <CountUp to={modules.length} /> : '—', sub: 'platform surface' },
-              ] as const
-            ).map((s) => (
-              <motion.div
-                key={s.label}
-                variants={{
-                  hidden: { opacity: 0, y: 20, scale: 0.97 },
-                  show: { opacity: 1, y: 0, scale: 1, transition: { duration: 0.5, ease: [0.22, 1, 0.36, 1] } },
-                }}
-                style={{ flex: '1 1 170px', display: 'flex' }}
-              >
-                <Tilt style={{ flex: 1, borderRadius: 16 }}>
-                  <Stat label={s.label} value={s.v} sub={s.sub} />
-                </Tilt>
-              </motion.div>
-            ))}
-          </motion.div>
-          {err && <p role="alert" style={{ color: '#f87171', fontSize: 13 }}>{err}</p>}
-          {posture && (
-            <motion.div
-              initial={reduced ? false : { opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.25, duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-              className="sf-glass"
-              onPointerMove={glassGlow}
-              style={{ borderRadius: 16, padding: '14px 18px', border: '1px solid rgba(52,211,153,0.28)' }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Badge tone="green">SECURITY: {posture.tier.toUpperCase()}</Badge>
-                  <span style={{ fontSize: 12.5, color: '#cbd5e1', fontWeight: 600 }}>Zero-Trust Defense Posture</span>
-                </div>
-                <span style={{ fontSize: 11.5, fontFamily: 'monospace', color: '#94a3b8' }}>
-                  SIEM Chain: <b style={{ color: posture.siemChainIntact ? '#6ee7b7' : '#f43f5e' }}>{posture.siemChainIntact ? 'INTACT' : 'BROKEN'}</b> · Edge Blocks: <b style={{ color: '#a5f3fc' }}>{posture.blockedProbes}</b>
-                </span>
-              </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                {posture.controls.map((c) => (
-                  <span
-                    key={c.id}
-                    style={{
-                      fontSize: 11,
-                      padding: '4px 9px',
-                      borderRadius: 999,
-                      border: `1px solid ${c.active ? 'rgba(52,211,153,0.35)' : 'rgba(251,191,36,0.35)'}`,
-                      background: c.active ? 'rgba(16,185,129,0.1)' : 'rgba(245,158,11,0.1)',
-                      color: c.active ? '#a7f3d0' : '#fde68a',
-                    }}
+        <MultiPageWorkspace
+          label="Dashboard workspace pages"
+          pages={[
+            {
+              id: 'overview',
+              label: 'Overview & Posture',
+              badge: findings.length,
+              summary: 'Fleet KPI metrics, Zero-Trust defense posture controls, and SIEM chain status.',
+              render: () => (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  <motion.div
+                    initial={reduced ? false : 'hidden'}
+                    animate="show"
+                    variants={{ hidden: {}, show: { transition: { staggerChildren: 0.08 } } }}
+                    style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}
                   >
-                    {c.active ? '✓' : '○'} {c.label}
-                  </span>
-                ))}
-              </div>
-            </motion.div>
-          )}
-          <Interactive3DModelStage compact heading="3D Fleet Hardware Twin Stage" />
-          {/* Live Connected Hardware Matrix (USB + Wireless) */}
-          {signedIn && (
-            <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 16, padding: 16 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <span className="sf-signal-dot" />
-                  <strong style={{ fontSize: 12.5, letterSpacing: 1.8, color: '#e2e8f0' }}>
-                    CONNECTED HARDWARE &amp; WIRELESS TELEMETRY
-                  </strong>
-                  <Badge tone="cyan">USB: {orgDevices.filter((d) => !['wifi', 'ble', 'zigbee', 'zwave'].includes(d.transport)).length}{hostCounts ? ` (+${hostCounts.usb} host)` : ''}</Badge>
-                  <Badge tone="violet">WIRELESS: {orgDevices.filter((d) => ['wifi', 'ble', 'zigbee', 'zwave'].includes(d.transport)).length}{hostCounts ? ` (+${hostCounts.wireless} host)` : ''}</Badge>
-                </div>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <a href="/devices" className="sf-btn" style={{ fontSize: 11.5, padding: '4px 10px' }}>USB / Wireless Matrix →</a>
-                  <a href="/lab" className="sf-btn sf-btn-accent" style={{ fontSize: 11.5, padding: '4px 10px' }}>Emulate in Lab →</a>
-                </div>
-              </div>
-              {orgDevices.length === 0 && hostSamples.length === 0 ? (
-                <p style={{ margin: 0, fontSize: 12.5, color: '#64748b' }}>
-                  Connect or attest a USB or Wireless target on <a href="/devices" style={{ color: '#22d3ee' }}>/devices</a> to inspect live firmware telemetry in <a href="/lab" style={{ color: '#c084fc' }}>/lab</a>.
-                </p>
-              ) : (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8 }}>
-                  {orgDevices.slice(0, 4).map((d) => {
-                    const wireless = ['wifi', 'ble', 'zigbee', 'zwave'].includes(d.transport);
-                    return (
-                      <a key={d.id} href={`/lab?deviceId=${encodeURIComponent(d.id)}`} className="sf-hw-card" style={{ textDecoration: 'none', color: 'inherit' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span className="sf-signal-dot" style={wireless ? { background: '#c084fc', boxShadow: '0 0 10px #c084fc' } : undefined} />
-                          <b style={{ color: '#f8fafc', fontSize: 12.5 }}>{d.name}</b>
-                          <Badge tone={wireless ? 'violet' : 'cyan'}>{d.transport.toUpperCase()}</Badge>
-                        </div>
-                        <span style={{ fontSize: 11, color: '#94a3b8' }}>Attested target · Open in Device Lab →</span>
-                      </a>
-                    );
-                  })}
-                  {hostSamples.slice(0, Math.max(0, 4 - Math.min(4, orgDevices.length))).map((h) => {
-                    const wireless = h.busKind === 'wireless' || h.transport === 'wifi' || h.transport === 'ble';
-                    return (
-                      <a key={h.id} href="/devices" className="sf-hw-card" style={{ textDecoration: 'none', color: 'inherit' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span className="sf-signal-dot" style={wireless ? { background: '#c084fc', boxShadow: '0 0 10px #c084fc' } : undefined} />
-                          <b style={{ color: '#f8fafc', fontSize: 12.5 }}>{h.name}</b>
-                          <Badge tone={wireless ? 'violet' : 'cyan'}>{(h.transport ?? (wireless ? 'wifi' : 'usb')).toUpperCase()}</Badge>
-                        </div>
-                        <span style={{ fontSize: 11, color: '#94a3b8' }}>Live host link{h.signal ? ` · ${h.signal}` : ''} · Pair →</span>
-                      </a>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-          <motion.div
-            initial={reduced ? false : { opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.35, duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
-          >
-            <Throughput />
-          </motion.div>
-          <div
-            className="sf-glass"
-            onPointerMove={glassGlow}
-            style={{ borderRadius: 14, padding: '12px 16px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between' }}
-          >
-            <div>
-              <strong style={{ fontSize: 12.5, color: '#f8fafc', display: 'block' }}>
-                Application Load Balancer &amp; 24/7 Security Self-Scanner
-              </strong>
-              <span style={{ fontSize: 12, color: '#94a3b8' }}>
-                Inspect multi-node routing strategies, circuit breakers, and continuous self-audit findings in real time.
-              </span>
-            </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <a className="sf-btn sf-btn-accent" style={{ fontSize: 12, padding: '6px 12px' }} href="/telemetry">
-                Open Load Balancer &amp; 24/7 Self-Scanner →
-              </a>
-              <a className="sf-btn" style={{ fontSize: 12, padding: '6px 12px' }} href="/intake">Firmware Intake →</a>
-              <a className="sf-btn" style={{ fontSize: 12, padding: '6px 12px' }} href="/lab">Device Lab →</a>
-              <a className="sf-btn" style={{ fontSize: 12, padding: '6px 12px' }} href="/attacks">Attack Sim →</a>
-            </div>
-          </div>
-          {signedIn && findings.length === 0 && !err && (
-            <Card style={{ marginTop: 0, textAlign: 'center' }}>
-              <Empty
-                title="No firmware findings recorded yet"
-                hint="Upload a real firmware image above or attest a hardware device at /devices to generate live evidence-backed findings."
-              />
-              <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 12, flexWrap: 'wrap' }}>
-                <a className="sf-btn sf-btn-accent" href="/devices">Register &amp; Attest Device</a>
-                <a className="sf-btn" href="/lab">Open Device Lab</a>
-              </div>
-            </Card>
-          )}
-          {findings.length > 0 && (
-            <>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
-                <Card style={{ marginTop: 0 }}>
-                  <h2 style={{ margin: '0 0 12px', fontSize: 14, letterSpacing: 2, color: '#22d3ee' }}>CONFIDENCE MIX</h2>
-                  <Donut
-                    parts={[
-                      { label: 'Confirmed', value: counts.Confirmed, color: CONF_COLOR.Confirmed },
-                      { label: 'Likely', value: counts.Likely, color: CONF_COLOR.Likely },
-                      { label: 'Unconfirmed', value: counts.Unconfirmed, color: CONF_COLOR.Unconfirmed },
-                    ]}
-                  />
-                </Card>
-                <Card style={{ marginTop: 0 }}>
-                  <h2 style={{ margin: '0 0 12px', fontSize: 14, letterSpacing: 2, color: '#a855f7' }}>CONFIRMED SHARE TREND</h2>
-                  <Trend values={trend} />
-                  <p style={{ fontSize: 12, color: '#64748b', margin: '8px 0 0' }}>Share of confirmed findings as the queue grows — consensus health at a glance.</p>
-                </Card>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
-                <Card style={{ marginTop: 0 }}>
-                  <h2 style={{ margin: '0 0 12px', fontSize: 14, letterSpacing: 2, color: '#22d3ee' }}>TOP PRIORITY</h2>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {/* round-33: each row opens its evidence chain — the verdict,
-                        the engines behind it, and the replayable repro. */}
-                    {top.map((f) => (
-                      <a
-                        key={f.id}
-                        href={`/findings/${f.id}`}
-                        className="sf-glass"
-                        onPointerMove={glassGlow}
-                        style={{ borderRadius: 10, padding: '9px 12px', fontSize: 13, display: 'flex', gap: 10, alignItems: 'center', textDecoration: 'none', color: 'inherit' }}
+                    {(
+                      [
+                        { label: 'OPEN FINDINGS', v: <CountUp to={findings.length} />, sub: `${counts.Confirmed} confirmed` },
+                        { label: 'AVG PRIORITY', v: <CountUp to={avgPrio} />, sub: 'confidence + EPSS weighted' },
+                        { label: 'ENGINES ACTIVE', v: engines.length ? <CountUp to={engines.length} /> : '—', sub: persistence || 'probing…' },
+                        { label: 'MODULES', v: modules.length ? <CountUp to={modules.length} /> : '—', sub: 'platform surface' },
+                      ] as const
+                    ).map((s) => (
+                      <motion.div
+                        key={s.label}
+                        variants={{
+                          hidden: { opacity: 0, y: 20, scale: 0.97 },
+                          show: { opacity: 1, y: 0, scale: 1, transition: { duration: 0.5, ease: [0.22, 1, 0.36, 1] } },
+                        }}
+                        style={{ flex: '1 1 170px', display: 'flex' }}
                       >
-                        <b style={{ color: '#fff', minWidth: 34 }}>P{priority(f)}</b>
-                        <span style={{ flex: 1 }}>{f.title}</span>
-                        <Badge tone={f.confidence === 'Confirmed' ? 'green' : f.confidence === 'Likely' ? 'amber' : 'gray'}>{f.confidence.toUpperCase()}</Badge>
-                        <span aria-hidden style={{ color: '#22d3ee' }}>›</span>
-                      </a>
+                        <Tilt style={{ flex: 1, borderRadius: 16 }}>
+                          <Stat label={s.label} value={s.v} sub={s.sub} />
+                        </Tilt>
+                      </motion.div>
                     ))}
+                  </motion.div>
+                  {err && <p role="alert" style={{ color: '#f87171', fontSize: 13 }}>{err}</p>}
+                  {posture && (
+                    <motion.div
+                      initial={reduced ? false : { opacity: 0, y: 12 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: 0.25, duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+                      className="sf-glass"
+                      onPointerMove={glassGlow}
+                      style={{ borderRadius: 16, padding: '14px 18px', border: '1px solid rgba(52,211,153,0.28)' }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <Badge tone="green">SECURITY: {posture.tier.toUpperCase()}</Badge>
+                          <span style={{ fontSize: 12.5, color: '#cbd5e1', fontWeight: 600 }}>Zero-Trust Defense Posture</span>
+                        </div>
+                        <span style={{ fontSize: 11.5, fontFamily: 'monospace', color: '#94a3b8' }}>
+                          SIEM Chain: <b style={{ color: posture.siemChainIntact ? '#6ee7b7' : '#f43f5e' }}>{posture.siemChainIntact ? 'INTACT' : 'BROKEN'}</b> · Edge Blocks: <b style={{ color: '#a5f3fc' }}>{posture.blockedProbes}</b>
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        {posture.controls.map((c) => (
+                          <span
+                            key={c.id}
+                            style={{
+                              fontSize: 11,
+                              padding: '4px 9px',
+                              borderRadius: 999,
+                              border: `1px solid ${c.active ? 'rgba(52,211,153,0.35)' : 'rgba(251,191,36,0.35)'}`,
+                              background: c.active ? 'rgba(16,185,129,0.1)' : 'rgba(245,158,11,0.1)',
+                              color: c.active ? '#a7f3d0' : '#fde68a',
+                            }}
+                          >
+                            {c.active ? '✓' : '○'} {c.label}
+                          </span>
+                        ))}
+                      </div>
+                    </motion.div>
+                  )}
+                </div>
+              ),
+            },
+            {
+              id: 'hardware',
+              label: 'Hardware & Twin',
+              badge: orgDevices.length + hostSamples.length,
+              summary: 'Interactive 3D fleet hardware digital twin stage and connected USB / wireless endpoints.',
+              render: () => (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  <Interactive3DModelStage compact heading="3D Fleet Hardware Twin Stage" />
+                  {/* Live Connected Hardware Matrix (USB + Wireless) */}
+                  {signedIn && (
+                    <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 16, padding: 16 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span className="sf-signal-dot" />
+                          <strong style={{ fontSize: 12.5, letterSpacing: 1.8, color: '#e2e8f0' }}>
+                            CONNECTED HARDWARE &amp; WIRELESS TELEMETRY
+                          </strong>
+                          <Badge tone="cyan">USB: {orgDevices.filter((d) => !['wifi', 'ble', 'zigbee', 'zwave'].includes(d.transport)).length}{hostCounts ? ` (+${hostCounts.usb} host)` : ''}</Badge>
+                          <Badge tone="violet">WIRELESS: {orgDevices.filter((d) => ['wifi', 'ble', 'zigbee', 'zwave'].includes(d.transport)).length}{hostCounts ? ` (+${hostCounts.wireless} host)` : ''}</Badge>
+                        </div>
+                        <div style={{ display: 'flex', gap: 8 }}>
+                          <a href="/devices" className="sf-btn" style={{ fontSize: 11.5, padding: '4px 10px' }}>USB / Wireless Matrix →</a>
+                          <a href="/lab" className="sf-btn sf-btn-accent" style={{ fontSize: 11.5, padding: '4px 10px' }}>Emulate in Lab →</a>
+                        </div>
+                      </div>
+                      {orgDevices.length === 0 && hostSamples.length === 0 ? (
+                        <p style={{ margin: 0, fontSize: 12.5, color: '#64748b' }}>
+                          Connect or attest a USB or Wireless target on <a href="/devices" style={{ color: '#22d3ee' }}>/devices</a> to inspect live firmware telemetry in <a href="/lab" style={{ color: '#c084fc' }}>/lab</a>.
+                        </p>
+                      ) : (
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8 }}>
+                          {orgDevices.slice(0, 4).map((d) => {
+                            const wireless = ['wifi', 'ble', 'zigbee', 'zwave'].includes(d.transport);
+                            return (
+                              <a key={d.id} href={`/lab?deviceId=${encodeURIComponent(d.id)}`} className="sf-hw-card" style={{ textDecoration: 'none', color: 'inherit' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                  <span className="sf-signal-dot" style={wireless ? { background: '#c084fc', boxShadow: '0 0 10px #c084fc' } : undefined} />
+                                  <b style={{ color: '#f8fafc', fontSize: 12.5 }}>{d.name}</b>
+                                  <Badge tone={wireless ? 'violet' : 'cyan'}>{d.transport.toUpperCase()}</Badge>
+                                </div>
+                                <span style={{ fontSize: 11, color: '#94a3b8' }}>Attested target · Open in Device Lab →</span>
+                              </a>
+                            );
+                          })}
+                          {hostSamples.slice(0, Math.max(0, 4 - Math.min(4, orgDevices.length))).map((h) => {
+                            const wireless = h.busKind === 'wireless' || h.transport === 'wifi' || h.transport === 'ble';
+                            return (
+                              <a key={h.id} href="/devices" className="sf-hw-card" style={{ textDecoration: 'none', color: 'inherit' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                  <span className="sf-signal-dot" style={wireless ? { background: '#c084fc', boxShadow: '0 0 10px #c084fc' } : undefined} />
+                                  <b style={{ color: '#f8fafc', fontSize: 12.5 }}>{h.name}</b>
+                                  <Badge tone={wireless ? 'violet' : 'cyan'}>{(h.transport ?? (wireless ? 'wifi' : 'usb')).toUpperCase()}</Badge>
+                                </div>
+                                <span style={{ fontSize: 11, color: '#94a3b8' }}>Live host link{h.signal ? ` · ${h.signal}` : ''} · Pair →</span>
+                              </a>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ),
+            },
+            {
+              id: 'throughput',
+              label: 'Throughput & Ops',
+              summary: 'Pipeline stage throughput telemetry, load balancer status, and 24/7 security self-scanner links.',
+              render: () => (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  <motion.div
+                    initial={reduced ? false : { opacity: 0, y: 16 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: 0.15, duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+                  >
+                    <Throughput />
+                  </motion.div>
+                  <div
+                    className="sf-glass"
+                    onPointerMove={glassGlow}
+                    style={{ borderRadius: 14, padding: '12px 16px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between' }}
+                  >
+                    <div>
+                      <strong style={{ fontSize: 12.5, color: '#f8fafc', display: 'block' }}>
+                        Application Load Balancer &amp; 24/7 Security Self-Scanner
+                      </strong>
+                      <span style={{ fontSize: 12, color: '#94a3b8' }}>
+                        Inspect multi-node routing strategies, circuit breakers, and continuous self-audit findings in real time.
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <a className="sf-btn sf-btn-accent" style={{ fontSize: 12, padding: '6px 12px' }} href="/telemetry">
+                        Open Load Balancer &amp; 24/7 Self-Scanner →
+                      </a>
+                      <a className="sf-btn" style={{ fontSize: 12, padding: '6px 12px' }} href="/intake">Firmware Intake →</a>
+                      <a className="sf-btn" style={{ fontSize: 12, padding: '6px 12px' }} href="/lab">Device Lab →</a>
+                      <a className="sf-btn" style={{ fontSize: 12, padding: '6px 12px' }} href="/attacks">Attack Sim →</a>
+                    </div>
                   </div>
-                </Card>
-                <Card style={{ marginTop: 0 }}>
-                  <h2 style={{ margin: '0 0 12px', fontSize: 14, letterSpacing: 2, color: '#a855f7' }}>ENGINE COVERAGE</h2>
-                  {engineBars.length ? <Bars items={engineBars} /> : <Empty title="No corroboration yet" hint="Findings gain engines as pipeline stages run." />}
-                </Card>
-              </div>
-            </>
-          )}
-        </>
+                </div>
+              ),
+            },
+            {
+              id: 'analytics',
+              label: 'Findings & Charts',
+              badge: findings.length,
+              summary: 'Confidence distribution, confirmed share trend, prioritized queue, and corroborating engine coverage.',
+              render: () => (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                  {signedIn && findings.length === 0 && !err && (
+                    <Card style={{ marginTop: 0, textAlign: 'center' }}>
+                      <Empty
+                        title="No firmware findings recorded yet"
+                        hint="Upload a real firmware image above or attest a hardware device at /devices to generate live evidence-backed findings."
+                      />
+                      <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 12, flexWrap: 'wrap' }}>
+                        <a className="sf-btn sf-btn-accent" href="/devices">Register &amp; Attest Device</a>
+                        <a className="sf-btn" href="/lab">Open Device Lab</a>
+                      </div>
+                    </Card>
+                  )}
+                  {findings.length > 0 && (
+                    <>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
+                        <Card style={{ marginTop: 0 }}>
+                          <h2 style={{ margin: '0 0 12px', fontSize: 14, letterSpacing: 2, color: '#22d3ee' }}>CONFIDENCE MIX</h2>
+                          <Donut
+                            parts={[
+                              { label: 'Confirmed', value: counts.Confirmed, color: CONF_COLOR.Confirmed },
+                              { label: 'Likely', value: counts.Likely, color: CONF_COLOR.Likely },
+                              { label: 'Unconfirmed', value: counts.Unconfirmed, color: CONF_COLOR.Unconfirmed },
+                            ]}
+                          />
+                        </Card>
+                        <Card style={{ marginTop: 0 }}>
+                          <h2 style={{ margin: '0 0 12px', fontSize: 14, letterSpacing: 2, color: '#a855f7' }}>CONFIRMED SHARE TREND</h2>
+                          <Trend values={trend} />
+                          <p style={{ fontSize: 12, color: '#64748b', margin: '8px 0 0' }}>Share of confirmed findings as the queue grows — consensus health at a glance.</p>
+                        </Card>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
+                        <Card style={{ marginTop: 0 }}>
+                          <h2 style={{ margin: '0 0 12px', fontSize: 14, letterSpacing: 2, color: '#22d3ee' }}>TOP PRIORITY</h2>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                            {/* round-33: each row opens its evidence chain — the verdict,
+                                the engines behind it, and the replayable repro. */}
+                            {top.map((f) => (
+                              <a
+                                key={f.id}
+                                href={`/findings/${f.id}`}
+                                className="sf-glass"
+                                onPointerMove={glassGlow}
+                                style={{ borderRadius: 10, padding: '9px 12px', fontSize: 13, display: 'flex', gap: 10, alignItems: 'center', textDecoration: 'none', color: 'inherit' }}
+                              >
+                                <b style={{ color: '#fff', minWidth: 34 }}>P{priority(f)}</b>
+                                <span style={{ flex: 1 }}>{f.title}</span>
+                                <Badge tone={f.confidence === 'Confirmed' ? 'green' : f.confidence === 'Likely' ? 'amber' : 'gray'}>{f.confidence.toUpperCase()}</Badge>
+                                <span aria-hidden style={{ color: '#22d3ee' }}>›</span>
+                              </a>
+                            ))}
+                          </div>
+                        </Card>
+                        <Card style={{ marginTop: 0 }}>
+                          <h2 style={{ margin: '0 0 12px', fontSize: 14, letterSpacing: 2, color: '#a855f7' }}>ENGINE COVERAGE</h2>
+                          {engineBars.length ? <Bars items={engineBars} /> : <Empty title="No corroboration yet" hint="Findings gain engines as pipeline stages run." />}
+                        </Card>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ),
+            },
+          ]}
+        />
       )}
     </div>
   );

@@ -199,3 +199,41 @@ test('Dedicated module guide pages, ManualCommandPanel, and executive PDF/HTML d
   assert.match(rep, /sf-print-masthead/);
   assert.match(rep, /Print HTML Dossier/);
 });
+
+test('MultiPageWorkspace partitions dense workspaces into URL-synced accessible internal sub-pages', () => {
+  const mp = readAppFile('components/MultiPageWorkspace.tsx');
+  assert.match(mp, /role="tablist"/);
+  assert.match(mp, /role="tab"/);
+  assert.match(mp, /role="tabpanel"/);
+  assert.match(mp, /e\.key === 'ArrowRight'/);
+  assert.match(mp, /e\.key === 'ArrowLeft'/);
+  assert.match(mp, /queryParam = 'view'/);
+  assert.match(mp, /window\.history\.replaceState/);
+  assert.match(mp, /sf-print-all-pages/);
+  assert.match(mp, /Single Page View/);
+
+  const css = readAppFile('cinematic.css');
+  assert.match(css, /\.sf-mp-bar/);
+  assert.match(css, /\.sf-mp-tab\.active/);
+  assert.match(css, /\.sf-print-all-pages\s*\{/);
+
+  const consumers = [
+    { file: 'dashboard/Dashboard.tsx', ids: ['overview', 'hardware', 'throughput', 'analytics'] },
+    { file: 'reports/Reports.tsx', ids: ['simulations', 'cves', 'findings', 'commands'] },
+    { file: 'dashboard/ThreatMonitor.tsx', ids: ['siem', 'watchdog', 'balancer'] },
+    { file: 'FirmwareIntake.tsx', ids: ['upload', 'intelligence', 'zeroday', 'cli'] },
+    { file: 'CopilotPanel.tsx', ids: ['scan', 'playbooks', 'console', 'guides'] },
+    { file: 'attacks/AttackRunner.tsx', ids: ['campaign', 'hunt', 'cli'] },
+  ];
+
+  for (const { file, ids } of consumers) {
+    const src = readAppFile(file);
+    assert.match(src, /import MultiPageWorkspace from/, `${file} must import MultiPageWorkspace`);
+    assert.match(src, /<MultiPageWorkspace/, `${file} must mount MultiPageWorkspace`);
+    for (const id of ids) {
+      assert.match(src, new RegExp(`id:\\s*'${id}'`), `${file} missing sub-page id '${id}'`);
+    }
+  }
+
+  assert.match(readAppFile('reports/Reports.tsx'), /printAll/);
+});
