@@ -673,7 +673,8 @@ export default function AttackRunner() {
                 ['zero-day', `Zero-Day (${zeroDayCount})`],
                 ['memory', 'Memory/Kernel'],
                 ['boot-ota', 'Boot/DMA/OTA'],
-                ['web-ipc', 'RPC/IPC'],
+                ['web-ipc', 'RPC/IPC/XML'],
+                ['auth-crypto', 'Auth/Crypto'],
                 ['wireless-proto', 'Wireless/RF'],
               ] as const
             ).map(([cat, label]) => (

@@ -47,13 +47,25 @@ code, pre, kbd, .sf-clock, .sf-3d-timecode {
   margin-top: auto;
   position: relative;
   z-index: 2;
-  border-top: 1px solid rgba(148, 163, 184, 0.12);
+  overflow: hidden;
+  border-top: 1px solid rgba(56, 189, 248, 0.22);
   background:
-    radial-gradient(ellipse 65% 120% at 12% 0%, rgba(34, 211, 238, 0.06), transparent 65%),
-    radial-gradient(ellipse 55% 110% at 88% 10%, rgba(168, 85, 247, 0.055), transparent 65%),
-    linear-gradient(180deg, rgba(6, 11, 26, 0.88) 0%, rgba(2, 6, 23, 0.98) 100%);
+    radial-gradient(ellipse 65% 120% at 14% 0%, rgba(34, 211, 238, 0.085), transparent 65%),
+    radial-gradient(ellipse 55% 110% at 86% 10%, rgba(168, 85, 247, 0.08), transparent 65%),
+    linear-gradient(180deg, rgba(6, 11, 26, 0.92) 0%, rgba(2, 6, 23, 0.99) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 -20px 60px -24px rgba(14, 165, 233, 0.16);
   padding: 36px 28px 22px;
   contain: layout style;
+}
+.sf-footer-glow {
+  position: absolute;
+  top: -80px;
+  left: 50%;
+  width: min(760px, 88vw);
+  height: 160px;
+  transform: translateX(-50%);
+  background: radial-gradient(ellipse at center, rgba(34, 211, 238, 0.14), rgba(168, 85, 247, 0.08) 45%, transparent 72%);
+  pointer-events: none;
 }
 .sf-footer::before {
   content: '';
@@ -104,10 +116,18 @@ code, pre, kbd, .sf-clock, .sf-3d-timecode {
   gap: 10px;
 }
 .sf-footer-brand-name {
-  font-size: 16px;
-  font-weight: 700;
+  font-size: 16.5px;
+  font-weight: 800;
   letter-spacing: -0.02em;
   color: #f8fafc;
+}
+.sf-footer-subbrand {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--font-mono), monospace;
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  color: #38bdf8;
 }
 .sf-footer-tagline {
   margin: 0;
@@ -187,6 +207,50 @@ code, pre, kbd, .sf-clock, .sf-3d-timecode {
 .sf-footer-links a:hover .sf-footer-link-dot {
   background: #22d3ee;
   transform: scale(1.35);
+}
+.sf-footer-pill-live {
+  border-color: rgba(52, 211, 153, 0.34);
+  background: rgba(16, 185, 129, 0.1);
+  color: #a7f3d0;
+}
+.sf-footer-guides {
+  display: flex;
+  align-items: center;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.56);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+}
+.sf-footer-guides-label {
+  font-family: var(--font-mono), monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #38bdf8;
+}
+.sf-footer-guides-list {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+}
+.sf-footer-guide-chip {
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(2, 6, 23, 0.6);
+  color: #cbd5e1;
+  font-size: 11.5px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: border-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
+}
+.sf-footer-guide-chip:hover {
+  border-color: rgba(34, 211, 238, 0.55);
+  color: #f8fafc;
+  transform: translate3d(0, -1px, 4px);
 }
 .sf-footer-base {
   display: flex;
@@ -1473,8 +1537,14 @@ html {
   .sf-page, .sf-fade-in { animation: sf-page-in 0.65s cubic-bezier(0.22, 1, 0.36, 1) both; }
 }
 @keyframes sf-page-in {
-  from { opacity: 0; transform: perspective(1400px) translate3d(0, 14px, -24px) scale(0.992); }
-  to { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: perspective(1500px) translate3d(0, 18px, -32px) rotateX(2deg) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(1500px) translate3d(0, 0, 0) rotateX(0deg) scale(1);
+  }
 }
 
 /* ---------------- round-9: depth + ambient-dynamics layer ---------------- */
@@ -4991,7 +5061,7 @@ html[data-sf-rail='collapsed'] {
   transform: scale(1) translateZ(0);
 }
 
-/* 4K Route Curtain Iris & Anamorphic Optical Streak */
+/* 4K Route Curtain Iris, Dual Reticle & Anamorphic Optical Streak */
 .sf-curtain-iris {
   position: absolute;
   left: 50%;
@@ -4999,12 +5069,28 @@ html[data-sf-rail='collapsed'] {
   width: min(82vw, 82vh);
   height: min(82vw, 82vh);
   border-radius: 50%;
-  border: 1.5px solid rgba(34, 211, 238, 0.36);
-  box-shadow: 0 0 90px rgba(34, 211, 238, 0.2), inset 0 0 60px rgba(168, 85, 247, 0.22);
-  transform: translate(-50%, -50%) scale(0.45);
-  opacity: 0.72;
-  animation: sf-curtain-iris-pulse 0.58s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  border: 1.5px solid rgba(34, 211, 238, 0.42);
+  box-shadow: 0 0 110px rgba(34, 211, 238, 0.24), inset 0 0 70px rgba(168, 85, 247, 0.26);
+  transform: translate(-50%, -50%) perspective(900px) rotateX(18deg) scale(0.45);
+  opacity: 0.78;
+  animation: sf-curtain-iris-pulse 0.56s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   pointer-events: none;
+}
+.sf-curtain-ring-outer {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(104vw, 104vh);
+  height: min(104vw, 104vh);
+  border-radius: 50%;
+  border: 1px dashed rgba(168, 85, 247, 0.34);
+  transform: translate(-50%, -50%) perspective(900px) rotateX(-16deg) scale(0.32);
+  opacity: 0.6;
+  animation: sf-curtain-iris-pulse 0.62s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  pointer-events: none;
+}
+.sf-curtain.out .sf-curtain-ring-outer {
+  animation: sf-curtain-iris-out 0.46s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 .sf-curtain.out .sf-curtain-iris {
   animation: sf-curtain-iris-out 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
@@ -5161,11 +5247,11 @@ html[data-sf-rail='collapsed'] {
   box-shadow: 0 26px 65px -24px rgba(34, 211, 238, 0.34);
 }
 .sf-glass {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), inset 0 -1px 0 rgba(34, 211, 238, 0.06), 0 22px 54px rgba(2, 6, 23, 0.5);
-  transition: box-shadow 0.28s ease, border-color 0.28s ease;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), inset 0 -1px 0 rgba(34, 211, 238, 0.08), 0 24px 58px rgba(2, 6, 23, 0.55);
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.28s ease, border-color 0.28s ease;
 }
 .sf-glass:hover {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 -1px 0 rgba(168, 85, 247, 0.14), 0 26px 64px rgba(2, 6, 23, 0.62), 0 0 32px rgba(34, 211, 238, 0.1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -1px 0 rgba(168, 85, 247, 0.16), 0 28px 70px rgba(2, 6, 23, 0.66), 0 0 36px rgba(34, 211, 238, 0.12);
 }
 .sf-click-echo {
   position: fixed;
@@ -5380,8 +5466,9 @@ html[data-sf-rail='collapsed'] {
     box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .sf-hw-card:hover {
-  border-color: rgba(56, 189, 248, 0.34);
-  box-shadow: 0 10px 26px -16px rgba(34, 211, 238, 0.45);
+  border-color: rgba(56, 189, 248, 0.38);
+  transform: perspective(1000px) translate3d(0, -2px, 8px);
+  box-shadow: 0 14px 32px -16px rgba(34, 211, 238, 0.5);
 }
 .sf-process-banner {
   background:

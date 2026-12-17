@@ -1,5 +1,5 @@
 // Structured 4-column executive enterprise footer with categorized workbench
-// navigation, security architecture posture pills, and crisp bottom colophon.
+// navigation, playbooks/guides bar, security posture telemetry pills, and crisp colophon.
 import { BrandMark } from './components/BrandLogo';
 
 const FOOTER_GROUPS: { title: string; links: [string, string][] }[] = [
@@ -33,26 +33,42 @@ const FOOTER_GROUPS: { title: string; links: [string, string][] }[] = [
   },
 ];
 
+const FOOTER_GUIDE_LINKS: [string, string][] = [
+  ['Attack Playbooks', '/attacks/playbooks'],
+  ['Intake Guide', '/intake/guide'],
+  ['Device Lab Guide', '/lab/guide'],
+  ['Emulator Guide', '/emulator/guide'],
+  ['CVE Radar Guide', '/radar/guide'],
+  ['Reports & VEX Guide', '/reports/guide'],
+];
+
 export default function Footer() {
   return (
     <footer className="sf-footer">
+      <div className="sf-footer-glow" aria-hidden />
       <div className="sf-footer-inner">
         <div className="sf-footer-grid">
           <div className="sf-footer-brand-col">
             <div className="sf-footer-brand-lockup">
-              <BrandMark size={26} />
-              <span className="sf-footer-brand-name">SentinelForge</span>
-              <span className="sf-brand-ver">v3</span>
+              <BrandMark size={28} />
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span className="sf-footer-brand-name">SentinelForge</span>
+                  <span className="sf-brand-ver">v3.4</span>
+                </div>
+                <span className="sf-footer-subbrand">AUTONOMOUS IOT &amp; FIRMWARE SECURITY OS</span>
+              </div>
             </div>
             <p className="sf-footer-tagline">
-              Firmware binary dissection, symbolic taint verification, QEMU digital twin replay, and live CVE intelligence engineered for hardware security teams.
+              Deterministic firmware binary dissection, symbolic taint verification, QEMU digital twin replay, and live NVD/CIRCL CVE intelligence engineered for hardware red teams.
             </p>
             <div className="sf-footer-posture" aria-label="Security architecture guarantees">
-              <span className="sf-footer-pill">
+              <span className="sf-footer-pill sf-footer-pill-live">
                 <i aria-hidden /> PostgreSQL 16
               </span>
               <span className="sf-footer-pill">Zero-Trust RBAC</span>
               <span className="sf-footer-pill">SHA-256 SIEM</span>
+              <span className="sf-footer-pill">24 Zero-Day Vectors</span>
             </div>
           </div>
 
@@ -73,10 +89,21 @@ export default function Footer() {
           ))}
         </div>
 
+        <div className="sf-footer-guides" aria-label="Interactive module reference guides">
+          <span className="sf-footer-guides-label">REFERENCE GUIDES</span>
+          <div className="sf-footer-guides-list">
+            {FOOTER_GUIDE_LINKS.map(([label, href]) => (
+              <a key={href} href={href} className="sf-footer-guide-chip">
+                {label} →
+              </a>
+            ))}
+          </div>
+        </div>
+
         <div className="sf-footer-base">
-          <span>SentinelForge Security OS · Predictive Firmware Workbench</span>
+          <span>SentinelForge Security OS · Predictive Firmware &amp; Hardware Assurance Workbench</span>
           <span className="sf-footer-meta">
-            Attestation-gated · Deterministic verification · Audited evidence
+            [ / ] Switch Sub-Pages · ? / F1 Help Drawer · Attestation-Gated &amp; SHA-256 Audited
           </span>
         </div>
       </div>

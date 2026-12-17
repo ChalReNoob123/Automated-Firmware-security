@@ -135,7 +135,7 @@ const SECTION_GUIDES: SectionGuide[] = [
     section: 'Safe Terminal Attack Simulator (/attacks)',
     path: '/attacks',
     howToUse: 'Execute safe, self-contained simulated attack scenarios in the visual terminal against internal fixtures (no external traffic) or attested digital twins.',
-    inputs: 'Scenario selection (18 built-in IoT, memory, kernel & zero-day scenarios), execution mode (Sandboxed Fixture vs. Attested Twin), and playback speed.',
+    inputs: 'Scenario selection (24 built-in IoT, memory, kernel, boot/EMFI & zero-day scenarios), execution mode (Sandboxed Fixture vs. Attested Twin), and playback speed.',
     outputs: 'Streaming terminal telemetry, triggered CWE/CVE precedents, verdict, and structured remediation steps synced to /reports.',
     nextAction: 'Open /reports to review the generated Simulated Attack Findings & Remediations table and export.',
   },

@@ -84,15 +84,19 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const cfg = PALETTES[theme];
     const rng = mulberry(theme.split('').reduce((a, ch) => a * 31 + ch.charCodeAt(0), 7));
-    const nodeCount = quality.tier === 'low' ? 14 : quality.tier === 'standard' ? 20 : 24;
-    const nodes = Array.from({ length: nodeCount }, () => ({
-      x: rng(),
-      y: rng(),
-      vx: (rng() - 0.5) * 0.00018,
-      vy: (rng() - 0.5) * 0.00018,
-      r: 1.2 + rng() * 1.8,
-      alt: rng() > 0.5,
-    }));
+    const nodeCount = quality.tier === 'low' ? 16 : quality.tier === 'standard' ? 24 : 30;
+    const nodes = Array.from({ length: nodeCount }, () => {
+      const z = 0.35 + rng() * 0.9; // 3D focal depth plane [0.35 .. 1.25]
+      return {
+        x: rng(),
+        y: rng(),
+        z,
+        vx: (rng() - 0.5) * 0.0002 * z,
+        vy: (rng() - 0.5) * 0.0002 * z,
+        r: (1.1 + rng() * 1.9) * (0.6 + z * 0.55),
+        alt: rng() > 0.5,
+      };
+    });
 
     // Adaptive cadence: uncapped (up to 120fps+) on ultra/high, ~60fps on standard, ~30fps on low
     const minFrameIntervalMs =
@@ -152,37 +156,39 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
           n.y = (n.y + n.vy * dtFactor + 1) % 1;
         }
       }
-      const maxDistSq = 190 * 190;
-      ctx.lineWidth = 0.75;
+      const tiltX = (px - 0.5) * 0.065;
+      const tiltY = (py - 0.5) * 0.065;
+      const maxDistSq = 205 * 205;
+      ctx.lineWidth = 0.8;
       ctx.strokeStyle = cfg.c1;
       for (let i = 0; i < nodes.length; i++) {
         const a = nodes[i];
-        const ax = (a.x + (px - 0.5) * 0.02) * w;
-        const ay = (a.y + (py - 0.5) * 0.02) * h;
+        const ax = (a.x + tiltX * a.z) * w;
+        const ay = (a.y + tiltY * a.z) * h;
         for (let j = i + 1; j < nodes.length; j++) {
           const b = nodes[j];
-          const bx = (b.x + (px - 0.5) * 0.02) * w;
-          const by = (b.y + (py - 0.5) * 0.02) * h;
+          const bx = (b.x + tiltX * b.z) * w;
+          const by = (b.y + tiltY * b.z) * h;
           const dx = ax - bx;
           const dy = ay - by;
           const dSq = dx * dx + dy * dy;
           if (dSq < maxDistSq) {
-            ctx.globalAlpha = (1 - Math.sqrt(dSq) / 190) * 0.14;
+            ctx.globalAlpha = (1 - Math.sqrt(dSq) / 205) * 0.16 * Math.min(1, (a.z + b.z) * 0.5);
             ctx.beginPath();
             ctx.moveTo(ax, ay);
             ctx.lineTo(bx, by);
             ctx.stroke();
-            if (!reduced && (i + j) % 9 === 0) {
-              const p = (t * 0.35 + (i * 0.17 + j * 0.23)) % 1;
-              ctx.globalAlpha = 0.68;
+            if (!reduced && (i + j) % 7 === 0) {
+              const p = (t * 0.38 + (i * 0.17 + j * 0.23)) % 1;
+              ctx.globalAlpha = 0.72;
               ctx.fillStyle = cfg.c2;
               ctx.beginPath();
-              ctx.arc(ax + (bx - ax) * p, ay + (by - ay) * p, 1.55, 0, Math.PI * 2);
+              ctx.arc(ax + (bx - ax) * p, ay + (by - ay) * p, 1.65, 0, Math.PI * 2);
               ctx.fill();
             }
           }
         }
-        ctx.globalAlpha = 0.55;
+        ctx.globalAlpha = Math.min(0.85, 0.35 + a.z * 0.32);
         ctx.fillStyle = a.alt ? cfg.c2 : cfg.c1;
         ctx.beginPath();
         ctx.arc(ax, ay, a.r, 0, Math.PI * 2);
@@ -190,9 +196,29 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
       }
       ctx.globalAlpha = 1;
 
-      const cx = w * 0.5 + (px - 0.5) * 44;
-      const cy = h * 0.45 + (py - 0.5) * 32;
-      const baseR = Math.min(w, h) * 0.34;
+      const cx = w * 0.5 + (px - 0.5) * 52;
+      const cy = h * 0.45 + (py - 0.5) * 38;
+      const baseR = Math.min(w, h) * 0.35;
+
+      // Dual 3D tilted gimbal rings behind every mode for volumetric scene depth
+      for (let g = 0; g < 2; g++) {
+        const gr = baseR * (0.95 + g * 0.28);
+        ctx.strokeStyle = g === 0 ? `${cfg.c1}22` : `${cfg.c2}1c`;
+        ctx.lineWidth = 1.1;
+        ctx.setLineDash(g === 1 ? [8, 12] : []);
+        ctx.beginPath();
+        ctx.ellipse(
+          cx,
+          cy,
+          gr,
+          gr * (0.38 + Math.abs(py - 0.5) * 0.22),
+          (reduced ? 0.18 : t * (g === 0 ? 0.09 : -0.06)) + (px - 0.5) * 0.35,
+          0,
+          Math.PI * 2,
+        );
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
 
       if (cfg.mode === 'orbital' || cfg.mode === 'pulse') {
         for (let i = 0; i < 4; i++) {
