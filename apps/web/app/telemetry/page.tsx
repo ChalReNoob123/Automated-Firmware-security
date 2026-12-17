@@ -2,7 +2,6 @@ import { TelemetryCanvas } from '../canvases';
 import { PageHeader } from '../motionKit';
 import ProcessBanner from '../components/ProcessBanner';
 import ThreatMonitor from '../dashboard/ThreatMonitor';
-import ManualCommandPanel from '../components/ManualCommandPanel';
 
 export default function TelemetryPage() {
   return (
@@ -30,7 +29,6 @@ export default function TelemetryPage() {
             ]}
           />
           <ThreatMonitor />
-          <ManualCommandPanel compact moduleKey="telemetry" />
         </div>
       </main>
     </>

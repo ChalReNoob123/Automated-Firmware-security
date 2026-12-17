@@ -54,7 +54,7 @@ export default function Footer() {
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <span className="sf-footer-brand-name">SentinelForge</span>
-                  <span className="sf-brand-ver">v3.4</span>
+                  <span className="sf-brand-ver">v3.5</span>
                 </div>
                 <span className="sf-footer-subbrand">AUTONOMOUS IOT &amp; FIRMWARE SECURITY OS</span>
               </div>
@@ -68,7 +68,7 @@ export default function Footer() {
               </span>
               <span className="sf-footer-pill">Zero-Trust RBAC</span>
               <span className="sf-footer-pill">SHA-256 SIEM</span>
-              <span className="sf-footer-pill">24 Zero-Day Vectors</span>
+              <span className="sf-footer-pill">30 Zero-Day Vectors</span>
             </div>
           </div>
 
@@ -98,6 +98,16 @@ export default function Footer() {
               </a>
             ))}
           </div>
+          <a href="#sf-main-content" className="sf-footer-top-link" aria-label="Jump to top of workspace">
+            Top ↑
+          </a>
+        </div>
+
+        <div className="sf-footer-metrics" aria-label="Platform capabilities overview">
+          <span>30 Adversary Scenarios</span>
+          <span>13 Multi-Page Workspaces</span>
+          <span>120Hz 3D Twin Optics</span>
+          <span>4K UHD Route Transitions</span>
         </div>
 
         <div className="sf-footer-base">

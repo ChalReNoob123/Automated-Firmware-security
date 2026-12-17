@@ -182,24 +182,37 @@ export default function AuditConsole() {
                   <p style={{ color: '#94a3b8', fontSize: 13, margin: '0 0 12px' }}>
                     Verify attested device exposure across physical debug ports, service ports, TLS posture, Secure Boot, and protocol state machines.
                   </p>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    <select className="sf-input" value={deviceId} onChange={(e) => setDeviceId(e.target.value)} aria-label="Target device">
-                      {devices.length === 0 ? (
-                        <option value="">No registered devices — add one at /devices</option>
-                      ) : (
-                        devices.map((d) => (
-                          <option key={d.id} value={d.id}>
-                            {d.name} ({d.transport.toUpperCase()})
-                          </option>
-                        ))
-                      )}
-                    </select>
-                    <input className="sf-input" value={portsInput} onChange={(e) => setPortsInput(e.target.value)} placeholder="Observed open ports (e.g. 23, 443, 1883)" />
-                    <input className="sf-input" value={tlsVersion} onChange={(e) => setTlsVersion(e.target.value)} placeholder="TLS version (e.g. TLSv1.3 or TLSv1.0)" />
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#cbd5e1' }}>
-                      <input type="checkbox" checked={secureBoot} onChange={(e) => setSecureBoot(e.target.checked)} />
-                      Secure Boot &amp; RoT enforcement active
-                    </label>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 12 }}>
+                    <div>
+                      <label className="sf-field-label" htmlFor="sf-audit-device">Target Registered Device</label>
+                      <select id="sf-audit-device" className="sf-input" value={deviceId} onChange={(e) => setDeviceId(e.target.value)} aria-label="Target device">
+                        {devices.length === 0 ? (
+                          <option value="">No registered devices — add one at /devices</option>
+                        ) : (
+                          devices.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.name} ({d.transport.toUpperCase()})
+                            </option>
+                          ))
+                        )}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="sf-field-label" htmlFor="sf-audit-ports">Observed Open Ports (comma-separated)</label>
+                      <input id="sf-audit-ports" className="sf-input" value={portsInput} onChange={(e) => setPortsInput(e.target.value)} placeholder="e.g. 23, 443, 1883" />
+                    </div>
+                    <div>
+                      <label className="sf-field-label" htmlFor="sf-audit-tls">Negotiated TLS / Cipher Profile</label>
+                      <input id="sf-audit-tls" className="sf-input" value={tlsVersion} onChange={(e) => setTlsVersion(e.target.value)} placeholder="e.g. TLSv1.3 or TLSv1.0" />
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', gap: 8 }}>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#cbd5e1', minHeight: 38 }}>
+                        <input type="checkbox" checked={secureBoot} onChange={(e) => setSecureBoot(e.target.checked)} />
+                        Secure Boot &amp; RoT enforcement active
+                      </label>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
                     <button type="button" className="sf-btn sf-btn-accent" disabled={busy || signedIn !== true || !deviceId} onClick={() => void runEndpointAudit()}>
                       {busy ? 'Auditing…' : 'Run Endpoint Security Audit'}
                     </button>
@@ -240,23 +253,41 @@ export default function AuditConsole() {
                   <p style={{ color: '#94a3b8', fontSize: 13, margin: '0 0 12px' }}>
                     Inspect device traffic flows for cleartext protocols, brute-force authentication bursts, and anomalous outbound spikes.
                   </p>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                    <input className="sf-input" value={dstHost} onChange={(e) => setDstHost(e.target.value)} placeholder="Destination host" />
-                    <input className="sf-input" type="number" value={dstPort} onChange={(e) => setDstPort(Number(e.target.value))} placeholder="Port" />
-                    <select className="sf-input" value={protocol} onChange={(e) => setProtocol(e.target.value as typeof protocol)}>
-                      {['mqtt', 'https', 'coap', 'modbus', 'telnet', 'tcp', 'udp', 'http', 'ble'].map((p) => (
-                        <option key={p} value={p}>{p.toUpperCase()}</option>
-                      ))}
-                    </select>
-                    <input className="sf-input" type="number" value={failedAuth} onChange={(e) => setFailedAuth(Number(e.target.value))} placeholder="Failed auth count" />
-                    <input className="sf-input" type="number" value={bytesOut} onChange={(e) => setBytesOut(Number(e.target.value))} placeholder="Bytes out" />
-                    <input className="sf-input" type="number" value={bytesIn} onChange={(e) => setBytesIn(Number(e.target.value))} placeholder="Bytes in" />
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 12 }}>
+                    <div>
+                      <label className="sf-field-label" htmlFor="sf-net-host">Destination Host / Broker IP</label>
+                      <input id="sf-net-host" className="sf-input" value={dstHost} onChange={(e) => setDstHost(e.target.value)} placeholder="Destination host" />
+                    </div>
+                    <div>
+                      <label className="sf-field-label" htmlFor="sf-net-port">Destination Port</label>
+                      <input id="sf-net-port" className="sf-input" type="number" value={dstPort} onChange={(e) => setDstPort(Number(e.target.value))} placeholder="Port" />
+                    </div>
+                    <div>
+                      <label className="sf-field-label" htmlFor="sf-net-proto">Wire Protocol</label>
+                      <select id="sf-net-proto" className="sf-input" value={protocol} onChange={(e) => setProtocol(e.target.value as typeof protocol)}>
+                        {['mqtt', 'https', 'coap', 'modbus', 'telnet', 'tcp', 'udp', 'http', 'ble'].map((p) => (
+                          <option key={p} value={p}>{p.toUpperCase()}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="sf-field-label" htmlFor="sf-net-fail">Failed Auth Attempts</label>
+                      <input id="sf-net-fail" className="sf-input" type="number" value={failedAuth} onChange={(e) => setFailedAuth(Number(e.target.value))} placeholder="Failed auth count" />
+                    </div>
+                    <div>
+                      <label className="sf-field-label" htmlFor="sf-net-out">Egress Bytes (Out)</label>
+                      <input id="sf-net-out" className="sf-input" type="number" value={bytesOut} onChange={(e) => setBytesOut(Number(e.target.value))} placeholder="Bytes out" />
+                    </div>
+                    <div>
+                      <label className="sf-field-label" htmlFor="sf-net-in">Ingress Bytes (In)</label>
+                      <input id="sf-net-in" className="sf-input" type="number" value={bytesIn} onChange={(e) => setBytesIn(Number(e.target.value))} placeholder="Bytes in" />
+                    </div>
                   </div>
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#cbd5e1', margin: '10px 0' }}>
-                    <input type="checkbox" checked={encrypted} onChange={(e) => setEncrypted(e.target.checked)} />
-                    Transport encrypted (TLS / DTLS / SSH)
-                  </label>
-                  <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginTop: 12 }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#cbd5e1' }}>
+                      <input type="checkbox" checked={encrypted} onChange={(e) => setEncrypted(e.target.checked)} />
+                      Transport encrypted (TLS / DTLS / SSH)
+                    </label>
                     <button type="button" className="sf-btn sf-btn-accent" disabled={busy || signedIn !== true} onClick={() => void runNetworkAudit()}>
                       Analyze Network Flow
                     </button>

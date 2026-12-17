@@ -115,7 +115,7 @@ const POLL_TRIES = 90;
 const human = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(2)} MB` : n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n} B`);
 const CONF_TONE: Record<string, 'green' | 'amber' | 'gray'> = { Confirmed: 'green', Likely: 'amber', Unconfirmed: 'gray' };
 
-export default function FirmwareIntake() {
+export default function FirmwareIntake({ embedded = false }: { embedded?: boolean } = {}) {
   const reduced = useSafeReducedMotion();
   const fileRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -210,6 +210,163 @@ export default function FirmwareIntake() {
 
   const run = result?.run;
 
+  const uploadCard = (
+    <Card style={{ marginTop: 0 }}>
+      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
+        <h2 style={{ margin: 0, fontSize: 14, letterSpacing: 2, color: '#22d3ee', flex: 1 }}>FIRMWARE INTAKE</h2>
+        <Badge tone="cyan">REAL BYTES</Badge>
+        {embedded && (
+          <a href="/intake" className="sf-btn" style={{ fontSize: 11, padding: '4px 10px' }}>
+            Full Intake Workspace →
+          </a>
+        )}
+      </div>
+      <p style={{ color: '#94a3b8', fontSize: 12.5, lineHeight: 1.6, margin: '0 0 14px', maxWidth: 760 }}>
+        Drop an image from the target device. The run hashes it, analyzes Shannon entropy and ELF protections (PIE/NX/RELRO),
+        checks for gzip decompression bombs, extracts CycloneDX SBOM component versions, and scans carved strings for secrets
+        and dangerous sinks — filing every evidence-backed verdict into the queue.
+      </p>
+
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+        <input
+          ref={fileRef}
+          type="file"
+          onChange={(e) => pick(e.target.files?.[0] ?? null)}
+          style={{ display: 'none' }}
+          id={embedded ? 'sf-firmware-file-embedded' : 'sf-firmware-file'}
+        />
+        <label className="sf-btn" htmlFor={embedded ? 'sf-firmware-file-embedded' : 'sf-firmware-file'} style={{ cursor: 'pointer' }}>
+          {file ? 'Choose another image' : 'Choose image'}
+        </label>
+        <input
+          className="sf-input"
+          placeholder="version (e.g. gw200-1.4.2)"
+          value={version}
+          onChange={(e) => setVersion(e.target.value)}
+          style={{ width: 210 }}
+          aria-label="firmware version"
+        />
+        <select
+          className="sf-input"
+          value={deviceId}
+          onChange={(e) => setDeviceId(e.target.value)}
+          aria-label="target device"
+          style={{ minWidth: 190 }}
+        >
+          <option value="">No target device</option>
+          {devices.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.name} · {d.transport}
+            </option>
+          ))}
+        </select>
+        <button className="sf-btn sf-btn-accent" onClick={() => void analyse()} disabled={!file || busy}>
+          {busy ? `${phase.toUpperCase()}…` : 'Upload & analyse'}
+        </button>
+      </div>
+
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 8, fontSize: 11.5, color: '#64748b' }}>
+        <span>{file ? `${file.name} · ${human(file.size)}` : 'No image selected · 16 MB cap'}</span>
+        <span>Needs a signed-in session and an attestation from /devices.</span>
+      </div>
+
+      {busy && (
+        <motion.div
+          initial={reduced ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          style={{ marginTop: 14, height: 3, borderRadius: 2, background: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}
+        >
+          <motion.div
+            animate={reduced ? { width: '100%' } : { x: ['-40%', '140%'] }}
+            transition={reduced ? undefined : { duration: 1.1, repeat: Infinity, ease: 'easeInOut' }}
+            style={{ width: '40%', height: '100%', background: 'linear-gradient(90deg, transparent, #22d3ee, transparent)' }}
+          />
+        </motion.div>
+      )}
+
+      {err && <p role="alert" style={{ color: '#f87171', fontSize: 13, margin: '12px 0 0' }}>{err}</p>}
+
+      {result && (
+        <div className="sf-glass" onPointerMove={glassGlow} style={{ marginTop: 16, borderRadius: 12, padding: '14px 16px' }}>
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center', fontSize: 12, color: '#94a3b8' }}>
+            <span>
+              SHA-256 <Code>{result.sha256.slice(0, 16)}…</Code>
+            </span>
+            <span>
+              SIZE <b style={{ color: '#e2e8f0' }}>{human(result.bytes)}</b>
+            </span>
+            <a className="sf-btn" href={`/emulator?firmware=${encodeURIComponent(result.firmwareId)}`} style={{ fontSize: 11, padding: '4px 10px' }}>
+              Boot twin on this image →
+            </a>
+            {run?.artifacts?.elf && (
+              <span>
+                ELF{' '}
+                <b style={{ color: run.artifacts.elf.valid ? '#6ee7b7' : '#94a3b8' }}>
+                  {run.artifacts.elf.valid
+                    ? `${run.artifacts.elf.machine ?? '?'} ${run.artifacts.elf.bits ?? '?'}-bit ${run.artifacts.elf.endian ?? ''}`
+                    : 'not an ELF header'}
+                </b>
+              </span>
+            )}
+            {run?.artifacts && (
+              <span>
+                SBOM <b style={{ color: '#e2e8f0' }}>{run.artifacts.components ?? 0}</b> · GZ{' '}
+                <b style={{ color: '#e2e8f0' }}>{run.artifacts.gzipMembers ?? 0}</b>
+                {run.artifacts.bombSuspected && <Badge tone="rose">GZ BOMB BLOCKED</Badge>}
+              </span>
+            )}
+            {run?.artifacts?.entropy && (
+              <span>
+                ENTROPY{' '}
+                <b style={{ color: run.artifacts.entropy.suspiciousPacking ? '#fcd34d' : '#6ee7b7' }}>
+                  {run.artifacts.entropy.overallEntropy}/8 ({run.artifacts.entropy.highEntropyRegions} high windows)
+                </b>
+              </span>
+            )}
+            {run?.artifacts?.hardening && (
+              <span>
+                ELF SEC{' '}
+                <b style={{ color: run.artifacts.hardening.issues.length ? '#fcd34d' : '#6ee7b7' }}>
+                  PIE={String(run.artifacts.hardening.pie)} RELRO={String(run.artifacts.hardening.relro)}
+                </b>
+              </span>
+            )}
+            {run && (
+              <span>
+                FINDINGS <b style={{ color: '#e2e8f0' }}>{run.findingsCount ?? 0}</b>
+              </span>
+            )}
+          </div>
+
+          {run?.stageStatus && (
+            <div style={{ marginTop: 12, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {Object.entries(run.stageStatus).map(([stage, st]) => (
+                <span
+                  key={stage}
+                  style={{
+                    fontSize: 10.5,
+                    fontFamily: 'ui-monospace, monospace',
+                    letterSpacing: 0.5,
+                    padding: '3px 8px',
+                    borderRadius: 999,
+                    border: `1px solid ${st === 'done' ? 'rgba(110,231,183,0.35)' : 'rgba(148,163,184,0.25)'}`,
+                    color: st === 'done' ? '#6ee7b7' : '#64748b',
+                  }}
+                >
+                  {stage}:{st}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+
+  if (embedded) {
+    return uploadCard;
+  }
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <ProcessBanner
@@ -234,153 +391,7 @@ export default function FirmwareIntake() {
             label: 'Ingest & Upload',
             badge: run?.stageStatus ? `${Object.keys(run.stageStatus).length} stages` : undefined,
             summary: 'Stream raw firmware binaries (up to 16 MB) under attestation, compute SHA-256, and view live pipeline stage status.',
-            render: () => (
-              <Card style={{ marginTop: 0 }}>
-                <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
-                  <h2 style={{ margin: 0, fontSize: 14, letterSpacing: 2, color: '#22d3ee', flex: 1 }}>FIRMWARE INTAKE</h2>
-                  <Badge tone="cyan">REAL BYTES</Badge>
-                </div>
-                <p style={{ color: '#94a3b8', fontSize: 12.5, lineHeight: 1.6, margin: '0 0 14px', maxWidth: 760 }}>
-                  Drop an image from the target device. The run hashes it, analyzes Shannon entropy and ELF protections (PIE/NX/RELRO),
-                  checks for gzip decompression bombs, extracts CycloneDX SBOM component versions, and scans carved strings for secrets
-                  and dangerous sinks — filing every evidence-backed verdict into the queue.
-                </p>
-
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <input
-                    ref={fileRef}
-                    type="file"
-                    onChange={(e) => pick(e.target.files?.[0] ?? null)}
-                    style={{ display: 'none' }}
-                    id="sf-firmware-file"
-                  />
-                  <label className="sf-btn" htmlFor="sf-firmware-file" style={{ cursor: 'pointer' }}>
-                    {file ? 'Choose another image' : 'Choose image'}
-                  </label>
-                  <input
-                    className="sf-input"
-                    placeholder="version (e.g. gw200-1.4.2)"
-                    value={version}
-                    onChange={(e) => setVersion(e.target.value)}
-                    style={{ width: 210 }}
-                    aria-label="firmware version"
-                  />
-                  <select
-                    className="sf-input"
-                    value={deviceId}
-                    onChange={(e) => setDeviceId(e.target.value)}
-                    aria-label="target device"
-                    style={{ minWidth: 190 }}
-                  >
-                    <option value="">No target device</option>
-                    {devices.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name} · {d.transport}
-                      </option>
-                    ))}
-                  </select>
-                  <button className="sf-btn sf-btn-accent" onClick={() => void analyse()} disabled={!file || busy}>
-                    {busy ? `${phase.toUpperCase()}…` : 'Upload & analyse'}
-                  </button>
-                </div>
-
-                <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 8, fontSize: 11.5, color: '#64748b' }}>
-                  <span>{file ? `${file.name} · ${human(file.size)}` : 'No image selected · 16 MB cap'}</span>
-                  <span>Needs a signed-in session and an attestation from /devices.</span>
-                </div>
-
-                {busy && (
-                  <motion.div
-                    initial={reduced ? false : { opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    style={{ marginTop: 14, height: 3, borderRadius: 2, background: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}
-                  >
-                    <motion.div
-                      animate={reduced ? { width: '100%' } : { x: ['-40%', '140%'] }}
-                      transition={reduced ? undefined : { duration: 1.1, repeat: Infinity, ease: 'easeInOut' }}
-                      style={{ width: '40%', height: '100%', background: 'linear-gradient(90deg, transparent, #22d3ee, transparent)' }}
-                    />
-                  </motion.div>
-                )}
-
-                {err && <p role="alert" style={{ color: '#f87171', fontSize: 13, margin: '12px 0 0' }}>{err}</p>}
-
-                {result && (
-                  <div className="sf-glass" onPointerMove={glassGlow} style={{ marginTop: 16, borderRadius: 12, padding: '14px 16px' }}>
-                    <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center', fontSize: 12, color: '#94a3b8' }}>
-                      <span>
-                        SHA-256 <Code>{result.sha256.slice(0, 16)}…</Code>
-                      </span>
-                      <span>
-                        SIZE <b style={{ color: '#e2e8f0' }}>{human(result.bytes)}</b>
-                      </span>
-                      <a className="sf-btn" href={`/emulator?firmware=${encodeURIComponent(result.firmwareId)}`} style={{ fontSize: 11, padding: '4px 10px' }}>
-                        Boot twin on this image →
-                      </a>
-                      {run?.artifacts?.elf && (
-                        <span>
-                          ELF{' '}
-                          <b style={{ color: run.artifacts.elf.valid ? '#6ee7b7' : '#94a3b8' }}>
-                            {run.artifacts.elf.valid
-                              ? `${run.artifacts.elf.machine ?? '?'} ${run.artifacts.elf.bits ?? '?'}-bit ${run.artifacts.elf.endian ?? ''}`
-                              : 'not an ELF header'}
-                          </b>
-                        </span>
-                      )}
-                      {run?.artifacts && (
-                        <span>
-                          SBOM <b style={{ color: '#e2e8f0' }}>{run.artifacts.components ?? 0}</b> · GZ{' '}
-                          <b style={{ color: '#e2e8f0' }}>{run.artifacts.gzipMembers ?? 0}</b>
-                          {run.artifacts.bombSuspected && <Badge tone="rose">GZ BOMB BLOCKED</Badge>}
-                        </span>
-                      )}
-                      {run?.artifacts?.entropy && (
-                        <span>
-                          ENTROPY{' '}
-                          <b style={{ color: run.artifacts.entropy.suspiciousPacking ? '#fcd34d' : '#6ee7b7' }}>
-                            {run.artifacts.entropy.overallEntropy}/8 ({run.artifacts.entropy.highEntropyRegions} high windows)
-                          </b>
-                        </span>
-                      )}
-                      {run?.artifacts?.hardening && (
-                        <span>
-                          ELF SEC{' '}
-                          <b style={{ color: run.artifacts.hardening.issues.length ? '#fcd34d' : '#6ee7b7' }}>
-                            PIE={String(run.artifacts.hardening.pie)} RELRO={String(run.artifacts.hardening.relro)}
-                          </b>
-                        </span>
-                      )}
-                      {run && (
-                        <span>
-                          FINDINGS <b style={{ color: '#e2e8f0' }}>{run.findingsCount ?? 0}</b>
-                        </span>
-                      )}
-                    </div>
-
-                    {run?.stageStatus && (
-                      <div style={{ marginTop: 12, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        {Object.entries(run.stageStatus).map(([stage, st]) => (
-                          <span
-                            key={stage}
-                            style={{
-                              fontSize: 10.5,
-                              fontFamily: 'ui-monospace, monospace',
-                              letterSpacing: 0.5,
-                              padding: '3px 8px',
-                              borderRadius: 999,
-                              border: `1px solid ${st === 'done' ? 'rgba(110,231,183,0.35)' : 'rgba(148,163,184,0.25)'}`,
-                              color: st === 'done' ? '#6ee7b7' : '#64748b',
-                            }}
-                          >
-                            {stage}:{st}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </Card>
-            ),
+            render: () => uploadCard,
           },
           {
             id: 'intelligence',

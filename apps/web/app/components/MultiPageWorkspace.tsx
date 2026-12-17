@@ -271,6 +271,14 @@ export default function MultiPageWorkspace({
                   className={selected ? 'sf-mp-tab active' : 'sf-mp-tab'}
                   onClick={() => selectPage(p.id)}
                 >
+                  {selected && !reduced && (
+                    <motion.span
+                      layoutId={`sf-mp-pill-${baseId}`}
+                      className="sf-mp-active-pill"
+                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                      aria-hidden
+                    />
+                  )}
                   <span className="sf-mp-num">{String(globalIdx + 1).padStart(2, '0')}</span>
                   {dotColor && <span className="sf-mp-dot" style={{ background: dotColor, boxShadow: `0 0 8px ${dotColor}` }} aria-hidden />}
                   <span className="sf-mp-tab-label">{p.label}</span>
@@ -466,9 +474,23 @@ export default function MultiPageWorkspace({
             >
               ← {activeIdx > 0 ? pages[activeIdx - 1].label : 'Start'}
             </button>
-            <span style={{ fontSize: 11.5, color: '#64748b', fontFamily: 'var(--font-mono), monospace' }}>
-              {activeIdx + 1} / {pages.length} · [ / ] or ← →
-            </span>
+            <div className="sf-mp-pager-center">
+              <div className="sf-mp-dots" role="group" aria-label="Quick page jump">
+                {pages.map((p, idx) => (
+                  <button
+                    key={`dot-${p.id}`}
+                    type="button"
+                    className={p.id === current?.id ? 'sf-mp-page-dot active' : 'sf-mp-page-dot'}
+                    onClick={() => selectPage(p.id)}
+                    title={`${String(idx + 1).padStart(2, '0')} · ${p.label}`}
+                    aria-label={`Jump to page ${idx + 1}: ${p.label}`}
+                  />
+                ))}
+              </div>
+              <span style={{ fontSize: 11.5, color: '#64748b', fontFamily: 'var(--font-mono), monospace' }}>
+                {activeIdx + 1} / {pages.length} · [ / ] or ← →
+              </span>
+            </div>
             <button
               type="button"
               className="sf-btn sf-btn-accent"

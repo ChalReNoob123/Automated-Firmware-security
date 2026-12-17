@@ -313,4 +313,30 @@ test('Deep SSR Hydration hardening: useHydrated, zero ssr:false Suspense bailout
 
   const navSrc = readFileSync(join(appRoot, 'Nav.tsx'), 'utf8');
   assert.doesNotMatch(navSrc, /className="sf-clock"[^>]*suppressHydrationWarning/);
+
+  // Ensure every page/component file avoids dangerouslySetInnerHTML and render-time Date.now()
+  const unsafeHtmlFiles = [];
+  const directClockInRenderFiles = [];
+  for (const file of walkTsx(appRoot)) {
+    if (!file.endsWith('.tsx')) continue;
+    const src = readFileSync(file, 'utf8');
+    if (/dangerouslySetInnerHTML/.test(src)) {
+      unsafeHtmlFiles.push(file);
+    }
+    // Detect unguarded Date.now() / toLocale* inside JSX markup lines (excluding JS `${...}` template strings)
+    const jsxClockLine = src.split(/\r?\n/).some((line) => {
+      if (line.includes('${')) return false;
+      const hasJsx = /<[A-Za-z][^>]*>|>\s*[^<]*\{/.test(line);
+      return hasJsx && /(?<!\$)\{[^}]*\b(?:Date\.now\(\)|new Date\(\)\.toLocale)/.test(line);
+    });
+    if (jsxClockLine) {
+      directClockInRenderFiles.push(file);
+    }
+  }
+  assert.deepEqual(unsafeHtmlFiles, [], `Avoid dangerouslySetInnerHTML in app TSX: ${unsafeHtmlFiles.join(', ')}`);
+  assert.deepEqual(
+    directClockInRenderFiles,
+    [],
+    `Found direct time/locale interpolation in JSX render output: ${directClockInRenderFiles.join(', ')}`,
+  );
 });

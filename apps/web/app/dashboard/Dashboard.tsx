@@ -10,6 +10,7 @@ import { priority } from '../lib/scoring';
 import { sfxBlip, sfxPing } from '../audio/sfx';
 import Interactive3DModelStage from '../components/Interactive3DModelStage';
 import MultiPageWorkspace from '../components/MultiPageWorkspace';
+import FirmwareIntake from '../FirmwareIntake';
 import Throughput from './Throughput';
 
 // Fleet dashboard: findings queue health, confidence mix, priority trend,
@@ -419,6 +420,7 @@ export default function Dashboard() {
       ) : (
         <MultiPageWorkspace
           label="Dashboard workspace pages"
+          defaultPage="overview"
           pages={[
             {
               id: 'overview',
@@ -667,6 +669,14 @@ export default function Dashboard() {
                   )}
                 </div>
               ),
+            },
+            {
+              id: 'intake',
+              label: 'Firmware Intake',
+              category: 'Ingest',
+              tone: 'cyan',
+              summary: 'Upload or stream raw firmware binaries (up to 16 MB) under attestation directly into your fleet queue.',
+              render: () => <FirmwareIntake embedded />,
             },
           ]}
         />
