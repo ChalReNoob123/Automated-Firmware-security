@@ -90,6 +90,8 @@ jobs:
         run: |
           ! git grep -nIE "(ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)" \
             -- . ':!*.lock' ':!SECURITY.md' ':!apps/workers/tests/*' ':!apps/api/tests/*'
+          ! git grep -nIE "eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}" \
+            -- . ':!*.lock' ':!SECURITY.md' ':!*.jpg' ':!*.png' ':!*.woff2'
 
   # The API suite includes the Postgres integration tests (stale-boot settlement
   # after an API restart, concurrent analysis reconciliation). Those need a real
