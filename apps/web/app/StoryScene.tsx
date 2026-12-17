@@ -250,27 +250,87 @@ const SHELL_F = /* glsl */ `
   }
 `;
 
+const CRYSTAL_V = /* glsl */ `
+  varying vec3 vNormalView;
+  varying vec3 vViewDir;
+  varying vec3 vLocalPos;
+  void main() {
+    vLocalPos = position;
+    vNormalView = normalize(normalMatrix * normal);
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vViewDir = normalize(-mv.xyz);
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+const CRYSTAL_F = /* glsl */ `
+  varying vec3 vNormalView;
+  varying vec3 vViewDir;
+  varying vec3 vLocalPos;
+  uniform float uTime;
+  uniform float uAlert;
+
+  void main() {
+    float ndv = clamp(abs(dot(vNormalView, vViewDir)), 0.0, 1.0);
+    float fresnel = pow(1.0 - ndv, 2.8);
+    // Crystalline internal fracture banding + glacial lavender-cyan spectral shift
+    float facet = 0.5 + 0.5 * sin(vLocalPos.x * 7.5 + vLocalPos.y * 5.2 - uTime * 0.9);
+    vec3 glacialIce = vec3(0.82, 0.90, 1.00);
+    vec3 arcticLavender = vec3(0.62, 0.65, 0.98);
+    vec3 cyberCyan = vec3(0.14, 0.84, 0.95);
+    vec3 alertRose = vec3(0.96, 0.25, 0.36);
+
+    vec3 edgeColor = mix(cyberCyan, arcticLavender, 0.45 + 0.45 * sin(uTime * 0.4 + facet));
+    edgeColor = mix(edgeColor, alertRose, uAlert * 0.72);
+    vec3 finalCol = mix(glacialIce * 0.35, edgeColor, 0.65) + glacialIce * (fresnel * 0.75 + facet * 0.18);
+    float alpha = clamp(0.08 + fresnel * 0.44 + facet * 0.08, 0.06, 0.58);
+    gl_FragColor = vec4(finalCol, alpha);
+  }
+`;
+
 function CoreShell() {
   const uniforms = useMemo(() => ({ uTime: { value: 0 }, uAlert: { value: 0 }, uBoost: { value: 0 } }), []);
+  const crystalUniforms = useMemo(() => ({ uTime: { value: 0 }, uAlert: { value: 0 } }), []);
+  const crystalRef = useRef<THREE.Mesh>(null);
   useFrame((state, d) => {
     const p = useStory.getState().p;
     const a4 = seg(p, 0.78, 0.96);
+    const alert = seg(p, 0.45, 0.62) * (1 - seg(p, 0.8, 0.95));
     uniforms.uTime.value = state.clock.elapsedTime;
     uniforms.uBoost.value += (a4 - uniforms.uBoost.value) * Math.min(1, d * 2.5);
-    uniforms.uAlert.value += (seg(p, 0.45, 0.62) * (1 - seg(p, 0.8, 0.95)) - uniforms.uAlert.value) * Math.min(1, d * 3);
+    uniforms.uAlert.value += (alert - uniforms.uAlert.value) * Math.min(1, d * 3);
+    crystalUniforms.uTime.value = state.clock.elapsedTime;
+    crystalUniforms.uAlert.value = uniforms.uAlert.value;
+    if (crystalRef.current) {
+      crystalRef.current.rotation.y -= d * (0.09 + a4 * 0.08);
+      crystalRef.current.rotation.z = Math.sin(state.clock.elapsedTime * 0.3) * 0.14;
+    }
   });
   return (
-    <mesh>
-      <sphereGeometry args={[2.16, 48, 32]} />
-      <shaderMaterial
-        uniforms={uniforms}
-        vertexShader={SHELL_V}
-        fragmentShader={SHELL_F}
-        transparent
-        depthWrite={false}
-        blending={THREE.AdditiveBlending}
-      />
-    </mesh>
+    <group>
+      <mesh>
+        <sphereGeometry args={[2.16, 48, 32]} />
+        <shaderMaterial
+          uniforms={uniforms}
+          vertexShader={SHELL_V}
+          fragmentShader={SHELL_F}
+          transparent
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+        />
+      </mesh>
+      <mesh ref={crystalRef}>
+        <icosahedronGeometry args={[2.42, 0]} />
+        <shaderMaterial
+          uniforms={crystalUniforms}
+          vertexShader={CRYSTAL_V}
+          fragmentShader={CRYSTAL_F}
+          transparent
+          depthWrite={false}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+    </group>
   );
 }
 
