@@ -1,6 +1,6 @@
 {
   "name": "sentinelgrid-soc",
-  "description": "SentinelForge v3.5 — Autonomous IoT & Firmware Security OS with multi-page workspaces, dynamic target attack synthesis, 30 zero-day exploit vectors, 24/7 self-scanning, and 3D digital twins.",
+  "description": "SentinelForge v3.5 — Autonomous IoT & Firmware Security OS with MultiPageWorkspace views, dynamic attack synthesis & posture advisor, 36 zero-day vectors, 24/7 self-scanning, and crystalline 3D digital twins.",
   "private": true,
   "version": "1.0.0",
   "workspaces": [

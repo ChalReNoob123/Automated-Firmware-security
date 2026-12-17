@@ -740,11 +740,11 @@ export default function Reports() {
               summary: 'Sandboxed terminal attack runs, attested digital twin tests, and generated remediations.',
               render: () => (
                 <section aria-label="Simulated Attack Findings and Remediations">
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
+                  <div style={{ display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', marginBottom: 10 }}>
                     <h2 style={{ margin: 0, fontSize: 14, letterSpacing: 1.3, color: '#c4b5fd' }}>
                       SIMULATED ATTACK FINDINGS &amp; REMEDIATIONS · EXECUTED TESTS ({simRuns.length + tests.length})
                     </h2>
-                    <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       <a href="/attacks" className="sf-btn" style={{ padding: '4px 10px', fontSize: 11.5 }}>
                         Run Attack Simulator →
                       </a>

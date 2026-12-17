@@ -592,7 +592,7 @@ export default function AccountClient() {
                       {field({ name: 'newPassword', type: 'password', autoComplete: 'new-password', placeholder: 'New password', 'aria-label': 'New password', value: newPw, onChange: (e) => setNewPw(e.target.value) })}
                       <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexWrap: 'wrap', gap: '4px 12px' }}>
                         {PW_RULES.map(([label], i) => (
-                          <li key={label} style={{ fontSize: 11.5, letterSpacing: 0.4, color: checks[i] ? '#6ee7b7' : '#64748b' }}>
+                          <li key={label} style={{ fontSize: 11.5, letterSpacing: 0.4, color: checks[i] ? '#6ee7b7' : '#9fb2c9' }}>
                             {checks[i] ? '✓' : '○'} {label}
                           </li>
                         ))}

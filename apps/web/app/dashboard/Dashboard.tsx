@@ -6,6 +6,7 @@ import { Badge, Card, Empty, Stat, glassGlow } from '../components/ui';
 import ProcessBanner from '../components/ProcessBanner';
 import { CountUp, Tilt } from '../motionKit';
 import { apiFetch, getAccess, API_URL } from '../lib/auth';
+import { fetchDynamicPostureAdvisor, type DynamicAdvisorSnapshot } from '../lib/dynamicWorkspaceAdvisor';
 import { priority } from '../lib/scoring';
 import { sfxBlip, sfxPing } from '../audio/sfx';
 import Interactive3DModelStage from '../components/Interactive3DModelStage';
@@ -321,6 +322,7 @@ export default function Dashboard() {
     siemChainIntact: boolean;
     controls: { id: string; label: string; active: boolean }[];
   } | null>(null);
+  const [advisor, setAdvisor] = useState<DynamicAdvisorSnapshot | null>(null);
   const [err, setErr] = useState('');
   const pinged = useRef(false); // the "data landed" ping fires once per mount
 
@@ -333,7 +335,7 @@ export default function Dashboard() {
         return;
       }
       setSignedIn(true);
-      const [f, caps, mods, sec, devs, hostConn] = await Promise.all([
+      const [f, caps, mods, sec, devs, hostConn, adv] = await Promise.all([
         apiFetch('/v1/findings?limit=100').then(async (r) => {
           if (!r.ok) throw new Error(`findings HTTP ${r.status}`);
           return r.json();
@@ -343,6 +345,7 @@ export default function Dashboard() {
         apiFetch('/v1/ops/security-posture').then((r) => (r.ok ? r.json() : null)).catch(() => null),
         apiFetch('/v1/devices').then((r) => (r.ok ? r.json() : null)).catch(() => null),
         apiFetch('/v1/system/connected-devices').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetchDynamicPostureAdvisor().catch(() => null),
       ]);
       setFindings(f.findings ?? []);
       setEngines(caps?.engines ?? []);
@@ -354,6 +357,7 @@ export default function Dashboard() {
         if (hostConn.counts) setHostCounts({ usb: hostConn.counts.usb ?? 0, wireless: hostConn.counts.wireless ?? 0 });
         if (Array.isArray(hostConn.devices)) setHostSamples(hostConn.devices.slice(0, 6));
       }
+      if (adv) setAdvisor(adv);
       if (!pinged.current) {
         pinged.current = true;
         sfxPing(0.02); // quiet sonar — the console has data (no-op with audio off)
@@ -494,6 +498,41 @@ export default function Dashboard() {
                         ))}
                       </div>
                     </motion.div>
+                  )}
+                  {advisor && (
+                    <div
+                      className="sf-glass"
+                      onPointerMove={glassGlow}
+                      style={{ borderRadius: 16, padding: '14px 18px', border: '1px solid rgba(56,189,248,0.26)' }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <Badge tone={advisor.readinessScore >= 85 ? 'green' : advisor.readinessScore >= 65 ? 'amber' : 'rose'}>
+                            GRADE {advisor.grade} · {advisor.readinessScore}/100
+                          </Badge>
+                          <strong style={{ fontSize: 13, color: '#f1f5f9' }}>Dynamic Readiness Advisor</strong>
+                        </div>
+                        <span style={{ fontSize: 11.5, fontFamily: 'var(--font-mono), monospace', color: '#9fb2c9' }}>
+                          Devices: {advisor.telemetry.devicesCount} · Unmapped: {advisor.telemetry.unmappedDevices} · Critical: {advisor.telemetry.confirmedCritical}
+                        </span>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 10 }}>
+                        {advisor.recommendations.map((rec) => (
+                          <div key={rec.id} className="sf-hw-card" style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                              <strong style={{ fontSize: 12.5, color: '#f8fafc' }}>{rec.title}</strong>
+                              <Badge tone={rec.priority === 'critical' ? 'rose' : rec.priority === 'high' ? 'amber' : 'cyan'}>
+                                {rec.priority.toUpperCase()}
+                              </Badge>
+                            </div>
+                            <span style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.5 }}>{rec.detail}</span>
+                            <a href={rec.actionHref} style={{ fontSize: 11.5, color: '#38bdf8', fontWeight: 600, marginTop: 'auto' }}>
+                              {rec.actionLabel} →
+                            </a>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
                   )}
                 </div>
               ),

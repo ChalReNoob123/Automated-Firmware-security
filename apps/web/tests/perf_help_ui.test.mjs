@@ -268,7 +268,7 @@ test('MultiPageWorkspace partitions dense workspaces into URL-synced accessible 
 
   const footer = readAppFile('Footer.tsx');
   assert.match(footer, /FOOTER_GUIDE_LINKS/);
-  assert.match(footer, /30 Zero-Day Vectors/);
+  assert.match(footer, /36 Zero-Day Vectors/);
   assert.match(footer, /sf-footer-metrics/);
   assert.match(footer, /sf-footer-top-link/);
 
@@ -284,8 +284,14 @@ test('MultiPageWorkspace partitions dense workspaces into URL-synced accessible 
 
   const rootReadme = fs.readFileSync(path.resolve(webRoot, '..', '..', 'README.md'), 'utf8');
   assert.match(rootReadme, /dynamicAttackEngine\.ts/);
-  assert.match(rootReadme, /30 Zero-Day Vectors|30/);
+  assert.match(rootReadme, /dynamicPostureEngine\.ts/);
+  assert.match(rootReadme, /36/);
   assert.doesNotMatch(rootReadme, /Spatial XR Blocks \(\/xr\)/);
+
+  const dashSrc = readAppFile('dashboard/Dashboard.tsx');
+  assert.match(dashSrc, /fetchDynamicPostureAdvisor/);
+  const advisorSrc = readAppFile('lib/dynamicWorkspaceAdvisor.ts');
+  assert.match(advisorSrc, /\/v1\/ops\/posture\/live-recommendations/);
 
   const uiSrc = readAppFile('components/ui.tsx');
   assert.match(uiSrc, /glowRectCache = new WeakMap/);
