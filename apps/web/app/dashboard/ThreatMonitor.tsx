@@ -6,6 +6,7 @@ import { SessionChip } from '../components/Gate';
 import SelfScanAndBalancerPanel from '../components/SelfScanAndBalancerPanel';
 import MultiPageWorkspace from '../components/MultiPageWorkspace';
 import { API_URL, apiFetch, getAccess } from '../lib/auth';
+import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { triggerHaptic } from '../lib/xrControls';
 
 export const MAX_SIEM_EVENTS = 60;
@@ -42,6 +43,7 @@ const SEV_WEIGHT: Record<SiemEvent['severity'], number> = {
 };
 
 export default function ThreatMonitor() {
+  const reduced = useSafeReducedMotion();
   const gradId = `sf-siem-${useId().replace(/:/g, '')}`;
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [events, setEvents] = useState<SiemEvent[]>([]);
@@ -152,8 +154,9 @@ export default function ThreatMonitor() {
       {criticals.length > 0 && (
         <motion.div
           role="alert"
-          initial={{ opacity: 0, y: -8 }}
+          initial={reduced ? false : { opacity: 0, y: -8 }}
           animate={{ opacity: 1, y: 0 }}
+          transition={reduced ? { duration: 0 } : undefined}
           className="sf-glass"
           onPointerMove={glassGlow}
           style={{

@@ -260,7 +260,7 @@ const Clock = memo(function Clock({ compact = false }: { compact?: boolean }) {
   }, []);
   if (compact) return null;
   return (
-    <span className="sf-clock" title={title} suppressHydrationWarning>
+    <span className="sf-clock" title={title}>
       {label || '--:--:-- LOCAL'}
     </span>
   );

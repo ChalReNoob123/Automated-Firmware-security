@@ -1,17 +1,14 @@
 'use client';
 import { motion, useScroll, useSpring } from 'framer-motion';
-import { useEffect, useState } from 'react';
+import { useHydrated } from './lib/useHydrated';
 import { useSafeReducedMotion } from './lib/useSafeReducedMotion';
 
 // Thin reading-progress bar aligned with the active workspace shell.
-// Mount-guarded so restored browser scroll positions never cause SSR/client
+// Hydration-gated so restored browser scroll positions never cause SSR/client
 // transform hydration mismatches.
 export default function ScrollProgress() {
-  const [mounted, setMounted] = useState(false);
+  const mounted = useHydrated();
   const reduced = useSafeReducedMotion();
-  useEffect(() => {
-    setMounted(true);
-  }, []);
   const { scrollYProgress } = useScroll();
   const scaleX = useSpring(scrollYProgress, { stiffness: 140, damping: 30, mass: 0.35 });
   if (!mounted || reduced) return null;

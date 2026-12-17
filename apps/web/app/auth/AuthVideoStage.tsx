@@ -3,9 +3,10 @@ import dynamic from 'next/dynamic';
 import { memo, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useMotionValue, useSpring, useTransform } from 'framer-motion';
 import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
+import { useHydrated } from '../lib/useHydrated';
 import type { HardwareModelId } from '../components/HardwareTwin3DCanvas';
 
-const HardwareTwin3DCanvas = dynamic(() => import('../components/HardwareTwin3DCanvas'), { ssr: false });
+const HardwareTwin3DCanvas = dynamic(() => import('../components/HardwareTwin3DCanvas'));
 
 type AuthScene = {
   id: HardwareModelId;
@@ -71,6 +72,7 @@ const SLIDE_INTERVAL_MS = 6400;
 
 function AuthVideoStageInner({ mode }: { mode: 'login' | 'signup' }) {
   const reduced = useSafeReducedMotion();
+  const hydrated = useHydrated();
   const [sceneIdx, setSceneIdx] = useState(mode === 'login' ? 0 : 3);
   const [stageActive, setStageActive] = useState(true);
   const [txPulse, setTxPulse] = useState(0);
@@ -230,16 +232,18 @@ function AuthVideoStageInner({ mode }: { mode: 'login' | 'signup' }) {
             pointerEvents: 'none',
           }}
         >
-          <HardwareTwin3DCanvas
-            modelId={scene.id}
-            zoom={1.06}
-            speed={0.85}
-            exploded
-            reduced={reduced}
-            active={stageActive}
-            transitionPulse={txPulse}
-            hybridOverlay
-          />
+          {hydrated && (
+            <HardwareTwin3DCanvas
+              modelId={scene.id}
+              zoom={1.06}
+              speed={0.85}
+              exploded
+              reduced={reduced}
+              active={stageActive}
+              transitionPulse={txPulse}
+              hybridOverlay
+            />
+          )}
         </div>
 
         {/* 4K Optical Anamorphic Transition Flare on scene switch */}

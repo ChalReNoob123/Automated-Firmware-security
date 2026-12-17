@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
 import { motion, useMotionValue, useMotionValueEvent, useTransform, type MotionValue, type Variants } from 'framer-motion';
 import { useSafeReducedMotion } from './lib/useSafeReducedMotion';
+import { useHydrated } from './lib/useHydrated';
 import { CountUp, Magnetic } from './motionKit';
 import { DecodeText, SplitWords } from './motionText';
 import { useStory } from './storyStore';
@@ -18,7 +19,7 @@ import { useQuality } from './quality';
 // Reduced motion: the canvas never mounts and the acts render as plain
 // stacked sections.
 
-const StoryScene = dynamic(() => import('./StoryScene'), { ssr: false });
+const StoryScene = dynamic(() => import('./StoryScene'));
 
 type ActDef = {
   eyebrow: string;
@@ -152,6 +153,7 @@ function Rail({ p }: { p: MotionValue<number> }) {
 export default function StoryStage() {
   const ref = useRef<HTMLDivElement>(null);
   const reduced = useSafeReducedMotion();
+  const hydrated = useHydrated();
   const p = useMotionValue(0);
   const [active, setActive] = useState(0);
   const stats = useStats();
@@ -226,7 +228,7 @@ export default function StoryStage() {
   return (
     <section ref={ref} style={{ height: '480vh', position: 'relative' }} aria-label="SentinelForge story">
       <div style={{ position: 'sticky', top: 0, height: '100vh', overflow: 'hidden', background: '#020617' }}>
-        <StoryScene />
+        {hydrated && !reduced && <StoryScene />}
         <div className="sf-hero-vignette" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} />
         {/* round 28: anamorphic letterbox bars — the story plays inside a frame */}
         <div className="sf-cinebar top" aria-hidden />

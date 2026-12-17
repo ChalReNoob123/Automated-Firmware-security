@@ -3,11 +3,12 @@ import dynamic from 'next/dynamic';
 import { memo, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useMotionValue, useSpring, useTransform } from 'framer-motion';
 import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
+import { useHydrated } from '../lib/useHydrated';
 import { useQuality } from '../quality';
 import { glassGlow } from './ui';
 import type { HardwareModelId } from './HardwareTwin3DCanvas';
 
-const HardwareTwin3DCanvas = dynamic(() => import('./HardwareTwin3DCanvas'), { ssr: false });
+const HardwareTwin3DCanvas = dynamic(() => import('./HardwareTwin3DCanvas'));
 
 type TransitionStyle = 'anamorphic' | 'iris' | 'prism';
 
@@ -83,6 +84,7 @@ function Interactive3DModelStageInner({
   heading?: string;
 }) {
   const reduced = useSafeReducedMotion();
+  const hydrated = useHydrated();
   const quality = useQuality();
   const safeDefault = Math.max(0, Math.min(HARDWARE_SCENES.length - 1, defaultIndex));
   const [sceneIdx, setSceneIdx] = useState(safeDefault);
@@ -258,16 +260,18 @@ function Interactive3DModelStageInner({
 
           {/* True Real-Time 3D WebGL Hardware Twin Video Engine */}
           <div className="sf-3d-webgl-layer" aria-hidden="true">
-            <HardwareTwin3DCanvas
-              modelId={scene.id}
-              zoom={1.05}
-              speed={1}
-              exploded
-              reduced={reduced}
-              active={stageActive}
-              transitionPulse={transitionPulse}
-              hybridOverlay
-            />
+            {hydrated && (
+              <HardwareTwin3DCanvas
+                modelId={scene.id}
+                zoom={1.05}
+                speed={1}
+                exploded
+                reduced={reduced}
+                active={stageActive}
+                transitionPulse={transitionPulse}
+                hybridOverlay
+              />
+            )}
           </div>
 
           {/* Subtle Holographic Grid & Volumetric Scan Sweep */}
