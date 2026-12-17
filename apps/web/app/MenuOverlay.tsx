@@ -1,6 +1,6 @@
 'use client';
-import { useEffect, useRef } from 'react';
-import { usePathname } from 'next/navigation';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useSafeReducedMotion } from './lib/useSafeReducedMotion';
 import BrandLogo from './components/BrandLogo';
@@ -26,15 +26,30 @@ const LINKS: [string, string, string][] = [
 
 export default function MenuOverlay({ open, onClose }: { open: boolean; onClose: () => void }) {
   const path = usePathname();
+  const router = useRouter();
   const reduced = useSafeReducedMotion();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
+  const [query, setQuery] = useState('');
+
+  const filteredLinks = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return LINKS;
+    return LINKS.filter(
+      ([label, href, desc]) =>
+        label.toLowerCase().includes(q) || href.toLowerCase().includes(q) || desc.toLowerCase().includes(q),
+    );
+  }, [query]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setQuery('');
+      return;
+    }
     prevFocusRef.current = document.activeElement as HTMLElement | null;
-    const focusTimer = window.setTimeout(() => closeRef.current?.focus(), 10);
+    const focusTimer = window.setTimeout(() => (searchRef.current ?? closeRef.current)?.focus(), 10);
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -44,7 +59,7 @@ export default function MenuOverlay({ open, onClose }: { open: boolean; onClose:
       }
       if (e.key === 'Tab' && dialogRef.current) {
         const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
-          'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          'a[href], input:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])',
         );
         if (focusables.length === 0) return;
         const first = focusables[0];
@@ -93,8 +108,26 @@ export default function MenuOverlay({ open, onClose }: { open: boolean; onClose:
             <BrandLogo size={30} />
           </div>
           <button ref={closeRef} type="button" className="sf-menu-close" onClick={onClose} aria-label="Close menu">
-            CLOSE ✕
+            CLOSE · ESC
           </button>
+          <div className="sf-menu-search-bar">
+            <input
+              ref={searchRef}
+              type="search"
+              className="sf-menu-search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && filteredLinks[0]) {
+                  e.preventDefault();
+                  onClose();
+                  router.push(filteredLinks[0][1]);
+                }
+              }}
+              placeholder="Jump to workspace, tool, or security audit (Ctrl/⌘ + K)…"
+              aria-label="Filter workspaces"
+            />
+          </div>
           <motion.div
             className="sf-menu-inner"
             initial="hidden"
@@ -102,7 +135,7 @@ export default function MenuOverlay({ open, onClose }: { open: boolean; onClose:
             exit="hidden"
             variants={{ hidden: {}, show: { transition: { staggerChildren: reduced ? 0 : 0.04, delayChildren: reduced ? 0 : 0.06 } } }}
           >
-            {LINKS.map(([label, href, desc], i) => (
+            {filteredLinks.map(([label, href, desc], i) => (
               <motion.a
                 key={href}
                 href={href}
@@ -116,8 +149,13 @@ export default function MenuOverlay({ open, onClose }: { open: boolean; onClose:
                 <span className="sf-menu-desc">{desc}</span>
               </motion.a>
             ))}
+            {filteredLinks.length === 0 && (
+              <p style={{ color: '#94a3b8', fontSize: 13.5, padding: '18px 4px' }}>
+                No workspace matches &ldquo;{query}&rdquo;.
+              </p>
+            )}
           </motion.div>
-          <div className="sf-menu-foot">Attestation-gated hardware &amp; firmware security workbench</div>
+          <div className="sf-menu-foot">Attestation-gated hardware &amp; firmware security workbench · Ctrl/⌘+K Palette · Enter to jump</div>
         </motion.div>
       )}
     </AnimatePresence>

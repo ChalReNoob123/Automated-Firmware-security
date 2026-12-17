@@ -478,6 +478,11 @@ export default function Nav() {
       const inEditable = Boolean(
         t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable),
       );
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setMenu((v) => !v);
+        return;
+      }
       if (e.key === 'F1') {
         e.preventDefault();
         setHelpOpen((v) => !v);

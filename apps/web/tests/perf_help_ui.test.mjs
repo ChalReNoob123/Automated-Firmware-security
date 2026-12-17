@@ -286,4 +286,14 @@ test('MultiPageWorkspace partitions dense workspaces into URL-synced accessible 
   assert.match(rootReadme, /dynamicAttackEngine\.ts/);
   assert.match(rootReadme, /30 Zero-Day Vectors|30/);
   assert.doesNotMatch(rootReadme, /Spatial XR Blocks \(\/xr\)/);
+
+  const uiSrc = readAppFile('components/ui.tsx');
+  assert.match(uiSrc, /glowRectCache = new WeakMap/);
+  assert.match(uiSrc, /requestAnimationFrame/);
+  const storyScene = readAppFile('StoryScene.tsx');
+  assert.match(storyScene, /CRYSTAL_F/);
+  const storyStage = readAppFile('StoryStage.tsx');
+  assert.match(storyStage, /sf-spatial-brackets/);
+  const menuSrc = readAppFile('MenuOverlay.tsx');
+  assert.match(menuSrc, /sf-menu-search/);
 });

@@ -275,13 +275,14 @@ export default function StoryStage() {
           </motion.div>
         </Act>
 
+        <div className="sf-spatial-brackets" aria-hidden />
         <Rail p={p} />
 
         <div className="sf-hud sf-hud-tl" aria-hidden>
-          SF://FORGE · PREDICTIVE IOT DEFENSE
+          SF://FORGE · CRYSTALLINE TWIN // Z-{String(active + 1).padStart(2, '0')}
         </div>
         <div className="sf-hud sf-hud-br" aria-hidden>
-          ACT {String(active + 1).padStart(2, '0')}/04 · SF://STORY · {quality.label}
+          WAYPOINT {String(active + 1).padStart(2, '0')}/04 · SF://STORY · {quality.label}
         </div>
 
         <motion.div className="sf-story-cue" style={{ opacity: cueOpacity }} aria-hidden>

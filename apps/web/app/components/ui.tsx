@@ -11,11 +11,41 @@ import type { CSSProperties, ReactNode } from 'react';
 // hydrated fibers, so this whole failure class is gone. Perf profile is the
 // same: one native pointermove listener total (React root delegation), zero
 // per-card listeners, no re-renders.
+// Zero-reflow glass spotlight: caches each hovered container's DOMRect in a WeakMap
+// (220ms TTL, invalidated on scroll/resize) and batches --gx/--gy property writes inside
+// a single requestAnimationFrame tick so 120Hz hover tracking never forces layout reflows.
+const glowRectCache = new WeakMap<HTMLElement, { rect: DOMRect; ts: number }>();
+let glowInvalidatedAt = 0;
+let glowListenersBound = false;
+
+function ensureGlowListeners() {
+  if (glowListenersBound || typeof window === 'undefined') return;
+  glowListenersBound = true;
+  const invalidate = () => {
+    glowInvalidatedAt = performance.now();
+  };
+  window.addEventListener('scroll', invalidate, { passive: true, capture: true });
+  window.addEventListener('resize', invalidate, { passive: true });
+}
+
 export function glassGlow(e: React.PointerEvent<HTMLElement>) {
+  ensureGlowListeners();
   const el = e.currentTarget;
-  const r = el.getBoundingClientRect();
-  el.style.setProperty('--gx', `${e.clientX - r.left}px`);
-  el.style.setProperty('--gy', `${e.clientY - r.top}px`);
+  const now = performance.now();
+  const cached = glowRectCache.get(el);
+  let r: DOMRect;
+  if (cached && cached.ts > glowInvalidatedAt && now - cached.ts < 220) {
+    r = cached.rect;
+  } else {
+    r = el.getBoundingClientRect();
+    glowRectCache.set(el, { rect: r, ts: now });
+  }
+  const x = e.clientX - r.left;
+  const y = e.clientY - r.top;
+  requestAnimationFrame(() => {
+    el.style.setProperty('--gx', `${x}px`);
+    el.style.setProperty('--gy', `${y}px`);
+  });
 }
 
 // Shared rich kit — one visual language for every operations page.
@@ -30,7 +60,7 @@ export function Card({ children, style }: { children: ReactNode; style?: CSSProp
       style={{
         borderRadius: 18,
         padding: 22,
-        boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.06), 0 20px 50px rgba(2,6,23,0.45)',
+        boxShadow: 'inset 0 1px 0 rgba(226,232,240,0.12), 0 20px 50px rgba(2,6,23,0.45)',
         ...style,
       }}
     >
@@ -65,9 +95,9 @@ export function Stat({ label, value, sub }: { label: string; value: ReactNode; s
     <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 16, padding: '16px 18px 14px', minWidth: 150, flex: '1 1 150px', position: 'relative', overflow: 'hidden' }}>
       <div style={{ position: 'absolute', top: 0, left: 18, right: 18, height: 2, borderRadius: 2, background: 'linear-gradient(90deg,#22d3ee,#a855f7)', opacity: 0.85 }} />
       <div style={{ position: 'absolute', top: -30, right: -30, width: 90, height: 90, borderRadius: '50%', background: 'radial-gradient(circle, rgba(34,211,238,0.14), transparent 70%)', pointerEvents: 'none' }} />
-      <div style={{ fontSize: 11, letterSpacing: 2, color: '#64748b' }}>{label}</div>
-      <div className="sf-gradient-text" style={{ fontSize: 27, fontWeight: 800, marginTop: 3, letterSpacing: -0.5 }}>{value}</div>
-      {sub && <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 3 }}>{sub}</div>}
+      <div style={{ fontSize: 11, letterSpacing: 2, color: '#9fb2c9', fontWeight: 600 }}>{label}</div>
+      <div className="sf-gradient-text" style={{ fontSize: 27, fontWeight: 800, marginTop: 3, letterSpacing: -0.5, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
+      {sub && <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 3 }}>{sub}</div>}
     </div>
   );
 }
@@ -75,8 +105,8 @@ export function Stat({ label, value, sub }: { label: string; value: ReactNode; s
 export function Empty({ title, hint }: { title: string; hint: string }) {
   return (
     <div style={{ border: '1px dashed rgba(255,255,255,0.16)', borderRadius: 14, padding: 26, textAlign: 'center' }}>
-      <div style={{ color: '#e2e8f0', fontWeight: 700 }}>{title}</div>
-      <div style={{ color: '#64748b', fontSize: 13, marginTop: 4 }}>{hint}</div>
+      <div style={{ color: '#f1f5f9', fontWeight: 700 }}>{title}</div>
+      <div style={{ color: '#9fb2c9', fontSize: 13.5, marginTop: 4, lineHeight: 1.55 }}>{hint}</div>
     </div>
   );
 }
