@@ -112,7 +112,7 @@ export const HELP_GUIDES: SectionHelpEntry[] = [
     title: 'Safe Terminal Attack Simulator',
     badge: 'SIM',
     purpose:
-      'Self-contained, zero-external-traffic adversary emulation terminal executing 18 firmware/IoT & zero-day exploit scenarios against internal fixtures or attested digital twins.',
+      'Self-contained, zero-external-traffic adversary emulation terminal executing 24 firmware/IoT & zero-day exploit scenarios against internal fixtures or attested digital twins.',
     efficientWorkflow: [
       'Select one or multiple attack scenarios (or filter Critical Only) and choose playback speed.',
       'Run in Sandboxed Internal Fixture Mode (no sign-in required) or Attested Digital Twin Mode.',

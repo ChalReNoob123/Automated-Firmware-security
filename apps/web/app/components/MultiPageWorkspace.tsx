@@ -147,6 +147,24 @@ export default function MultiPageWorkspace({
   const activeIdx = Math.max(0, pages.findIndex((p) => p.id === activeId));
   const current = pages[activeIdx] ?? pages[0];
 
+  useEffect(() => {
+    const onShortcut = (e: globalThis.KeyboardEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      if (pages.length < 2) return;
+      if (e.key === ']') {
+        e.preventDefault();
+        selectPage(pages[(activeIdx + 1) % pages.length].id);
+      } else if (e.key === '[') {
+        e.preventDefault();
+        selectPage(pages[(activeIdx - 1 + pages.length) % pages.length].id);
+      }
+    };
+    window.addEventListener('keydown', onShortcut);
+    return () => window.removeEventListener('keydown', onShortcut);
+  }, [activeIdx, pages, selectPage]);
+
   const onTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const pool = visiblePages.length > 0 ? visiblePages : pages;
     if (pool.length === 0) return;
@@ -385,9 +403,10 @@ export default function MultiPageWorkspace({
               id={`${baseId}-panel-${current.id}`}
               role="tabpanel"
               aria-labelledby={`${baseId}-tab-${current.id}`}
-              initial={reduced ? false : { opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: reduced ? 0 : 0.22, ease: [0.22, 1, 0.36, 1] }}
+              initial={reduced ? false : { opacity: 0, y: 12, scale: 0.992, rotateX: 2.2 }}
+              animate={{ opacity: 1, y: 0, scale: 1, rotateX: 0 }}
+              transition={{ duration: reduced ? 0 : 0.28, ease: [0.22, 1, 0.36, 1] }}
+              style={{ transformPerspective: 1200 }}
               className={printAll && !showAll ? 'sf-no-print' : undefined}
             >
               <div className="sf-mp-context-bar sf-no-print">
@@ -448,7 +467,7 @@ export default function MultiPageWorkspace({
               ← {activeIdx > 0 ? pages[activeIdx - 1].label : 'Start'}
             </button>
             <span style={{ fontSize: 11.5, color: '#64748b', fontFamily: 'var(--font-mono), monospace' }}>
-              {activeIdx + 1} / {pages.length} · Home / End / ← →
+              {activeIdx + 1} / {pages.length} · [ / ] or ← →
             </span>
             <button
               type="button"

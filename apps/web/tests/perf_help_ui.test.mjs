@@ -256,6 +256,13 @@ test('MultiPageWorkspace partitions dense workspaces into URL-synced accessible 
     }
   }
 
+  const curtain = readAppFile('RouteCurtain.tsx');
+  assert.match(curtain, /sf-curtain-ring-outer/);
+
+  const footer = readAppFile('Footer.tsx');
+  assert.match(footer, /FOOTER_GUIDE_LINKS/);
+  assert.match(footer, /24 Zero-Day Vectors/);
+
   assert.match(readAppFile('reports/Reports.tsx'), /printAll/);
   assert.match(readAppFile('lab/AndroidLab.tsx'), /defaultLayout="sidebar"/);
 });
