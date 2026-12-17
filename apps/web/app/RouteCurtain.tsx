@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { startTransition, useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 
 // Lusion-style route curtain: internal navigation is intercepted, a two-tone
@@ -12,10 +12,9 @@ import { usePathname, useRouter } from 'next/navigation';
 // usual escape hatches respected (modifier keys, new tabs, external links).
 // Reduced motion: the curtain never mounts and clicks pass through untouched.
 
-const COVER_MS = 65;
-const SETTLE_MS = 35;
-const REVEAL_MS = 280;
-const SAFETY_MS = 1500; // guarantees the curtain never blocks/stalls a transition
+const SETTLE_MS = 16;
+const REVEAL_MS = 220;
+const SAFETY_MS = 900; // guarantees the curtain never blocks/stalls a transition
 
 const ROUTE_ORDER = ['/', '/dashboard', '/intake', '/telemetry', '/devices', '/lab', '/emulator', '/attacks', '/audit', '/radar', '/reports', '/copilot', '/account'];
 
@@ -49,12 +48,13 @@ export default function RouteCurtain() {
   };
 
   const startTransitRef = useRef<(href: string) => void>(() => {});
+  const prefetchedRef = useRef<Set<string>>(new Set());
   startTransitRef.current = (href: string) => {
     const curPath = pathnameRef.current;
     const targetPath = normalizePath(href);
     const curFull = typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : curPath;
     if (reducedRef.current || href === curFull || targetPath === curPath) {
-      router.push(href);
+      startTransition(() => router.push(href));
       return;
     }
     clearTimers();
@@ -64,8 +64,8 @@ export default function RouteCurtain() {
     setDest((targetPath.replace(/^\//, '').replace(/-/g, ' ').toUpperCase()) || 'FORGE');
     pendingRef.current = targetPath;
     setPhase('cover');
-    // Push navigation without stalling user responsiveness, and guarantee cleanup back to idle.
-    later(() => router.push(href), COVER_MS);
+    // Push navigation immediately (zero click delay) inside startTransition while the curtain animates cleanly.
+    startTransition(() => router.push(href));
     later(() => setPhase((p) => (p === 'cover' ? 'reveal' : p)), SAFETY_MS);
     later(() => {
       pendingRef.current = null;
@@ -74,6 +74,23 @@ export default function RouteCurtain() {
   };
 
   useEffect(() => {
+    const prefetchTarget = (el: EventTarget | null) => {
+      const a = (el as Element | null)?.closest?.('a') as HTMLAnchorElement | null;
+      if (!a) return;
+      const href = a.getAttribute('href');
+      if (!href || !href.startsWith('/') || href.startsWith('//') || a.target === '_blank' || a.hasAttribute('download')) return;
+      const norm = normalizePath(href);
+      if (norm === pathnameRef.current || prefetchedRef.current.has(norm)) return;
+      if (prefetchedRef.current.size >= 32) prefetchedRef.current.clear();
+      prefetchedRef.current.add(norm);
+      try {
+        router.prefetch(href);
+      } catch {
+        /* ignore offline prefetch errors */
+      }
+    };
+    const onPointerEnter = (e: PointerEvent) => prefetchTarget(e.target);
+    const onFocusIn = (e: FocusEvent) => prefetchTarget(e.target);
     const onClick = (e: MouseEvent) => {
       if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
       const a = (e.target as Element | null)?.closest?.('a') as HTMLAnchorElement | null;
@@ -89,9 +106,13 @@ export default function RouteCurtain() {
       const href = (e as CustomEvent<{ href?: string }>).detail?.href;
       if (typeof href === 'string' && href.startsWith('/')) startTransitRef.current(href);
     };
+    document.addEventListener('pointerenter', onPointerEnter, { capture: true, passive: true });
+    document.addEventListener('focusin', onFocusIn, { capture: true, passive: true });
     document.addEventListener('click', onClick, true);
     window.addEventListener('sf:transit', onTransit);
     return () => {
+      document.removeEventListener('pointerenter', onPointerEnter, true);
+      document.removeEventListener('focusin', onFocusIn, true);
       document.removeEventListener('click', onClick, true);
       window.removeEventListener('sf:transit', onTransit);
     };

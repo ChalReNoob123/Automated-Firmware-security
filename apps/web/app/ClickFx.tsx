@@ -13,22 +13,23 @@ export default function ClickFx() {
     const fine = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (!fine || reduced) return;
+    let active = 0;
     const down = (e: PointerEvent) => {
+      if (active >= 4) return;
+      active += 1;
+      const host = document.createElement('div');
+      host.style.cssText = `position:fixed;left:0;top:0;transform:translate3d(${e.clientX}px,${e.clientY}px,0);pointer-events:none;z-index:9998;contain:layout style;`;
       const el = document.createElement('div');
       el.className = 'sf-click-pulse';
-      el.style.left = `${e.clientX}px`;
-      el.style.top = `${e.clientY}px`;
-      document.body.appendChild(el);
-
       const echo = document.createElement('div');
       echo.className = 'sf-click-echo';
-      echo.style.left = `${e.clientX}px`;
-      echo.style.top = `${e.clientY}px`;
-      document.body.appendChild(echo);
+      host.appendChild(el);
+      host.appendChild(echo);
+      document.body.appendChild(host);
 
       window.setTimeout(() => {
-        el.remove();
-        echo.remove();
+        active = Math.max(0, active - 1);
+        host.remove();
       }, 720);
     };
     document.addEventListener('pointerdown', down, { passive: true });

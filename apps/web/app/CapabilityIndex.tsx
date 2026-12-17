@@ -2,6 +2,7 @@
 import { useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { useSafeReducedMotion } from './lib/useSafeReducedMotion';
+import { getCachedRect } from './components/ui';
 
 // Lusion "Featured Work" structure → SentinelForge capability index: numbered
 // full-width rows, big type, tag pills, and a description that unfolds on
@@ -25,19 +26,35 @@ export default function CapabilityIndex() {
   const root = useRef<HTMLDivElement>(null);
   const reduced = useSafeReducedMotion();
 
-  // spotlight glow follows the pointer across rows (CSS vars, delegated)
+  // spotlight glow follows the pointer across rows (zero-reflow cached rect + rAF batching)
   useEffect(() => {
     const el = root.current;
     if (!el) return;
+    let raf = 0;
+    let pendingRow: HTMLElement | null = null;
+    let px = 0;
+    let py = 0;
     const move = (e: PointerEvent) => {
       const row = (e.target as Element | null)?.closest?.('.sf-cap-row') as HTMLElement | null;
       if (!row) return;
-      const r = row.getBoundingClientRect();
-      row.style.setProperty('--mx', `${e.clientX - r.left}px`);
-      row.style.setProperty('--my', `${e.clientY - r.top}px`);
+      const r = getCachedRect(row);
+      pendingRow = row;
+      px = e.clientX - r.left;
+      py = e.clientY - r.top;
+      if (!raf) {
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          if (!pendingRow) return;
+          pendingRow.style.setProperty('--mx', `${px}px`);
+          pendingRow.style.setProperty('--my', `${py}px`);
+        });
+      }
     };
     el.addEventListener('pointermove', move, { passive: true });
-    return () => el.removeEventListener('pointermove', move);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      el.removeEventListener('pointermove', move);
+    };
   }, []);
 
   const item = reduced
