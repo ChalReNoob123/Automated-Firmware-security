@@ -1,5 +1,6 @@
 // SentinelForge workers — stage unit tests. Every assertion below pins behavior
 // that previously broke or was only ever verified by ad-hoc scripts.
+import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   acquire,
@@ -309,11 +310,15 @@ describe('accuracy: corroboration and false-positive control', () => {
   it('round 14: catches modern credential formats (slack, google, jwt)', () => {
     const slackTok = join('xoxb', '-123456789-', 'abcdefghij');
     const googleKey = join('AIza', 'SyD-1234567890', 'abcdefghijklmnopqrstu');
+    // Build synthetic JWT parts at runtime so secret scanners never see static eyJ literals.
+    const jwtHeader = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+    const jwtPayload = Buffer.from(JSON.stringify({ sub: 'unit-test-1' })).toString('base64url');
+    const jwtSig = randomBytes(16).toString('base64url');
     const hits = scanSecrets(
       [
         slackTok,
         googleKey,
-        `token = "${[join('eyJhbGci', 'OiJIUzI1NiJ9'), 'eyJzdWIiOiIxIn0', 'abcDEF123ghiJKL'].join('.')}"`,
+        `${jwtHeader}.${jwtPayload}.${jwtSig}`,
       ].join('\n'),
     );
     const ids = hits.map((h) => h.ruleId).sort();
