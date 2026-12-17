@@ -15,6 +15,8 @@ import type { CSSProperties, ReactNode } from 'react';
 // (220ms TTL, invalidated on scroll/resize) and batches --gx/--gy property writes inside
 // a single requestAnimationFrame tick so 120Hz hover tracking never forces layout reflows.
 const glowRectCache = new WeakMap<HTMLElement, { rect: DOMRect; ts: number }>();
+const glowPendingCoords = new WeakMap<HTMLElement, { x: number; y: number }>();
+const glowScheduled = new WeakSet<HTMLElement>();
 let glowInvalidatedAt = 0;
 let glowListenersBound = false;
 
@@ -28,23 +30,33 @@ function ensureGlowListeners() {
   window.addEventListener('resize', invalidate, { passive: true });
 }
 
-export function glassGlow(e: React.PointerEvent<HTMLElement>) {
+/**
+ * Shared zero-reflow bounding-box cache (220ms TTL, passively invalidated on scroll/resize).
+ */
+export function getCachedRect(el: HTMLElement): DOMRect {
   ensureGlowListeners();
-  const el = e.currentTarget;
   const now = performance.now();
   const cached = glowRectCache.get(el);
-  let r: DOMRect;
   if (cached && cached.ts > glowInvalidatedAt && now - cached.ts < 220) {
-    r = cached.rect;
-  } else {
-    r = el.getBoundingClientRect();
-    glowRectCache.set(el, { rect: r, ts: now });
+    return cached.rect;
   }
-  const x = e.clientX - r.left;
-  const y = e.clientY - r.top;
+  const rect = el.getBoundingClientRect();
+  glowRectCache.set(el, { rect, ts: now });
+  return rect;
+}
+
+export function glassGlow(e: React.PointerEvent<HTMLElement>) {
+  const el = e.currentTarget;
+  const r = getCachedRect(el);
+  glowPendingCoords.set(el, { x: e.clientX - r.left, y: e.clientY - r.top });
+  if (glowScheduled.has(el)) return;
+  glowScheduled.add(el);
   requestAnimationFrame(() => {
-    el.style.setProperty('--gx', `${x}px`);
-    el.style.setProperty('--gy', `${y}px`);
+    glowScheduled.delete(el);
+    const coords = glowPendingCoords.get(el);
+    if (!coords) return;
+    el.style.setProperty('--gx', `${coords.x}px`);
+    el.style.setProperty('--gy', `${coords.y}px`);
   });
 }
 

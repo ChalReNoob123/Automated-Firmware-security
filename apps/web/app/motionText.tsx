@@ -30,16 +30,20 @@ export function DecodeText({
     }
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const t0 = performance.now();
+    let lastStep = -44;
     const D = 780;
     const tick = (t: number) => {
       const k = Math.min(1, (t - t0) / D);
-      const n = Math.floor(text.length * k);
-      let s = text.slice(0, n);
-      for (let i = n; i < text.length; i++) {
-        const c = text[i];
-        s += c === ' ' || c === '·' ? c : GLYPHS[(Math.random() * GLYPHS.length) | 0];
+      if (k >= 1 || t - lastStep >= 44) {
+        lastStep = t;
+        const n = Math.floor(text.length * k);
+        let s = text.slice(0, n);
+        for (let i = n; i < text.length; i++) {
+          const c = text[i];
+          s += c === ' ' || c === '·' ? c : GLYPHS[(Math.random() * GLYPHS.length) | 0];
+        }
+        setOut(k >= 1 ? text : s);
       }
-      setOut(s);
       if (k < 1) raf.current = requestAnimationFrame(tick);
     };
     raf.current = requestAnimationFrame(tick);
@@ -55,20 +59,16 @@ export function DecodeText({
 }
 
 const wordV: Variants = {
-  hidden: { opacity: 0, y: 16, filter: 'blur(10px)' },
+  hidden: { opacity: 0, y: 14 },
   show: {
     opacity: 1,
     y: 0,
-    filter: 'blur(0px)',
-    transition: { duration: 0.55, ease: [0.22, 1, 0.36, 1] },
+    transition: { duration: 0.48, ease: [0.22, 1, 0.36, 1] },
   },
 };
 
-// Title reveal: each word carries its own gradient clip + blur-up, which keeps
-// background-clip:text well-behaved (per-word clip instead of clipping against
-// animated children). Words consume the enclosing container's variants, so the
-// container's staggerChildren sets the word cadence. `as` switches tag for
-// inner-page H1s.
+// Title reveal: each word carries its own gradient clip + compositor-only lift
+// (avoids animating CSS blur across multiple word layers).
 export function SplitWords({
   text,
   className,
@@ -88,7 +88,7 @@ export function SplitWords({
           variants={wordV}
           aria-hidden="true"
           className="sf-gradient-text"
-          style={{ display: 'inline-block', willChange: 'transform, filter, opacity' }}
+          style={{ display: 'inline-block', willChange: 'transform, opacity' }}
         >
           {w}
           {i < words.length - 1 ? '\u00A0' : ''}

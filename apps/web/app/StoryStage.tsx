@@ -169,19 +169,25 @@ export default function StoryStage() {
   useEffect(() => {
     const el = ref.current;
     if (!el || reduced) return;
+    let raf = 0;
     const measure = () => {
+      raf = 0;
       const rect = el.getBoundingClientRect();
       const total = el.offsetHeight - window.innerHeight;
       const v = total > 0 ? Math.min(1, Math.max(0, -rect.top / total)) : 0;
       p.set(v);
       useStory.getState().setP(v); // WebGL render loop reads the store
     };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(measure);
+    };
     measure();
-    window.addEventListener('scroll', measure, { passive: true });
-    window.addEventListener('resize', measure, { passive: true });
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
     return () => {
-      window.removeEventListener('scroll', measure);
-      window.removeEventListener('resize', measure);
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
     };
   }, [p, reduced]);
 

@@ -5,7 +5,7 @@ import { AnimatePresence, motion, useMotionValue, useSpring, useTransform } from
 import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { useHydrated } from '../lib/useHydrated';
 import { useQuality } from '../quality';
-import { glassGlow } from './ui';
+import { getCachedRect, glassGlow } from './ui';
 import type { HardwareModelId } from './HardwareTwin3DCanvas';
 
 const HardwareTwin3DCanvas = dynamic(() => import('./HardwareTwin3DCanvas'));
@@ -191,11 +191,9 @@ function Interactive3DModelStageInner({
       className="sf-glass sf-3d-shell sf-3d-shell--cinema"
       aria-label={heading ?? '3D Hardware Auto-Tour Stage'}
       onPointerMove={(e) => {
-        const el = e.currentTarget;
-        const rect = el.getBoundingClientRect();
-        el.style.setProperty('--gx', `${e.clientX - rect.left}px`);
-        el.style.setProperty('--gy', `${e.clientY - rect.top}px`);
+        glassGlow(e);
         if (reduced) return;
+        const rect = getCachedRect(e.currentTarget);
         const nx = ((e.clientX - rect.left) / Math.max(1, rect.width) - 0.5) * 2;
         const ny = ((e.clientY - rect.top) / Math.max(1, rect.height) - 0.5) * 2;
         rawRy.set(nx * 8);

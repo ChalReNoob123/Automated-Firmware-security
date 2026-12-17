@@ -50,13 +50,16 @@ export default function Cursor() {
       }
     };
 
+    let lastOver: EventTarget | null = null;
     const move = (e: PointerEvent) => {
       x = e.clientX;
       y = e.clientY;
-      if (dot.current) dot.current.style.transform = `translate(${x}px, ${y}px)`;
+      if (dot.current) dot.current.style.transform = `translate3d(${x}px, ${y}px, 0)`;
       kick();
     };
     const over = (e: PointerEvent) => {
+      if (e.target === lastOver) return;
+      lastOver = e.target;
       const t = e.target as Element | null;
       hoverRef.current = !!t?.closest?.('a, button, input, select, textarea, .sf-card-hover, [role="button"]');
       const lab = t?.closest?.('[data-cursor]')?.getAttribute('data-cursor') ?? null;
@@ -74,15 +77,15 @@ export default function Cursor() {
       const isDragging = useStory.getState().dragging;
       const target = isDragging ? 2.4 : labelRef.current ? 2.1 : hoverRef.current ? 1.9 : 1;
       s += (target - s) * 0.14;
-      if (ring.current) ring.current.style.transform = `translate(${rx}px, ${ry}px) scale(${s.toFixed(3)})`;
+      if (ring.current) ring.current.style.transform = `translate3d(${rx.toFixed(1)}px, ${ry.toFixed(1)}px, 0) scale(${s.toFixed(3)})`;
       hx += (x - hx) * 0.055;
       hy += (y - hy) * 0.055;
       h += ((hoverRef.current || labelRef.current ? 1.45 : 1) - h) * 0.07;
-      if (halo.current) halo.current.style.transform = `translate(${hx}px, ${hy}px) scale(${h.toFixed(3)})`;
+      if (halo.current) halo.current.style.transform = `translate3d(${hx.toFixed(1)}px, ${hy.toFixed(1)}px, 0) scale(${h.toFixed(3)})`;
       // the tip follows with its own latency, offset down-right of the pointer
       tx += (x + 20 - tx) * 0.24;
       ty += (y + 22 - ty) * 0.24;
-      if (tip.current) tip.current.style.transform = `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px)`;
+      if (tip.current) tip.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0)`;
 
       // Stop waking the compositor at 60/120fps once spring deltas settle.
       const settled =

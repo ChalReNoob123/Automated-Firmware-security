@@ -3,6 +3,7 @@ import { motion, useMotionTemplate, useMotionValue, useSpring } from 'framer-mot
 import { DecodeText, SplitWords } from './motionText';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { getCachedRect } from './components/ui';
 import { useSafeReducedMotion } from './lib/useSafeReducedMotion';
 
 // Shared motion kit. Everything here respects prefers-reduced-motion — the
@@ -27,7 +28,7 @@ export function Reveal({
   return (
     <motion.div
       initial={false}
-      whileInView={reduced ? undefined : { opacity: 1, y: 0, filter: 'blur(0px)' }}
+      whileInView={reduced ? undefined : { opacity: 1, y: 0 }}
       viewport={{ once, margin: '-60px' }}
       transition={{ duration: 0.7, delay, ease: EASE }}
     >
@@ -42,8 +43,8 @@ export function Reveal({
 // sub rises, and a gradient rule draws itself under the block.
 
 const headerItem = {
-  hidden: { opacity: 0, y: 22, filter: 'blur(6px)' },
-  show: { opacity: 1, y: 0, filter: 'blur(0px)', transition: { duration: 0.68, ease: EASE } },
+  hidden: { opacity: 0, y: 18 },
+  show: { opacity: 1, y: 0, transition: { duration: 0.58, ease: EASE } },
 };
 
 const headerRule = {
@@ -136,9 +137,9 @@ export function Tilt({
   const onMove = (e: React.PointerEvent) => {
     const el = box.current;
     if (!el || e.pointerType === 'touch') return;
-    const r = el.getBoundingClientRect();
-    const nx = (e.clientX - r.left) / r.width;
-    const ny = (e.clientY - r.top) / r.height;
+    const r = getCachedRect(el);
+    const nx = (e.clientX - r.left) / Math.max(1, r.width);
+    const ny = (e.clientY - r.top) / Math.max(1, r.height);
     ry.set((nx - 0.5) * 2 * max);
     rx.set(-(ny - 0.5) * 2 * max);
     gx.set(nx * 100);
@@ -251,18 +252,31 @@ export function Magnetic({
   useEffect(() => {
     const el = ref.current;
     if (!on || !el) return;
+    let raf = 0;
+    let tx = 0;
+    let ty = 0;
     const move = (e: PointerEvent) => {
-      const r = el.getBoundingClientRect();
-      const dx = e.clientX - (r.left + r.width / 2);
-      const dy = e.clientY - (r.top + r.height / 2);
-      el.style.transform = `translate(${(dx * strength).toFixed(1)}px, ${(dy * strength).toFixed(1)}px)`;
+      const r = getCachedRect(el);
+      tx = (e.clientX - (r.left + r.width / 2)) * strength;
+      ty = (e.clientY - (r.top + r.height / 2)) * strength;
+      if (!raf) {
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          el.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0)`;
+        });
+      }
     };
     const reset = () => {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
       el.style.transform = '';
     };
-    el.addEventListener('pointermove', move);
-    el.addEventListener('pointerleave', reset);
+    el.addEventListener('pointermove', move, { passive: true });
+    el.addEventListener('pointerleave', reset, { passive: true });
     return () => {
+      if (raf) cancelAnimationFrame(raf);
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerleave', reset);
       el.style.transform = '';
