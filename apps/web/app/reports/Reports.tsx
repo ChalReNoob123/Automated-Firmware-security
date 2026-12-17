@@ -11,6 +11,7 @@ import { apiFetch, getAccess } from '../lib/auth';
 import { priority } from '../lib/scoring';
 import { clearSimRuns, getSimRuns, subscribeSimRuns, type SimSessionRun } from '../lib/simSessionStore';
 import { fmtUtcDateTime } from '../lib/time';
+import { useHydrated } from '../lib/useHydrated';
 
 type CveBadgeRef = {
   cveId: string;
@@ -386,8 +387,14 @@ export default function Reports() {
   const [loading, setLoading] = useState(false);
   const [auditBusy, setAuditBusy] = useState(false);
   const [err, setErr] = useState('');
+  const hydrated = useHydrated();
+  const [generatedAt, setGeneratedAt] = useState('');
   const aliveRef = useRef(true);
   const dossierSeqRef = useRef(0);
+
+  useEffect(() => {
+    setGeneratedAt(fmtUtcDateTime(Date.now()));
+  }, []);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -654,7 +661,9 @@ export default function Reports() {
               {selectedDevice ? `${selectedDevice.name} (${selectedDevice.transport.toUpperCase()})` : 'Enterprise Hardware & Firmware Security Report'}
             </h1>
             <p className="sf-print-meta">
-              Generated {fmtUtcDateTime(Date.now())} · Scope: {selectedDevice ? selectedDevice.id : `Fleet (${devices.length} devices)`}
+              {generatedAt ? `Generated ${generatedAt}` : 'Live Audit Record'} · Scope:{' '}
+              {selectedDevice ? selectedDevice.id : `Fleet (${devices.length} devices)`}
+              {hydrated ? '' : ' · Syncing'}
             </p>
           </div>
           <div className="sf-print-seal">

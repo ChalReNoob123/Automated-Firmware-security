@@ -1,16 +1,14 @@
 'use client';
-import dynamic from 'next/dynamic';
 import { useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { getAccess } from '../lib/auth';
 import Nav from '../Nav';
 import Footer from '../Footer';
+import ScrollProgress from '../ScrollProgress';
+import RouteCurtain from '../RouteCurtain';
+import VoiceHapticHud from './VoiceHapticHud';
 import AudioBoot from '../audio/AudioBoot';
-
-const ScrollProgress = dynamic(() => import('../ScrollProgress'), { ssr: false });
-const RouteCurtain = dynamic(() => import('../RouteCurtain'), { ssr: false });
-const VoiceHapticHud = dynamic(() => import('./VoiceHapticHud'), { ssr: false });
 
 const AUTH_ROUTES = new Set(['/login', '/signup']);
 

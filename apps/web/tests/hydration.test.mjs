@@ -270,3 +270,47 @@ test('crash boundaries, zero-alloc fluid baking, and clean 2D backdrops are acti
   const libAuth = readFileSync(join(appRoot, 'lib', 'auth.ts'), 'utf8');
   assert.match(libAuth, /\/api\/proxy/);
 });
+
+test('Deep SSR Hydration hardening: useHydrated, zero ssr:false Suspense bailouts, and deterministic JSX renders', () => {
+  const hydratedSrc = readFileSync(join(appRoot, 'lib', 'useHydrated.ts'), 'utf8');
+  assert.match(hydratedSrc, /useSyncExternalStore/);
+  assert.match(hydratedSrc, /getServerSnapshot\s*=\s*\(\)\s*=>\s*false/);
+  assert.match(hydratedSrc, /getClientSnapshot\s*=\s*\(\)\s*=>\s*true/);
+
+  const bailoutFiles = [];
+  for (const file of walkTsx(appRoot)) {
+    const src = readFileSync(file, 'utf8');
+    if (/dynamic\([^)]*ssr:\s*false/.test(src)) {
+      bailoutFiles.push(file);
+    }
+  }
+  assert.deepEqual(bailoutFiles, [], `Found Suspense ssr:false bailouts that lag hydration: ${bailoutFiles.join(', ')}`);
+
+  for (const rel of [
+    'HeroClient.tsx',
+    'StoryStage.tsx',
+    'ScrollProgress.tsx',
+    'auth/AuthVideoStage.tsx',
+    'components/Interactive3DModelStage.tsx',
+    'reports/Reports.tsx',
+  ]) {
+    const src = readFileSync(join(appRoot, rel), 'utf8');
+    assert.match(src, /useHydrated/, `${rel} must gate client-only visuals with useHydrated`);
+  }
+
+  const reportsSrc = readFileSync(join(appRoot, 'reports', 'Reports.tsx'), 'utf8');
+  assert.doesNotMatch(
+    reportsSrc,
+    /<p className="sf-print-meta">[\s\S]*?Date\.now\(\)/,
+    'Reports print masthead must never interpolate raw Date.now() directly during SSR render',
+  );
+  assert.match(reportsSrc, /generatedAt \? `Generated \$\{generatedAt\}` : 'Live Audit Record'/);
+
+  const threatSrc = readFileSync(join(appRoot, 'dashboard', 'ThreatMonitor.tsx'), 'utf8');
+  const menuSrc = readFileSync(join(appRoot, 'MenuOverlay.tsx'), 'utf8');
+  assert.match(threatSrc, /initial=\{reduced \? false : \{ opacity: 0, y: -8 \}\}/);
+  assert.match(menuSrc, /initial=\{reduced \? false : \{ opacity: 0 \}\}/);
+
+  const navSrc = readFileSync(join(appRoot, 'Nav.tsx'), 'utf8');
+  assert.doesNotMatch(navSrc, /className="sf-clock"[^>]*suppressHydrationWarning/);
+});

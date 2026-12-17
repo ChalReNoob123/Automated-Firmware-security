@@ -1,7 +1,7 @@
 'use client';
-import { useEffect, useState } from 'react';
 import Preloader from './Preloader';
 import StoryStage from './StoryStage';
+import { useHydrated } from './lib/useHydrated';
 
 // Lusion-style landing composition: a once-per-session calibration preloader,
 // then the pinned 480vh scroll story (WebGL ensemble + four copy acts).
@@ -46,14 +46,11 @@ function StageFallback() {
 }
 
 export default function HeroClient() {
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const hydrated = useHydrated();
   return (
     <>
       <Preloader />
-      {mounted ? <StoryStage /> : <StageFallback />}
+      {hydrated ? <StoryStage /> : <StageFallback />}
     </>
   );
 }

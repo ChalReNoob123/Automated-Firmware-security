@@ -81,9 +81,9 @@ export default function MenuOverlay({ open, onClose }: { open: boolean; onClose:
         <motion.div
           ref={dialogRef}
           className="sf-menu"
-          initial={{ opacity: 0 }}
+          initial={reduced ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
+          exit={reduced ? undefined : { opacity: 0 }}
           transition={{ duration: reduced ? 0 : 0.25 }}
           role="dialog"
           aria-modal="true"
