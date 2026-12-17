@@ -273,6 +273,42 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
           ctx.stroke();
         }
       }
+
+      // Isometric 3D Wireframe Polyhedron (perspective Euler projection synced to mouse tilt & 120Hz tick)
+      if (!reduced && (quality.tier === 'ultra' || quality.tier === 'high' || quality.tier === 'standard')) {
+        const ax = (t * 0.34) + (py - 0.5) * 1.1;
+        const ay = (t * 0.46) + (px - 0.5) * 1.3;
+        const cosX = Math.cos(ax), sinX = Math.sin(ax);
+        const cosY = Math.cos(ay), sinY = Math.sin(ay);
+        const cubeR = Math.min(w, h) * 0.13;
+        const ox = w * 0.78 + (px - 0.5) * 34;
+        const oy = h * 0.3 + (py - 0.5) * 26;
+        const proj = (vx: number, vy: number, vz: number) => {
+          const x1 = vx * cosY - vz * sinY;
+          const z1 = vx * sinY + vz * cosY;
+          const y2 = vy * cosX - z1 * sinX;
+          const z2 = vy * sinX + z1 * cosX;
+          const scale = 3.2 / (3.2 - z2);
+          return [ox + x1 * cubeR * scale, oy + y2 * cubeR * scale] as const;
+        };
+        const verts = [
+          [-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1],
+          [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1],
+        ].map(([vx, vy, vz]) => proj(vx, vy, vz));
+        const edges = [
+          [0, 1], [1, 2], [2, 3], [3, 0],
+          [4, 5], [5, 6], [6, 7], [7, 4],
+          [0, 4], [1, 5], [2, 6], [3, 7],
+        ];
+        ctx.strokeStyle = `${cfg.c2}3a`;
+        ctx.lineWidth = 1.05;
+        ctx.beginPath();
+        for (const [e0, e1] of edges) {
+          ctx.moveTo(verts[e0][0], verts[e0][1]);
+          ctx.lineTo(verts[e1][0], verts[e1][1]);
+        }
+        ctx.stroke();
+      }
     };
 
     if (reduced) {

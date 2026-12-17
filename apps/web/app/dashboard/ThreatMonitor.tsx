@@ -5,6 +5,7 @@ import { Badge, Card, Empty, glassGlow } from '../components/ui';
 import { SessionChip } from '../components/Gate';
 import SelfScanAndBalancerPanel from '../components/SelfScanAndBalancerPanel';
 import MultiPageWorkspace from '../components/MultiPageWorkspace';
+import ManualCommandPanel from '../components/ManualCommandPanel';
 import { API_URL, apiFetch, getAccess } from '../lib/auth';
 import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { triggerHaptic } from '../lib/xrControls';
@@ -291,6 +292,14 @@ export default function ThreatMonitor() {
             label: 'Load Balancer & Self-Scan',
             summary: 'Multi-node circuit-breaker routing, worker pool telemetry, and 24/7 platform self-scanner findings.',
             render: () => <SelfScanAndBalancerPanel />,
+          },
+          {
+            id: 'cli',
+            label: 'Manual Telemetry CLI',
+            category: 'CLI',
+            tone: 'neutral',
+            summary: 'Copyable curl commands to inspect SIEM chain integrity, Watchdog health, Load Balancer nodes, and Self-Scan.',
+            render: () => <ManualCommandPanel compact moduleKey="telemetry" />,
           },
         ]}
       />

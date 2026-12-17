@@ -1,13 +1,12 @@
 import { DevicesCanvas } from '../canvases';
 import { PageHeader } from '../motionKit';
 import UsbConnector from '../UsbConnector';
-import ManualCommandPanel from '../components/ManualCommandPanel';
 
 export default function DevicesPage() {
   return (
     <>
       <DevicesCanvas />
-      <main className="sf-page">
+      <main className="sf-page" style={{ maxWidth: 1180 }}>
         <PageHeader
           eyebrow="SENTINELFORGE v3 · CONNECTED HARDWARE"
           title="USB & Wireless Devices. Attested live."
@@ -16,12 +15,11 @@ export default function DevicesPage() {
         <div style={{ marginTop: 8 }}>
           <UsbConnector />
         </div>
-        <div style={{ display: 'flex', gap: 12, marginTop: 18, flexWrap: 'wrap' }}>
-          <a className="sf-btn" href="/lab">Open device lab →</a>
-          <a className="sf-btn" href="/emulator">Boot a twin →</a>
+        <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap', alignItems: 'center' }}>
+          <a className="sf-btn" href="/lab">Open Device Lab →</a>
+          <a className="sf-btn" href="/emulator">Boot a Twin →</a>
           <a className="sf-btn" href="/devices/guide">Hardware Onboarding &amp; CLI Guide →</a>
         </div>
-        <ManualCommandPanel compact moduleKey="devices" />
       </main>
     </>
   );

@@ -232,9 +232,9 @@ test('MultiPageWorkspace partitions dense workspaces into URL-synced accessible 
   assert.match(css, /\.sf-print-all-pages\s*\{/);
 
   const consumers = [
-    { file: 'dashboard/Dashboard.tsx', ids: ['overview', 'hardware', 'throughput', 'analytics'] },
+    { file: 'dashboard/Dashboard.tsx', ids: ['overview', 'hardware', 'throughput', 'analytics', 'intake'] },
     { file: 'reports/Reports.tsx', ids: ['simulations', 'cves', 'findings', 'commands'] },
-    { file: 'dashboard/ThreatMonitor.tsx', ids: ['siem', 'watchdog', 'balancer'] },
+    { file: 'dashboard/ThreatMonitor.tsx', ids: ['siem', 'watchdog', 'balancer', 'cli'] },
     { file: 'FirmwareIntake.tsx', ids: ['upload', 'intelligence', 'zeroday', 'cli'] },
     { file: 'CopilotPanel.tsx', ids: ['scan', 'playbooks', 'console', 'guides'] },
     { file: 'attacks/AttackRunner.tsx', ids: ['campaign', 'hunt', 'matrix', 'cli'] },
@@ -256,12 +256,21 @@ test('MultiPageWorkspace partitions dense workspaces into URL-synced accessible 
     }
   }
 
+  assert.match(mp, /sf-mp-active-pill/);
+  assert.match(mp, /sf-mp-page-dot/);
+  assert.match(readAppFile('dashboard/page.tsx'), /<Dashboard \/>/);
+  assert.doesNotMatch(readAppFile('dashboard/page.tsx'), /<FirmwareIntake \/>/);
+  assert.match(readAppFile('audit/AuditConsole.tsx'), /sf-field-label/);
+  assert.match(readAppFile('canvases/PageCanvas.tsx'), /Isometric 3D Wireframe Polyhedron/);
+
   const curtain = readAppFile('RouteCurtain.tsx');
   assert.match(curtain, /sf-curtain-ring-outer/);
 
   const footer = readAppFile('Footer.tsx');
   assert.match(footer, /FOOTER_GUIDE_LINKS/);
-  assert.match(footer, /24 Zero-Day Vectors/);
+  assert.match(footer, /30 Zero-Day Vectors/);
+  assert.match(footer, /sf-footer-metrics/);
+  assert.match(footer, /sf-footer-top-link/);
 
   assert.match(readAppFile('reports/Reports.tsx'), /printAll/);
   assert.match(readAppFile('lab/AndroidLab.tsx'), /defaultLayout="sidebar"/);
