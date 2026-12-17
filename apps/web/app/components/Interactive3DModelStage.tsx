@@ -89,7 +89,7 @@ function Interactive3DModelStageInner({
   const safeDefault = Math.max(0, Math.min(HARDWARE_SCENES.length - 1, defaultIndex));
   const [sceneIdx, setSceneIdx] = useState(safeDefault);
   const [transitionPulse, setTransitionPulse] = useState(0);
-  const [stageActive, setStageActive] = useState(true);
+  const [stageActive, setStageActive] = useState(false);
   const stageRef = useRef<HTMLElement>(null);
 
   // Smooth GPU-composited motion values for parallax — never triggers React re-renders per frame.
