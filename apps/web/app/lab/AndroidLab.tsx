@@ -6,6 +6,7 @@ import { AttestField, SessionChip } from '../components/Gate';
 import ProcessBanner from '../components/ProcessBanner';
 import CveVerifyPanel from '../components/CveVerifyPanel';
 import ManualCommandPanel from '../components/ManualCommandPanel';
+import MultiPageWorkspace from '../components/MultiPageWorkspace';
 import { apiFetch, getAccess } from '../lib/auth';
 import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { fmtUtcTime } from '../lib/time';
@@ -55,7 +56,7 @@ const POSTURE_TONE: Record<EndpointAuditReport['overallPosture'], 'green' | 'amb
   'critical-exposure': 'rose',
 };
 
-type LabTab = 'screen' | 'zeroday' | 'log' | 'adb' | 'snaps' | 'sec';
+type LabTab = 'targets' | 'screen' | 'zeroday' | 'log' | 'adb' | 'snaps' | 'sec' | 'cli';
 
 type ZeroDayCandidate = {
   id: string;
@@ -798,15 +799,6 @@ export default function AndroidLab() {
     });
   }, [logs, logLevel, tagFilter]);
 
-  const tabItems: [LabTab, string][] = [
-    ['screen', 'Emulator & Apps'],
-    ['zeroday', `⚡ Zero-Day Hunter${zdReport ? ` (${zdReport.candidates.length})` : ''}`],
-    ['log', `Logcat (${logs.length})`],
-    ['adb', 'ADB Shell'],
-    ['snaps', `Snapshots (${snaps.length + (twin?.snapshots.length ?? 0)})`],
-    ['sec', 'Firmware & Security'],
-  ];
-
   return (
     <>
       <ProcessBanner
@@ -822,182 +814,210 @@ export default function AndroidLab() {
         ]}
       />
       <Card>
-      {/* Connected USB & Wireless Devices Bound to Firmware */}
-      <div className="sf-hw-split" style={{ marginBottom: 14 }}>
-        <div className="sf-hw-panel sf-hw-panel--usb">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
-            <span className="sf-signal-dot" />
-            <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1.8, color: '#67e8f9' }}>
-              FIRMWARE TARGETS IN LAB ({devices.length})
-            </span>
-            <Badge tone="cyan">USB + WIRELESS</Badge>
-            <a href="/devices" className="sf-btn" style={{ marginLeft: 'auto', padding: '3px 9px', fontSize: 11 }}>
-              + Pair Device
-            </a>
-          </div>
-          {devices.length === 0 ? (
-            <Empty title="No registered firmware devices" hint="Select a live USB/Wireless device on the right or register one at /devices." />
-          ) : (
-            <div style={{ display: 'grid', gap: 7, maxHeight: 205, overflowY: 'auto' }}>
-              {devices.map((d) => {
-                const isWireless = WIRELESS_SET.has(d.transport);
-                const boundFw = firmwares.find((f) => f.deviceId === d.id);
-                const selected = d.id === deviceId;
-                return (
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 14, paddingBottom: 10, borderBottom: '1px solid rgba(148,163,184,0.14)' }}>
+          <SessionChip signedIn={signedIn} cta="Sign in to bind org devices & twins" />
+          <Badge tone="cyan">{profile.name} · {profile.arch}</Badge>
+          {selectedDevice && (
+            <Badge tone={WIRELESS_SET.has(selectedDevice.transport) ? 'violet' : 'cyan'}>
+              {selectedDevice.name} ({selectedDevice.transport.toUpperCase()})
+            </Badge>
+          )}
+          {selectedFirmware && <Badge tone="green">FW v{selectedFirmware.version}</Badge>}
+          <span style={{ color: '#64748b', fontSize: 12, marginLeft: 'auto' }}>
+            {profile.soc} · {profile.android} · {profile.ram}
+          </span>
+        </div>
+
+        {err && (
+          <p role="alert" style={{ color: '#f87171', fontSize: 13, margin: '0 0 12px', padding: '8px 12px', borderRadius: 8, background: 'rgba(248,113,113,0.08)', border: '1px solid rgba(248,113,113,0.25)' }}>
+            {err}
+          </p>
+        )}
+
+        <MultiPageWorkspace
+          label="Device Lab multi-page workbench"
+          defaultLayout="sidebar"
+          activePage={tab}
+          onPageChange={(id) => setTab(id as LabTab)}
+          pages={[
+            {
+              id: 'targets',
+              label: 'Hardware & Bindings',
+              category: 'Setup',
+              tone: 'cyan',
+              badge: devices.length + hostDevices.length,
+              summary: 'Bind attested USB/Wireless hardware, host PnP bridges, bench ISA profiles, and firmware images.',
+              render: () => (
+                <div>
+                  {/* Connected USB & Wireless Devices Bound to Firmware */}
+                  <div className="sf-hw-split" style={{ marginBottom: 14 }}>
+                    <div className="sf-hw-panel sf-hw-panel--usb">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                        <span className="sf-signal-dot" />
+                        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1.8, color: '#67e8f9' }}>
+                          FIRMWARE TARGETS IN LAB ({devices.length})
+                        </span>
+                        <Badge tone="cyan">USB + WIRELESS</Badge>
+                        <a href="/devices" className="sf-btn" style={{ marginLeft: 'auto', padding: '3px 9px', fontSize: 11 }}>
+                          + Pair Device
+                        </a>
+                      </div>
+                      {devices.length === 0 ? (
+                        <Empty title="No registered firmware devices" hint="Select a live USB/Wireless device on the right or register one at /devices." />
+                      ) : (
+                        <div style={{ display: 'grid', gap: 7, maxHeight: 205, overflowY: 'auto' }}>
+                          {devices.map((d) => {
+                            const isWireless = WIRELESS_SET.has(d.transport);
+                            const boundFw = firmwares.find((f) => f.deviceId === d.id);
+                            const selected = d.id === deviceId;
+                            return (
+                              <div
+                                key={d.id}
+                                className={`sf-hw-card${selected ? ' selected' : ''}`}
+                                style={{ cursor: 'pointer' }}
+                                onClick={() => selectConnectedDevice(d)}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                  <span
+                                    className="sf-signal-dot"
+                                    style={isWireless ? { background: '#c084fc', boxShadow: '0 0 10px #c084fc' } : undefined}
+                                  />
+                                  <b style={{ color: '#f8fafc', fontSize: 13 }}>{d.name}</b>
+                                  <Badge tone={isWireless ? 'violet' : 'cyan'}>{d.transport.toUpperCase()}</Badge>
+                                  {boundFw && <Badge tone="green">FW v{boundFw.version}</Badge>}
+                                  <span style={{ marginLeft: 'auto', fontSize: 11, color: selected ? '#67e8f9' : '#64748b' }}>
+                                    {selected ? 'EMULATING ●' : 'Load Twin →'}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="sf-hw-panel sf-hw-panel--wireless">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                        <span className="sf-signal-dot" style={{ background: '#c084fc', boxShadow: '0 0 10px #c084fc' }} />
+                        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1.8, color: '#e9d5ff' }}>
+                          LIVE HOST USB &amp; WIRELESS LINKS ({hostDevices.length})
+                        </span>
+                        {hostSource && <Badge tone="violet">{hostSource}</Badge>}
+                        <button className="sf-btn" style={{ marginLeft: 'auto', padding: '3px 9px', fontSize: 11 }} onClick={() => void loadWorkspace()}>
+                          ⟳ Scan Buses
+                        </button>
+                      </div>
+                      {hostDevices.length === 0 ? (
+                        <Empty title="No host PnP USB/Wireless links seen here" hint="Host PnP probes live on Windows local hosts; pair over WebUSB/Web Bluetooth on /devices." />
+                      ) : (
+                        <div style={{ display: 'grid', gap: 7, maxHeight: 205, overflowY: 'auto' }}>
+                          {hostDevices.map((hd) => {
+                            const isWireless = hd.busKind === 'wireless' || WIRELESS_SET.has(hd.transport ?? '');
+                            return (
+                              <div key={hd.id} className="sf-hw-card">
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                  <span
+                                    className="sf-signal-dot"
+                                    style={isWireless ? { background: '#c084fc', boxShadow: '0 0 10px #c084fc' } : undefined}
+                                  />
+                                  <b style={{ color: '#f8fafc', fontSize: 12.5 }}>{hd.name}</b>
+                                  <Badge tone={isWireless ? 'violet' : 'cyan'}>{(hd.transport ?? (isWireless ? 'wifi' : 'usb')).toUpperCase()}</Badge>
+                                  {hd.signal && <Badge tone="green">{hd.signal}</Badge>}
+                                  <button
+                                    className="sf-btn sf-btn-accent"
+                                    disabled={busy === 'attest'}
+                                    style={{ marginLeft: 'auto', padding: '3px 9px', fontSize: 11 }}
+                                    onClick={() => void quickAttestHostDevice(hd)}
+                                  >
+                                    {busy === 'attest' ? 'Attesting…' : 'Attest & Emulate →'}
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Target Hardware, Org Device & Uploaded Firmware Bar */}
                   <div
-                    key={d.id}
-                    className={`sf-hw-card${selected ? ' selected' : ''}`}
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => selectConnectedDevice(d)}
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                      gap: 10,
+                      padding: 12,
+                      borderRadius: 14,
+                      background: 'rgba(255,255,255,0.025)',
+                      border: '1px solid rgba(255,255,255,0.08)',
+                    }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <span
-                        className="sf-signal-dot"
-                        style={isWireless ? { background: '#c084fc', boxShadow: '0 0 10px #c084fc' } : undefined}
-                      />
-                      <b style={{ color: '#f8fafc', fontSize: 13 }}>{d.name}</b>
-                      <Badge tone={isWireless ? 'violet' : 'cyan'}>{d.transport.toUpperCase()}</Badge>
-                      {boundFw && <Badge tone="green">FW v{boundFw.version}</Badge>}
-                      <span style={{ marginLeft: 'auto', fontSize: 11, color: selected ? '#67e8f9' : '#64748b' }}>
-                        {selected ? 'EMULATING ●' : 'Load Twin →'}
-                      </span>
+                    <div>
+                      <div style={{ fontSize: 10, letterSpacing: 1.5, color: '#64748b', marginBottom: 6 }}>BENCH PROFILE</div>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {PROFILES.map((p) => (
+                          <button
+                            key={p.id}
+                            className={p.id === profile.id ? 'sf-btn sf-btn-accent' : 'sf-btn'}
+                            style={{ padding: '6px 10px', fontSize: 12 }}
+                            onClick={() => selectProfile(p)}
+                          >
+                            {p.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div style={{ fontSize: 10, letterSpacing: 1.5, color: '#64748b', marginBottom: 6 }}>ORG DEVICE & ATTESTATION</div>
+                      <div style={{ display: 'flex', gap: 6, flexDirection: 'column' }}>
+                        <select className="sf-input" value={deviceId} onChange={(e) => setDeviceId(e.target.value)} style={{ fontSize: 12.5 }}>
+                          <option value="">{signedIn === false ? 'Sign in to bind org device…' : devices.length ? 'Select registered device…' : 'No devices yet (/devices)'}</option>
+                          {devices.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.name} ({d.transport})
+                            </option>
+                          ))}
+                        </select>
+                        <AttestField att={att} onChange={setAtt} />
+                      </div>
+                    </div>
+
+                    <div>
+                      <div style={{ fontSize: 10, letterSpacing: 1.5, color: '#64748b', marginBottom: 6 }}>ATTACHED FIRMWARE IMAGE</div>
+                      <div style={{ display: 'flex', gap: 6, flexDirection: 'column' }}>
+                        <select className="sf-input" value={firmwareId} onChange={(e) => setFirmwareId(e.target.value)} style={{ fontSize: 12.5 }}>
+                          <option value="">{firmwares.length ? 'Select uploaded firmware…' : 'Upload image in Firmware & Security →'}</option>
+                          {firmwares.map((f) => (
+                            <option key={f.id} value={f.id}>
+                              {f.version} · {humanBytes(f.bytes)} · {f.sha256.slice(0, 10)}
+                            </option>
+                          ))}
+                        </select>
+                        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                          <button className="sf-btn" style={{ padding: '5px 10px', fontSize: 11.5 }} onClick={exportDiagnosticBundle}>
+                            Export Bundle (.json)
+                          </button>
+                        </div>
+                      </div>
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        <div className="sf-hw-panel sf-hw-panel--wireless">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
-            <span className="sf-signal-dot" style={{ background: '#c084fc', boxShadow: '0 0 10px #c084fc' }} />
-            <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1.8, color: '#e9d5ff' }}>
-              LIVE HOST USB &amp; WIRELESS LINKS ({hostDevices.length})
-            </span>
-            {hostSource && <Badge tone="violet">{hostSource}</Badge>}
-            <button className="sf-btn" style={{ marginLeft: 'auto', padding: '3px 9px', fontSize: 11 }} onClick={() => void loadWorkspace()}>
-              ⟳ Scan Buses
-            </button>
-          </div>
-          {hostDevices.length === 0 ? (
-            <Empty title="No host PnP USB/Wireless links seen here" hint="Host PnP probes live on Windows local hosts; pair over WebUSB/Web Bluetooth on /devices." />
-          ) : (
-            <div style={{ display: 'grid', gap: 7, maxHeight: 205, overflowY: 'auto' }}>
-              {hostDevices.map((hd) => {
-                const isWireless = hd.busKind === 'wireless' || WIRELESS_SET.has(hd.transport ?? '');
-                return (
-                  <div key={hd.id} className="sf-hw-card">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <span
-                        className="sf-signal-dot"
-                        style={isWireless ? { background: '#c084fc', boxShadow: '0 0 10px #c084fc' } : undefined}
-                      />
-                      <b style={{ color: '#f8fafc', fontSize: 12.5 }}>{hd.name}</b>
-                      <Badge tone={isWireless ? 'violet' : 'cyan'}>{(hd.transport ?? (isWireless ? 'wifi' : 'usb')).toUpperCase()}</Badge>
-                      {hd.signal && <Badge tone="green">{hd.signal}</Badge>}
-                      <button
-                        className="sf-btn sf-btn-accent"
-                        disabled={busy === 'attest'}
-                        style={{ marginLeft: 'auto', padding: '3px 9px', fontSize: 11 }}
-                        onClick={() => void quickAttestHostDevice(hd)}
-                      >
-                        {busy === 'attest' ? 'Attesting…' : 'Attest & Emulate →'}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Target Hardware, Org Device & Uploaded Firmware Bar */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-          gap: 10,
-          marginBottom: 14,
-          padding: 12,
-          borderRadius: 14,
-          background: 'rgba(255,255,255,0.025)',
-          border: '1px solid rgba(255,255,255,0.08)',
-        }}
-      >
-        <div>
-          <div style={{ fontSize: 10, letterSpacing: 1.5, color: '#64748b', marginBottom: 6 }}>BENCH PROFILE</div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {PROFILES.map((p) => (
-              <button
-                key={p.id}
-                className={p.id === profile.id ? 'sf-btn sf-btn-accent' : 'sf-btn'}
-                style={{ padding: '6px 10px', fontSize: 12 }}
-                onClick={() => selectProfile(p)}
-              >
-                {p.name}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div>
-          <div style={{ fontSize: 10, letterSpacing: 1.5, color: '#64748b', marginBottom: 6 }}>ORG DEVICE & ATTESTATION</div>
-          <div style={{ display: 'flex', gap: 6, flexDirection: 'column' }}>
-            <select className="sf-input" value={deviceId} onChange={(e) => setDeviceId(e.target.value)} style={{ fontSize: 12.5 }}>
-              <option value="">{signedIn === false ? 'Sign in to bind org device…' : devices.length ? 'Select registered device…' : 'No devices yet (/devices)'}</option>
-              {devices.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name} ({d.transport})
-                </option>
-              ))}
-            </select>
-            <AttestField att={att} onChange={setAtt} />
-          </div>
-        </div>
-
-        <div>
-          <div style={{ fontSize: 10, letterSpacing: 1.5, color: '#64748b', marginBottom: 6 }}>ATTACHED FIRMWARE IMAGE</div>
-          <div style={{ display: 'flex', gap: 6, flexDirection: 'column' }}>
-            <select className="sf-input" value={firmwareId} onChange={(e) => setFirmwareId(e.target.value)} style={{ fontSize: 12.5 }}>
-              <option value="">{firmwares.length ? 'Select uploaded firmware…' : 'Upload image in Firmware & Security →'}</option>
-              {firmwares.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.version} · {humanBytes(f.bytes)} · {f.sha256.slice(0, 10)}
-                </option>
-              ))}
-            </select>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-              <SessionChip signedIn={signedIn} cta="Sign in to bind org devices, firmware & backend twins" />
-              <button className="sf-btn" style={{ padding: '5px 10px', fontSize: 11.5 }} onClick={exportDiagnosticBundle}>
-                Export Bundle (.json)
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Mode tabs */}
-      <div style={{ display: 'flex', gap: 8, marginBottom: 16, borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: 12, flexWrap: 'wrap', alignItems: 'center' }}>
-        {tabItems.map(([k, l]) => (
-          <button key={k} className={tab === k ? 'sf-btn sf-btn-accent' : 'sf-btn'} style={{ padding: '7px 14px', fontSize: 13 }} onClick={() => setTab(k)}>
-            {l}
-          </button>
-        ))}
-        <span style={{ color: '#64748b', fontSize: 12, marginLeft: 'auto' }}>
-          {profile.soc} · {profile.arch} · {profile.android} · {profile.ram}
-        </span>
-      </div>
-
-      {err && (
-        <p style={{ color: '#f87171', fontSize: 13, margin: '0 0 12px', padding: '8px 12px', borderRadius: 8, background: 'rgba(248,113,113,0.08)', border: '1px solid rgba(248,113,113,0.25)' }}>
-          {err}
-        </p>
-      )}
-
-      {tab === 'screen' && (
-        <div style={{ display: 'flex', gap: 26, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                </div>
+              ),
+            },
+            {
+              id: 'screen',
+              label: 'Emulator & Apps',
+              category: 'Runtime',
+              tone: power === 'on' ? 'green' : 'amber',
+              badge: power.toUpperCase(),
+              summary: 'Interactive hardware/firmware enclosure, live behavior telemetry meters, and QEMU bridge operations.',
+              kpis: [
+                { label: 'Power', value: power.toUpperCase(), tone: power === 'on' ? 'green' : 'amber' },
+                { label: 'Ops', value: behaviors.length, tone: 'cyan' },
+              ],
+              render: () => (
+                <div style={{ display: 'flex', gap: 26, flexWrap: 'wrap', alignItems: 'flex-start' }}>
           {/* Adaptive Hardware/Firmware Emulator Enclosure */}
           <div
             className={`sf-emu-chassis${selectedDevice && WIRELESS_SET.has(selectedDevice.transport) ? ' sf-emu-chassis--wireless' : ''}`}
@@ -1321,10 +1341,17 @@ export default function AndroidLab() {
             )}
           </div>
         </div>
-      )}
-
-      {tab === 'zeroday' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              ),
+            },
+            {
+              id: 'zeroday',
+              label: 'Zero-Day Hunter & EMB3D',
+              category: 'Discovery',
+              tone: zdReport?.candidates.length ? 'rose' : 'amber',
+              badge: zdReport ? zdReport.candidates.length : undefined,
+              summary: 'Symbolic bounds, source-to-sink taint tracing, BLE/MQTT/MODBUS fuzzing, MITRE EMB3D, and NVD check.',
+              render: () => (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 14, padding: 14, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
             <strong style={{ color: '#fda4af', fontSize: 12.5, letterSpacing: 1.5 }}>⚡ MULTI-ENGINE ZERO-DAY DISCOVERY</strong>
             <select
@@ -1488,10 +1515,17 @@ export default function AndroidLab() {
             </>
           )}
         </div>
-      )}
-
-      {tab === 'log' && (
-        <div>
+              ),
+            },
+            {
+              id: 'log',
+              label: 'Logcat Stream',
+              category: 'Telemetry',
+              tone: 'cyan',
+              badge: logs.length,
+              summary: 'Filterable live kernel/Android/twin logcat stream with .log export.',
+              render: () => (
+                <div>
           <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap', alignItems: 'center' }}>
             <input className="sf-input" placeholder="filter by tag/message" value={tagFilter} onChange={(e) => setTagFilter(e.target.value)} style={{ flex: '1 1 200px' }} />
             {(['ALL', 'I', 'W', 'E'] as const).map((lv) => (
@@ -1539,10 +1573,16 @@ export default function AndroidLab() {
             </div>
           </div>
         </div>
-      )}
-
-      {tab === 'adb' && (
-        <div>
+              ),
+            },
+            {
+              id: 'adb',
+              label: 'ADB Shell & Twin',
+              category: 'Shell',
+              tone: 'violet',
+              summary: 'Interactive ADB shell with security inspection presets bridged directly to live QEMU twins.',
+              render: () => (
+                <div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
             {['getprop', 'pm list packages', 'verify-ota', 'scan-ports', 'dumpsys net', 'sepolicy', 'crash watchdog-test'].map((preset) => (
               <button key={preset} className="sf-btn" style={{ padding: '5px 10px', fontSize: 11.5, fontFamily: 'monospace' }} onClick={() => void runAdb(preset)}>
@@ -1592,10 +1632,17 @@ export default function AndroidLab() {
             </button>
           </div>
         </div>
-      )}
-
-      {tab === 'snaps' && (
-        <div>
+              ),
+            },
+            {
+              id: 'snaps',
+              label: 'Snapshots & Replay',
+              category: 'Forensics',
+              tone: 'amber',
+              badge: snaps.length + (twin?.snapshots.length ?? 0),
+              summary: 'Capture deterministic bench + twin state snapshots and verify trace replays.',
+              render: () => (
+                <div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
             <input className="sf-input" placeholder="snapshot note (e.g. clean-boot, pre-ota-patch)" value={snapNote} onChange={(e) => setSnapNote(e.target.value)} style={{ flex: '1 1 240px' }} />
             <button className="sf-btn sf-btn-accent" disabled={busy === 'snap'} onClick={() => void captureSnapshot()}>
@@ -1651,10 +1698,16 @@ export default function AndroidLab() {
             )}
           </div>
         </div>
-      )}
-
-      {tab === 'sec' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
+              ),
+            },
+            {
+              id: 'sec',
+              label: 'Firmware & Pentest',
+              category: 'Audit',
+              tone: 'green',
+              summary: 'Upload firmware directly from the lab bench and execute live endpoint hardening probes.',
+              render: () => (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
           {/* Inline Firmware Upload + Real Pipeline Analyzer */}
           <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 14, padding: 16 }}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10 }}>
@@ -1745,9 +1798,19 @@ export default function AndroidLab() {
             )}
           </div>
         </div>
-      )}
-    </Card>
-    <ManualCommandPanel compact moduleKey="lab" />
+              ),
+            },
+            {
+              id: 'cli',
+              label: 'Manual Lab CLI',
+              category: 'CLI',
+              tone: 'neutral',
+              summary: 'Copyable curl commands to control connected Device Lab targets, hunts, and twins manually.',
+              render: () => <ManualCommandPanel compact moduleKey="lab" />,
+            },
+          ]}
+        />
+      </Card>
     </>
   );
 }

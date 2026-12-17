@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 import { Card, Badge, Empty, Code, glassGlow } from './components/ui';
 import ProcessBanner from './components/ProcessBanner';
 import CveVerifyPanel from './components/CveVerifyPanel';
+import ManualCommandPanel from './components/ManualCommandPanel';
+import MultiPageWorkspace from './components/MultiPageWorkspace';
 import { apiFetch, getAccess } from './lib/auth';
 import { fmtUtcDate } from './lib/time';
 
@@ -528,321 +530,383 @@ export default function UsbConnector({ onAttested }: { onAttested?: (attId: stri
         ]}
       />
       <Card>
-      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-        <Badge tone={device ? 'green' : 'gray'}>{device ? `${device.transport.toUpperCase()} SELECTED` : 'READY TO PAIR'}</Badge>
-        {supported ? (
-          <button className="sf-btn sf-btn-accent" onClick={connect}>
-            Connect USB Device
-          </button>
-        ) : (
-          <Badge tone="amber">WebUSB requires HTTPS / localhost Chrome</Badge>
-        )}
-        {btSupported && (
-          <button className="sf-btn" style={{ borderColor: 'rgba(168,85,247,0.45)', color: '#e9d5ff' }} onClick={connectBluetooth}>
-            Pair Wireless BLE
-          </button>
-        )}
-        {signedIn && (
-          <button className="sf-btn" style={{ marginLeft: 'auto', fontSize: 12 }} onClick={() => void loadNative()}>
-            ⟳ Refresh Live Buses
-          </button>
-        )}
-      </div>
+        {err && <p role="alert" style={{ color: '#f87171', fontSize: 13, margin: '0 0 10px' }}>{err}</p>}
+        {done && <p role="status" style={{ color: '#6ee7b7', fontSize: 13, margin: '0 0 10px' }}>{done}</p>}
 
-      {/* Bus Filter & Hardware Chipset Filter Strip */}
-      {signedIn && (
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 12 }}>
-          {(['all', 'usb', 'wireless'] as const).map((f) => (
-            <button
-              key={f}
-              type="button"
-              className={busFilter === f ? 'sf-btn sf-btn-accent' : 'sf-btn'}
-              style={{ padding: '4px 11px', fontSize: 11.5 }}
-              onClick={() => setBusFilter(f)}
-            >
-              {f === 'all' ? 'All Transports' : f === 'usb' ? 'USB & Wired' : 'Wireless (Wi-Fi / BLE)'}
-            </button>
-          ))}
-          <input
-            className="sf-input"
-            placeholder="Filter by name, VID:PID, SSID, chipset…"
-            value={searchQ}
-            onChange={(e) => setSearchQ(e.target.value)}
-            style={{ flex: '1 1 220px', fontSize: 12.5, padding: '6px 10px' }}
-          />
-        </div>
-      )}
-
-      {/* Host Live Discovery Split: USB Hardware vs Wireless Radios */}
-      {signedIn === true && (
-        <div className="sf-hw-split">
-          <div className="sf-hw-panel sf-hw-panel--usb">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-              <span className="sf-signal-dot" />
-              <span style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: 1.8, color: '#67e8f9' }}>
-                CONNECTED VIA USB ({usbDevices.length})
-              </span>
-              {nativeSrc && <Badge tone="cyan">{nativeSrc}</Badge>}
-            </div>
-            {usbDevices.length === 0 ? (
-              <Empty title="No USB bus devices reported" hint="Plug in USB hardware or use WebUSB Connect above." />
-            ) : (
-              <div style={{ display: 'grid', gap: 8, maxHeight: 260, overflowY: 'auto', paddingRight: 2 }}>
-                {usbDevices.map((d) => {
-                  const selected = device?.instanceId === d.id;
-                  return (
-                    <div key={d.id} className={`sf-hw-card${selected ? ' selected' : ''}`}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <span className={`sf-signal-dot${d.status === 'OK' ? '' : ' sf-signal-dot--amber'}`} />
-                        <b style={{ color: '#f8fafc', fontSize: 13 }}>{d.name}</b>
-                        <Badge tone="cyan">USB</Badge>
-                        {identifyChipset(d.name, d.vid) && <Badge tone="amber">{identifyChipset(d.name, d.vid)}</Badge>}
-                        {d.vid && d.pid && <Code>{hex(d.vid)}:{hex(d.pid)}</Code>}
-                        <button className="sf-btn" style={{ marginLeft: 'auto', padding: '3px 10px', fontSize: 11.5 }} onClick={() => attachNative(d)}>
-                          {selected ? 'Selected ✓' : 'Select →'}
-                        </button>
-                      </div>
-                      <div style={{ fontSize: 11.5, color: '#94a3b8', display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                        {d.manufacturer && <span>{d.manufacturer}</span>}
-                        {d.serial && <span>S/N: {d.serial.slice(0, 26)}</span>}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          <div className="sf-hw-panel sf-hw-panel--wireless">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-              <span className="sf-signal-dot" style={{ background: '#c084fc', boxShadow: '0 0 10px #c084fc' }} />
-              <span style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: 1.8, color: '#e9d5ff' }}>
-                CONNECTED VIA WIRELESS ({wirelessDevices.length})
-              </span>
-              <Badge tone="violet">WI-FI · BLE</Badge>
-            </div>
-            {wirelessDevices.length === 0 ? (
-              <Empty title="No active Wi-Fi or Bluetooth peers reported" hint="Pair Bluetooth/BLE or Wi-Fi hardware, or register manually below." />
-            ) : (
-              <div style={{ display: 'grid', gap: 8, maxHeight: 260, overflowY: 'auto', paddingRight: 2 }}>
-                {wirelessDevices.map((d) => {
-                  const selected = device?.instanceId === d.id;
-                  const tr = (d.transport ?? 'wifi').toUpperCase();
-                  return (
-                    <div key={d.id} className={`sf-hw-card${selected ? ' selected' : ''}`}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <span className="sf-signal-dot" style={{ background: '#c084fc', boxShadow: '0 0 10px #c084fc' }} />
-                        <b style={{ color: '#f8fafc', fontSize: 13 }}>{d.name}</b>
-                        <Badge tone="violet">{tr}</Badge>
-                        {d.signal && <Badge tone="green">{d.signal}</Badge>}
-                        <button className="sf-btn" style={{ marginLeft: 'auto', padding: '3px 10px', fontSize: 11.5 }} onClick={() => attachNative(d)}>
-                          {selected ? 'Selected ✓' : 'Select →'}
-                        </button>
-                      </div>
-                      <div style={{ fontSize: 11.5, color: '#94a3b8', display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                        {d.manufacturer && <span>{d.manufacturer}</span>}
-                        {d.serial && <span>Addr: {d.serial.slice(0, 26)}</span>}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {nativeNote && <p style={{ color: '#94a3b8', fontSize: 12, marginTop: 8 }}>{nativeNote}</p>}
-
-      {device ? (
-        <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 14, padding: 16, marginTop: 14, fontSize: 13.5 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 11.5, letterSpacing: 2, color: '#67e8f9', fontWeight: 700 }}>
-              {device.source === 'native' ? 'HOST HARDWARE SELECTED' : device.source === 'bluetooth' ? 'WEB BLUETOOTH SELECTED' : 'WEBUSB DESCRIPTOR SELECTED'}
-            </span>
-            <Badge tone={device.transport === 'usb' ? 'cyan' : 'violet'}>{device.transport.toUpperCase()}</Badge>
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 8, marginTop: 8 }}>
-            <div>Product: <b style={{ color: '#fff' }}>{device.productName ?? 'unknown'}</b></div>
-            <div>Maker: <b style={{ color: '#fff' }}>{device.manufacturerName ?? 'unknown'}</b></div>
-            {(device.vendorId > 0 || device.productId > 0) && (
-              <div>VID:PID <Code>{hex4(device.vendorId)}:{hex4(device.productId)}</Code></div>
-            )}
-            {device.signal && <div>Signal: <b style={{ color: '#6ee7b7' }}>{device.signal}</b></div>}
-            {device.serialNumber && <div>ID/Serial: <Code>{device.serialNumber.slice(0, 32)}</Code></div>}
-          </div>
-          <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap', alignItems: 'center' }}>
-            {signedIn === false ? (
-              <a className="sf-btn sf-btn-accent" href="/login">Sign in to register</a>
-            ) : (
-              <span style={{ fontSize: 11.5, letterSpacing: 1.5, color: signedIn ? '#6ee7b7' : '#64748b' }}>
-                {signedIn ? '● ATTESTABLE' : '○ CHECKING…'}
-              </span>
-            )}
-            <input className="sf-input" placeholder="device name (e.g. gateway-wlan0)" value={name} onChange={(e) => setName(e.target.value)} style={{ flex: '1 1 180px' }} />
-            <input className="sf-input" placeholder="legal basis — ownership / ticket ref" value={basis} onChange={(e) => setBasis(e.target.value)} style={{ flex: '2 1 260px' }} />
-            <button className="sf-btn sf-btn-accent" onClick={register} disabled={busy}>{busy ? 'Attesting…' : 'Register + Attest'}</button>
-          </div>
-        </div>
-      ) : (
-        <div style={{ marginTop: 14 }}>
-          <Empty
-            title="Select a USB or Wireless device above to attest"
-            hint="Detected USB and Wireless hardware can be attested in one click and launched directly inside Device Lab."
-          />
-        </div>
-      )}
-
-      {manual ? (
-        <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 12, padding: 16, marginTop: 14, fontSize: 13.5 }}>
-          <div style={{ fontSize: 12, letterSpacing: 2, color: '#94a3b8' }}>MANUAL REGISTRATION — WIRELESS (WIFI/BLE/ZIGBEE) &amp; DEBUG PROBES</div>
-          <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            <select className="sf-input" value={mTransport} onChange={(e) => setMTransport(e.target.value)} style={{ flex: '0 1 130px' }}>
-              {TRANSPORTS.map((t) => (<option key={t} value={t}>{t}</option>))}
-            </select>
-            <input className="sf-input" placeholder="device name (e.g. smart-cam-wifi)" value={mName} onChange={(e) => setMName(e.target.value)} style={{ flex: '1 1 180px' }} />
-            <input className="sf-input" placeholder="fingerprint — MAC / VID:PID / BSSID (optional)" value={mFp} onChange={(e) => setMFp(e.target.value)} style={{ flex: '1 1 240px' }} />
-            <input className="sf-input" placeholder="legal basis — ownership / ticket ref" value={mBasis} onChange={(e) => setMBasis(e.target.value)} style={{ flex: '2 1 260px' }} />
-            <button className="sf-btn sf-btn-accent" onClick={registerManual} disabled={busy}>{busy ? 'Registering…' : 'Register'}</button>
-          </div>
-        </div>
-      ) : (
-        <button className="sf-btn" style={{ marginTop: 12 }} onClick={() => { setManual(true); setErr(''); }}>
-          Off-bus / manual registration (Wi-Fi / BLE / Zigbee / UART / JTAG) →
-        </button>
-      )}
-
-      {signedIn && registered && registered.length > 0 && (
-        <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 14, padding: 16, marginTop: 14, fontSize: 13 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
-            <span style={{ fontSize: 12, letterSpacing: 2, color: '#e2e8f0', fontWeight: 700 }}>
-              REGISTERED HARDWARE FLEET ({registered.length})
-            </span>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-              <Badge tone="cyan">USB / Wired: {regUsb.length}</Badge>
-              <Badge tone="violet">Wireless: {regWireless.length}</Badge>
-              <button
-                type="button"
-                className="sf-btn"
-                disabled={sweeping || registered.length === 0}
-                style={{ padding: '4px 10px', fontSize: 11, borderColor: 'rgba(244,63,94,0.4)', color: '#fda4af' }}
-                onClick={() => void sweepFleetZeroDays()}
-              >
-                {sweeping ? 'Sweeping Fleet…' : '⚡ Sweep Fleet'}
-              </button>
-            </div>
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 10 }}>
-            {shownRegistered.map((d) => {
-              const isWireless = WIRELESS_TRANSPORTS.has(d.transport);
-              const fw = firmwareMap[d.id];
-              const hunt = huntResults[d.id];
-              const fleet = fleetMap[d.id];
-              const chip = identifyChipset(d.name, d.fingerprint);
-              return (
-                <div key={d.id} className="sf-hw-card">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <span className="sf-signal-dot" style={isWireless ? { background: '#c084fc', boxShadow: '0 0 10px #c084fc' } : undefined} />
-                    <b style={{ color: '#fff' }}>{d.name}</b>
-                    <Badge tone={isWireless ? 'violet' : 'cyan'}>{d.transport.toUpperCase()}</Badge>
-                    {chip && <Badge tone="amber">{chip}</Badge>}
-                    {fw && <Badge tone="green">FW v{fw.version}</Badge>}
-                    {fleet && <Badge tone={fleet.attackSurfaceScore >= 70 ? 'rose' : 'gray'}>Surface {fleet.attackSurfaceScore}/100</Badge>}
-                  </div>
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', fontSize: 11.5, color: '#64748b' }}>
-                    <span>{d.fingerprint ? <Code>{String(d.fingerprint).slice(0, 28)}</Code> : d.created_at ? fmtUtcDate(d.created_at) : ''}</span>
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginLeft: 'auto' }}>
-                      <button
-                        type="button"
-                        className="sf-btn"
-                        disabled={busy}
-                        style={{ padding: '4px 9px', fontSize: 11 }}
-                        title="Mint or refresh an authorization attestation id scoped to this device"
-                        onClick={() => void mintAttestationFor(d)}
-                      >
-                        Attest
+        <MultiPageWorkspace
+          label="Hardware & fleet discovery workspace pages"
+          pages={[
+            {
+              id: 'buses',
+              label: 'Live Buses (USB / Wireless)',
+              category: 'Discovery',
+              tone: 'cyan',
+              badge: usbDevices.length + wirelessDevices.length,
+              summary: 'Real-time WebUSB, Web Bluetooth/BLE, and host PnP/WLAN enumeration + 1-click attestation.',
+              kpis: [
+                { label: 'USB', value: usbDevices.length, tone: 'cyan' },
+                { label: 'Wireless', value: wirelessDevices.length, tone: 'violet' },
+              ],
+              render: () => (
+                <div>
+                  <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <Badge tone={device ? 'green' : 'gray'}>{device ? `${device.transport.toUpperCase()} SELECTED` : 'READY TO PAIR'}</Badge>
+                    {supported ? (
+                      <button className="sf-btn sf-btn-accent" onClick={connect}>
+                        Connect USB Device
                       </button>
-                      <button
-                        type="button"
-                        className="sf-btn"
-                        disabled={huntingId === d.id}
-                        style={{ padding: '4px 9px', fontSize: 11, borderColor: 'rgba(244,63,94,0.45)', color: '#fda4af' }}
-                        onClick={() => void runQuickZeroDayHunt(d)}
-                      >
-                        {huntingId === d.id ? 'Hunting…' : '⚡ Zero-Day'}
+                    ) : (
+                      <Badge tone="amber">WebUSB requires HTTPS / localhost Chrome</Badge>
+                    )}
+                    {btSupported && (
+                      <button className="sf-btn" style={{ borderColor: 'rgba(168,85,247,0.45)', color: '#e9d5ff' }} onClick={connectBluetooth}>
+                        Pair Wireless BLE
                       </button>
-                      <a href={`/lab?deviceId=${encodeURIComponent(d.id)}`} className="sf-btn sf-btn-accent" style={{ padding: '4px 9px', fontSize: 11 }}>
-                        Lab →
-                      </a>
-                      <a href={`/emulator?deviceId=${encodeURIComponent(d.id)}`} className="sf-btn" style={{ padding: '4px 9px', fontSize: 11 }}>
-                        Emulator →
-                      </a>
-                      <a href={`/attacks?deviceId=${encodeURIComponent(d.id)}`} className="sf-btn" style={{ padding: '4px 9px', fontSize: 11 }}>
-                        Attack Sim →
-                      </a>
-                      <a href={`/reports?deviceId=${encodeURIComponent(d.id)}`} className="sf-btn" style={{ padding: '4px 9px', fontSize: 11 }}>
-                        Report →
-                      </a>
-                    </div>
+                    )}
+                    {signedIn && (
+                      <button className="sf-btn" style={{ marginLeft: 'auto', fontSize: 12 }} onClick={() => void loadNative()}>
+                        ⟳ Refresh Live Buses
+                      </button>
+                    )}
                   </div>
-                  {hunt && (
-                    <div style={{ marginTop: 4, padding: '7px 9px', borderRadius: 8, background: 'rgba(2,6,23,0.65)', border: '1px solid rgba(244,63,94,0.28)', fontSize: 11.5 }}>
-                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 4 }}>
-                        <Badge tone={hunt.candidates.length > 0 ? 'rose' : 'green'}>
-                          {hunt.candidates.length} Zero-Day Hit(s)
-                        </Badge>
-                        <span style={{ color: '#cbd5e1' }}>Risk {hunt.riskScore}/100</span>
-                        {hunt.confirmedCves && hunt.confirmedCves.slice(0, 2).map((c) => (
-                          <Badge key={c.cveId} tone="cyan">{c.cveId}</Badge>
-                        ))}
-                        {hunt.taintPaths && hunt.taintPaths.length > 0 && (
-                          <Badge tone={hunt.taintPaths.some((t) => !t.sanitized) ? 'rose' : 'cyan'}>
-                            {hunt.taintPaths.filter((t) => !t.sanitized).length} Unsanitized Taint
-                          </Badge>
-                        )}
-                        {hunt.binaryMatrix && (
-                          <Badge tone={hunt.binaryMatrix.suspiciousPacking ? 'amber' : 'gray'}>
-                            H={hunt.binaryMatrix.overallEntropy}
-                          </Badge>
-                        )}
+
+                  {/* Bus Filter & Hardware Chipset Filter Strip */}
+                  {signedIn && (
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 12 }}>
+                      {(['all', 'usb', 'wireless'] as const).map((f) => (
                         <button
+                          key={f}
                           type="button"
-                          className="sf-btn"
-                          style={{ marginLeft: 'auto', padding: '2px 8px', fontSize: 10.5 }}
-                          onClick={() => {
-                            const blob = new Blob([JSON.stringify(hunt, null, 2)], { type: 'application/json' });
-                            const url = URL.createObjectURL(blob);
-                            const a = document.createElement('a');
-                            a.href = url;
-                            a.download = `zeroday-${d.name.replace(/[^a-zA-Z0-9_-]/g, '_')}.json`;
-                            a.click();
-                            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-                          }}
+                          className={busFilter === f ? 'sf-btn sf-btn-accent' : 'sf-btn'}
+                          style={{ padding: '4px 11px', fontSize: 11.5 }}
+                          onClick={() => setBusFilter(f)}
                         >
-                          Export JSON
+                          {f === 'all' ? 'All Transports' : f === 'usb' ? 'USB & Wired' : 'Wireless (Wi-Fi / BLE)'}
                         </button>
-                      </div>
-                      {hunt.candidates.slice(0, 3).map((c) => (
-                        <div key={c.id} style={{ color: '#e2e8f0', marginTop: 2 }}>
-                          · {c.findingId ? <a href={`/findings/${c.findingId}`} style={{ color: '#67e8f9' }}>{c.title}</a> : c.title}{' '}
-                          <span style={{ color: '#fda4af' }}>(CVSS {c.cvssV4})</span>
-                        </div>
                       ))}
+                      <input
+                        className="sf-input"
+                        placeholder="Filter by name, VID:PID, SSID, chipset…"
+                        value={searchQ}
+                        onChange={(e) => setSearchQ(e.target.value)}
+                        style={{ flex: '1 1 220px', fontSize: 12.5, padding: '6px 10px' }}
+                      />
+                    </div>
+                  )}
+
+                  {/* Host Live Discovery Split: USB Hardware vs Wireless Radios */}
+                  {signedIn === true && (
+                    <div className="sf-hw-split">
+                      <div className="sf-hw-panel sf-hw-panel--usb">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                          <span className="sf-signal-dot" />
+                          <span style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: 1.8, color: '#67e8f9' }}>
+                            CONNECTED VIA USB ({usbDevices.length})
+                          </span>
+                          {nativeSrc && <Badge tone="cyan">{nativeSrc}</Badge>}
+                        </div>
+                        {usbDevices.length === 0 ? (
+                          <Empty title="No USB bus devices reported" hint="Plug in USB hardware or use WebUSB Connect above." />
+                        ) : (
+                          <div style={{ display: 'grid', gap: 8, maxHeight: 260, overflowY: 'auto', paddingRight: 2 }}>
+                            {usbDevices.map((d) => {
+                              const selected = device?.instanceId === d.id;
+                              return (
+                                <div key={d.id} className={`sf-hw-card${selected ? ' selected' : ''}`}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                    <span className={`sf-signal-dot${d.status === 'OK' ? '' : ' sf-signal-dot--amber'}`} />
+                                    <b style={{ color: '#f8fafc', fontSize: 13 }}>{d.name}</b>
+                                    <Badge tone="cyan">USB</Badge>
+                                    {identifyChipset(d.name, d.vid) && <Badge tone="amber">{identifyChipset(d.name, d.vid)}</Badge>}
+                                    {d.vid && d.pid && <Code>{hex(d.vid)}:{hex(d.pid)}</Code>}
+                                    <button className="sf-btn" style={{ marginLeft: 'auto', padding: '3px 10px', fontSize: 11.5 }} onClick={() => attachNative(d)}>
+                                      {selected ? 'Selected ✓' : 'Select →'}
+                                    </button>
+                                  </div>
+                                  <div style={{ fontSize: 11.5, color: '#94a3b8', display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                                    {d.manufacturer && <span>{d.manufacturer}</span>}
+                                    {d.serial && <span>S/N: {d.serial.slice(0, 26)}</span>}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="sf-hw-panel sf-hw-panel--wireless">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                          <span className="sf-signal-dot" style={{ background: '#c084fc', boxShadow: '0 0 10px #c084fc' }} />
+                          <span style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: 1.8, color: '#e9d5ff' }}>
+                            CONNECTED VIA WIRELESS ({wirelessDevices.length})
+                          </span>
+                          <Badge tone="violet">WI-FI · BLE</Badge>
+                        </div>
+                        {wirelessDevices.length === 0 ? (
+                          <Empty title="No active Wi-Fi or Bluetooth peers reported" hint="Pair Bluetooth/BLE or Wi-Fi hardware, or register manually on Page 03." />
+                        ) : (
+                          <div style={{ display: 'grid', gap: 8, maxHeight: 260, overflowY: 'auto', paddingRight: 2 }}>
+                            {wirelessDevices.map((d) => {
+                              const selected = device?.instanceId === d.id;
+                              const tr = (d.transport ?? 'wifi').toUpperCase();
+                              return (
+                                <div key={d.id} className={`sf-hw-card${selected ? ' selected' : ''}`}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                    <span className="sf-signal-dot" style={{ background: '#c084fc', boxShadow: '0 0 10px #c084fc' }} />
+                                    <b style={{ color: '#f8fafc', fontSize: 13 }}>{d.name}</b>
+                                    <Badge tone="violet">{tr}</Badge>
+                                    {d.signal && <Badge tone="green">{d.signal}</Badge>}
+                                    <button className="sf-btn" style={{ marginLeft: 'auto', padding: '3px 10px', fontSize: 11.5 }} onClick={() => attachNative(d)}>
+                                      {selected ? 'Selected ✓' : 'Select →'}
+                                    </button>
+                                  </div>
+                                  <div style={{ fontSize: 11.5, color: '#94a3b8', display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                                    {d.manufacturer && <span>{d.manufacturer}</span>}
+                                    {d.serial && <span>Addr: {d.serial.slice(0, 26)}</span>}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {nativeNote && <p style={{ color: '#94a3b8', fontSize: 12, marginTop: 8 }}>{nativeNote}</p>}
+
+                  {device ? (
+                    <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 14, padding: 16, marginTop: 14, fontSize: 13.5 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 11.5, letterSpacing: 2, color: '#67e8f9', fontWeight: 700 }}>
+                          {device.source === 'native' ? 'HOST HARDWARE SELECTED' : device.source === 'bluetooth' ? 'WEB BLUETOOTH SELECTED' : 'WEBUSB DESCRIPTOR SELECTED'}
+                        </span>
+                        <Badge tone={device.transport === 'usb' ? 'cyan' : 'violet'}>{device.transport.toUpperCase()}</Badge>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 8, marginTop: 8 }}>
+                        <div>Product: <b style={{ color: '#fff' }}>{device.productName ?? 'unknown'}</b></div>
+                        <div>Maker: <b style={{ color: '#fff' }}>{device.manufacturerName ?? 'unknown'}</b></div>
+                        {(device.vendorId > 0 || device.productId > 0) && (
+                          <div>VID:PID <Code>{hex4(device.vendorId)}:{hex4(device.productId)}</Code></div>
+                        )}
+                        {device.signal && <div>Signal: <b style={{ color: '#6ee7b7' }}>{device.signal}</b></div>}
+                        {device.serialNumber && <div>ID/Serial: <Code>{device.serialNumber.slice(0, 32)}</Code></div>}
+                      </div>
+                      <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap', alignItems: 'center' }}>
+                        {signedIn === false ? (
+                          <a className="sf-btn sf-btn-accent" href="/login">Sign in to register</a>
+                        ) : (
+                          <span style={{ fontSize: 11.5, letterSpacing: 1.5, color: signedIn ? '#6ee7b7' : '#64748b' }}>
+                            {signedIn ? '● ATTESTABLE' : '○ CHECKING…'}
+                          </span>
+                        )}
+                        <input className="sf-input" placeholder="device name (e.g. gateway-wlan0)" value={name} onChange={(e) => setName(e.target.value)} style={{ flex: '1 1 180px' }} />
+                        <input className="sf-input" placeholder="legal basis — ownership / ticket ref" value={basis} onChange={(e) => setBasis(e.target.value)} style={{ flex: '2 1 260px' }} />
+                        <button className="sf-btn sf-btn-accent" onClick={register} disabled={busy}>{busy ? 'Attesting…' : 'Register + Attest'}</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ marginTop: 14 }}>
+                      <Empty
+                        title="Select a USB or Wireless device above to attest"
+                        hint="Detected USB and Wireless hardware can be attested in one click and launched directly inside Device Lab."
+                      />
                     </div>
                   )}
                 </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-      {err && <p style={{ color: '#f87171', fontSize: 13 }}>{err}</p>}
-      {done && <p style={{ color: '#6ee7b7', fontSize: 13 }}>{done}</p>}
-      <CveVerifyPanel
-        suggestedCves={Object.values(huntResults).flatMap((h) => h.confirmedCves ?? []).slice(0, 6)}
-        title="CHECK DEVICE CVE / ZERO-DAY FINDINGS ON THE INTERNET"
-      />
-    </Card>
+              ),
+            },
+            {
+              id: 'fleet',
+              label: 'Registered Fleet & Zero-Day',
+              category: 'Inventory',
+              tone: 'violet',
+              badge: registered?.length ?? 0,
+              summary: 'Attested hardware roster, 1-click Zero-Day Hunter, Fleet Sweep, and deep-links to Lab/Emulator/Reports.',
+              kpis: [
+                { label: 'USB/Wired', value: regUsb.length, tone: 'cyan' },
+                { label: 'Wireless', value: regWireless.length, tone: 'violet' },
+              ],
+              render: () =>
+                signedIn && registered && registered.length > 0 ? (
+                  <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 14, padding: 16, fontSize: 13 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                      <span style={{ fontSize: 12, letterSpacing: 2, color: '#e2e8f0', fontWeight: 700 }}>
+                        REGISTERED HARDWARE FLEET ({registered.length})
+                      </span>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                        <Badge tone="cyan">USB / Wired: {regUsb.length}</Badge>
+                        <Badge tone="violet">Wireless: {regWireless.length}</Badge>
+                        <button
+                          type="button"
+                          className="sf-btn"
+                          disabled={sweeping || registered.length === 0}
+                          style={{ padding: '4px 10px', fontSize: 11, borderColor: 'rgba(244,63,94,0.4)', color: '#fda4af' }}
+                          onClick={() => void sweepFleetZeroDays()}
+                        >
+                          {sweeping ? 'Sweeping Fleet…' : '⚡ Sweep Fleet'}
+                        </button>
+                      </div>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 10 }}>
+                      {shownRegistered.map((d) => {
+                        const isWireless = WIRELESS_TRANSPORTS.has(d.transport);
+                        const fw = firmwareMap[d.id];
+                        const hunt = huntResults[d.id];
+                        const fleet = fleetMap[d.id];
+                        const chip = identifyChipset(d.name, d.fingerprint);
+                        return (
+                          <div key={d.id} className="sf-hw-card">
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                              <span className="sf-signal-dot" style={isWireless ? { background: '#c084fc', boxShadow: '0 0 10px #c084fc' } : undefined} />
+                              <b style={{ color: '#fff' }}>{d.name}</b>
+                              <Badge tone={isWireless ? 'violet' : 'cyan'}>{d.transport.toUpperCase()}</Badge>
+                              {chip && <Badge tone="amber">{chip}</Badge>}
+                              {fw && <Badge tone="green">FW v{fw.version}</Badge>}
+                              {fleet && <Badge tone={fleet.attackSurfaceScore >= 70 ? 'rose' : 'gray'}>Surface {fleet.attackSurfaceScore}/100</Badge>}
+                            </div>
+                            <div style={{ display: 'flex', gap: 6, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', fontSize: 11.5, color: '#64748b' }}>
+                              <span>{d.fingerprint ? <Code>{String(d.fingerprint).slice(0, 28)}</Code> : d.created_at ? fmtUtcDate(d.created_at) : ''}</span>
+                              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginLeft: 'auto' }}>
+                                <button
+                                  type="button"
+                                  className="sf-btn"
+                                  disabled={busy}
+                                  style={{ padding: '4px 9px', fontSize: 11 }}
+                                  title="Mint or refresh an authorization attestation id scoped to this device"
+                                  onClick={() => void mintAttestationFor(d)}
+                                >
+                                  Attest
+                                </button>
+                                <button
+                                  type="button"
+                                  className="sf-btn"
+                                  disabled={huntingId === d.id}
+                                  style={{ padding: '4px 9px', fontSize: 11, borderColor: 'rgba(244,63,94,0.45)', color: '#fda4af' }}
+                                  onClick={() => void runQuickZeroDayHunt(d)}
+                                >
+                                  {huntingId === d.id ? 'Hunting…' : '⚡ Zero-Day'}
+                                </button>
+                                <a href={`/lab?deviceId=${encodeURIComponent(d.id)}`} className="sf-btn sf-btn-accent" style={{ padding: '4px 9px', fontSize: 11 }}>
+                                  Lab →
+                                </a>
+                                <a href={`/emulator?deviceId=${encodeURIComponent(d.id)}`} className="sf-btn" style={{ padding: '4px 9px', fontSize: 11 }}>
+                                  Emulator →
+                                </a>
+                                <a href={`/attacks?deviceId=${encodeURIComponent(d.id)}`} className="sf-btn" style={{ padding: '4px 9px', fontSize: 11 }}>
+                                  Attack Sim →
+                                </a>
+                                <a href={`/reports?deviceId=${encodeURIComponent(d.id)}`} className="sf-btn" style={{ padding: '4px 9px', fontSize: 11 }}>
+                                  Report →
+                                </a>
+                              </div>
+                            </div>
+                            {hunt && (
+                              <div style={{ marginTop: 4, padding: '7px 9px', borderRadius: 8, background: 'rgba(2,6,23,0.65)', border: '1px solid rgba(244,63,94,0.28)', fontSize: 11.5 }}>
+                                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 4 }}>
+                                  <Badge tone={hunt.candidates.length > 0 ? 'rose' : 'green'}>
+                                    {hunt.candidates.length} Zero-Day Hit(s)
+                                  </Badge>
+                                  <span style={{ color: '#cbd5e1' }}>Risk {hunt.riskScore}/100</span>
+                                  {hunt.confirmedCves && hunt.confirmedCves.slice(0, 2).map((c) => (
+                                    <Badge key={c.cveId} tone="cyan">{c.cveId}</Badge>
+                                  ))}
+                                  {hunt.taintPaths && hunt.taintPaths.length > 0 && (
+                                    <Badge tone={hunt.taintPaths.some((t) => !t.sanitized) ? 'rose' : 'cyan'}>
+                                      {hunt.taintPaths.filter((t) => !t.sanitized).length} Unsanitized Taint
+                                    </Badge>
+                                  )}
+                                  {hunt.binaryMatrix && (
+                                    <Badge tone={hunt.binaryMatrix.suspiciousPacking ? 'amber' : 'gray'}>
+                                      H={hunt.binaryMatrix.overallEntropy}
+                                    </Badge>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="sf-btn"
+                                    style={{ marginLeft: 'auto', padding: '2px 8px', fontSize: 10.5 }}
+                                    onClick={() => {
+                                      const blob = new Blob([JSON.stringify(hunt, null, 2)], { type: 'application/json' });
+                                      const url = URL.createObjectURL(blob);
+                                      const a = document.createElement('a');
+                                      a.href = url;
+                                      a.download = `zeroday-${d.name.replace(/[^a-zA-Z0-9_-]/g, '_')}.json`;
+                                      a.click();
+                                      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                                    }}
+                                  >
+                                    Export JSON
+                                  </button>
+                                </div>
+                                {hunt.candidates.slice(0, 3).map((c) => (
+                                  <div key={c.id} style={{ color: '#e2e8f0', marginTop: 2 }}>
+                                    · {c.findingId ? <a href={`/findings/${c.findingId}`} style={{ color: '#67e8f9' }}>{c.title}</a> : c.title}{' '}
+                                    <span style={{ color: '#fda4af' }}>(CVSS {c.cvssV4})</span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <Empty
+                    title={signedIn ? 'No registered devices yet' : 'Sign in to inspect your device fleet'}
+                    hint="Pair USB/wireless hardware on Page 01 or register off-bus hardware on Page 03 to populate your fleet."
+                  />
+                ),
+            },
+            {
+              id: 'manual',
+              label: 'Off-Bus & Debug Registration',
+              category: 'Provisioning',
+              tone: 'amber',
+              summary: 'Register Wi-Fi, BLE, Zigbee, Z-Wave, UART, or JTAG/SWD probes directly with ownership attestation.',
+              render: () => (
+                <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 12, padding: 16, fontSize: 13.5 }}>
+                  <div style={{ fontSize: 12, letterSpacing: 2, color: '#94a3b8' }}>MANUAL REGISTRATION — WIRELESS (WIFI/BLE/ZIGBEE) &amp; DEBUG PROBES</div>
+                  <p style={{ fontSize: 12.5, color: '#94a3b8', margin: '6px 0 12px' }}>
+                    Attach non-enumerated hardware targets and mint a scoped attestation token directly.
+                  </p>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <select className="sf-input" value={mTransport} onChange={(e) => setMTransport(e.target.value)} style={{ flex: '0 1 130px' }}>
+                      {TRANSPORTS.map((t) => (<option key={t} value={t}>{t}</option>))}
+                    </select>
+                    <input className="sf-input" placeholder="device name (e.g. smart-cam-wifi)" value={mName} onChange={(e) => setMName(e.target.value)} style={{ flex: '1 1 180px' }} />
+                    <input className="sf-input" placeholder="fingerprint — MAC / VID:PID / BSSID (optional)" value={mFp} onChange={(e) => setMFp(e.target.value)} style={{ flex: '1 1 240px' }} />
+                    <input className="sf-input" placeholder="legal basis — ownership / ticket ref" value={mBasis} onChange={(e) => setMBasis(e.target.value)} style={{ flex: '2 1 260px' }} />
+                    <button className="sf-btn sf-btn-accent" onClick={registerManual} disabled={busy}>{busy ? 'Registering…' : 'Register'}</button>
+                  </div>
+                  {!manual && (
+                    <button className="sf-btn" style={{ marginTop: 10, fontSize: 11.5 }} onClick={() => { setManual(true); setErr(''); }}>
+                      Off-bus / manual registration (Wi-Fi / BLE / Zigbee / UART / JTAG) →
+                    </button>
+                  )}
+                </div>
+              ),
+            },
+            {
+              id: 'cve',
+              label: 'CVE Lookup & Device CLI',
+              category: 'Verification',
+              tone: 'rose',
+              badge: Object.values(huntResults).flatMap((h) => h.confirmedCves ?? []).length || undefined,
+              summary: 'Online NVD/CIRCL CVE validation for fleet hits plus manual curl commands for device attestation.',
+              render: () => (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  <CveVerifyPanel
+                    suggestedCves={Object.values(huntResults).flatMap((h) => h.confirmedCves ?? []).slice(0, 6)}
+                    title="CHECK DEVICE CVE / ZERO-DAY FINDINGS ON THE INTERNET"
+                  />
+                  <ManualCommandPanel compact moduleKey="devices" />
+                </div>
+              ),
+            },
+          ]}
+        />
+      </Card>
     </>
   );
 }
