@@ -4,6 +4,7 @@ import { motion } from 'framer-motion';
 import { Badge, Card, Code, glassGlow } from '../components/ui';
 import ProcessBanner from '../components/ProcessBanner';
 import CveVerifyPanel from '../components/CveVerifyPanel';
+import ManualCommandPanel from '../components/ManualCommandPanel';
 import { AttestField, SessionChip } from '../components/Gate';
 import { apiFetch, getAccess } from '../lib/auth';
 import { recordSimRun, type SimCvePrecedent, type SimExecutionMode, type SimScenarioOutcome } from '../lib/simSessionStore';
@@ -966,6 +967,7 @@ export default function AttackRunner() {
           )}
 
           <CveVerifyPanel suggestedCves={suggestedCves} title="CHECK ATTACK CVE / ZERO-DAY ON THE INTERNET" />
+          <ManualCommandPanel compact moduleKey="attacks" />
         </Card>
       </div>
     </>

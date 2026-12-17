@@ -4,6 +4,7 @@ import { motion } from 'framer-motion';
 import { Card, Badge, Empty, glassGlow } from '../components/ui';
 import ProcessBanner from '../components/ProcessBanner';
 import CveVerifyPanel from '../components/CveVerifyPanel';
+import ManualCommandPanel from '../components/ManualCommandPanel';
 import { apiFetch, getAccess } from '../lib/auth';
 import { AttestField, SessionChip } from '../components/Gate';
 
@@ -311,6 +312,7 @@ export default function RadarClient() {
           )}
         </Card>
       </motion.div>
+      <ManualCommandPanel compact moduleKey="radar" />
     </div>
   );
 }

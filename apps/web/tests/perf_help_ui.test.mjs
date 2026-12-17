@@ -102,7 +102,9 @@ test('Nav, MenuOverlay & RouteCurtain align across all 13 routes and gate /v1/op
   }
 
   assert.match(nav, /sf-nav-spine/);
-  assert.match(nav, /sf-nav-module-badge/);
+  assert.doesNotMatch(nav, /sf-nav-module-badge/);
+  assert.match(nav, /sf-dock-tools-clean/);
+  assert.match(nav, /\/attacks\/playbooks/);
   assert.match(nav, /HelpDrawer/);
   assert.match(nav, /PerfHud/);
   assert.match(nav, /e\.key === '\?'/);
@@ -166,4 +168,34 @@ test('GPU-composited animations, 120fps PageCanvas dt physics, accessibility & p
   assert.match(css, /content-visibility:\s*auto/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
   assert.match(css, /\.sf-skip-link/);
+  assert.match(css, /sf-print-masthead/);
+  assert.match(css, /@page\s*\{/);
+});
+
+test('Dedicated module guide pages, ManualCommandPanel, and executive PDF/HTML dossier exports exist', () => {
+  const guidePages = [
+    'attacks/playbooks/page.tsx',
+    'intake/guide/page.tsx',
+    'devices/guide/page.tsx',
+    'lab/guide/page.tsx',
+    'emulator/guide/page.tsx',
+    'audit/guide/page.tsx',
+    'radar/guide/page.tsx',
+    'copilot/guide/page.tsx',
+    'telemetry/guide/page.tsx',
+    'reports/guide/page.tsx',
+  ];
+  for (const rel of guidePages) {
+    assert.ok(fs.existsSync(path.join(appDir, rel)), `Missing dedicated module guide route ${rel}`);
+  }
+  const cmds = readAppFile('lib/manualCommands.ts');
+  assert.match(cmds, /MODULE_GUIDES/);
+  assert.match(cmds, /\/v1\/ops\/zero-day\/hunt/);
+  assert.match(cmds, /\/v1\/firmware/);
+  assert.match(cmds, /\/v1\/copilot\/automate/);
+
+  const rep = readAppFile('reports/Reports.tsx');
+  assert.match(rep, /toPrintHtmlDossier/);
+  assert.match(rep, /sf-print-masthead/);
+  assert.match(rep, /Print HTML Dossier/);
 });

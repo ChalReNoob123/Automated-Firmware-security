@@ -9,6 +9,7 @@ import { Badge, Code, Empty, glassGlow } from './components/ui';
 import { BrandMark } from './components/BrandLogo';
 import ProcessBanner from './components/ProcessBanner';
 import CveVerifyPanel from './components/CveVerifyPanel';
+import ManualCommandPanel from './components/ManualCommandPanel';
 import { sfxComplete, sfxDeny, sfxSelect } from './audio/sfx';
 import { triggerHaptic } from './lib/xrControls';
 
@@ -935,6 +936,7 @@ export default function CopilotPanel() {
       </motion.section>
 
       <CveVerifyPanel defaultCve="CVE-2020-11896" title="COPILOT LIVE INTERNET CVE & ZERO-DAY CHECK" />
+      <ManualCommandPanel compact moduleKey="copilot" />
     </div>
   );
 }

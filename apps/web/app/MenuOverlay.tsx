@@ -8,19 +8,20 @@ import BrandLogo from './components/BrandLogo';
 // Fullscreen workspace menu: 100% aligned with Nav.tsx GROUPS,
 // WCAG 2.2 AA dialog semantics (focus placement, focus trap, Escape, restore).
 const LINKS: [string, string, string][] = [
-  ['Forge', '/', 'The full pipeline, live'],
-  ['Dashboard', '/dashboard', 'Fleet posture & throughput'],
-  ['Firmware Intake', '/intake', 'Upload & dissect binaries'],
-  ['SIEM & Watchdog', '/telemetry', 'Hash-chain alerts, LB & self-scan'],
-  ['Devices', '/devices', 'Auto-detected, then attested'],
-  ['Device Lab', '/lab', 'Bench hardware & ADB'],
-  ['Emulator', '/emulator', 'Boot · break · replay'],
-  ['Attack Sim', '/attacks', 'Adversary emulation'],
-  ['Endpoint Audit', '/audit', 'IoT posture & network flows'],
-  ['CVE Radar', '/radar', 'CVE → verdict in minutes'],
-  ['Reports', '/reports', 'Evidence, exported'],
-  ['Copilot', '/copilot', 'Ask the engines'],
-  ['Account', '/account', 'Sessions · keys · posture'],
+  ['Forge', '/', 'Platform architecture and live capability overview'],
+  ['Dashboard', '/dashboard', 'Fleet posture, findings triage, and device metrics'],
+  ['Firmware Intake', '/intake', 'Upload images for SHA-256 sealing, ELF audit, and SBOM parsing'],
+  ['SIEM & Watchdog', '/telemetry', 'Immutable hash-chain alerts, load balancer, and 24/7 self-scan'],
+  ['Devices', '/devices', 'Hardware discovery and signed test attestation registry'],
+  ['Device Lab', '/lab', 'ADB, serial, and runtime hardware fault inspection'],
+  ['Emulator', '/emulator', 'Isolated QEMU twin boot, state snapshots, and crash replay'],
+  ['Attack Sim', '/attacks', 'Safe internal adversary scenarios and twin boundary probes'],
+  ['Playbooks & CLI', '/attacks/playbooks', 'Interactive attack walkthroughs and manual CLI/API commands'],
+  ['Endpoint Audit', '/audit', 'IoT port exposure, TLS cipher hygiene, and flow anomalies'],
+  ['CVE Radar', '/radar', 'NVD 2.0 matching, online CVE lookup, and Ed25519 patch diffing'],
+  ['Reports', '/reports', 'Assurance dossiers, CycloneDX VEX 1.5, and A4 PDF export'],
+  ['Copilot', '/copilot', 'Playbook automation and interactive module runbooks'],
+  ['Account', '/account', 'Operator credentials, MFA enrollment, and role management'],
 ];
 
 export default function MenuOverlay({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -116,7 +117,7 @@ export default function MenuOverlay({ open, onClose }: { open: boolean; onClose:
               </motion.a>
             ))}
           </motion.div>
-          <div className="sf-menu-foot">attestation-gated · isolated workloads · reproducible findings</div>
+          <div className="sf-menu-foot">Attestation-gated hardware &amp; firmware security workbench</div>
         </motion.div>
       )}
     </AnimatePresence>

@@ -5,6 +5,7 @@ import { Badge, Card, Code, Empty, glassGlow } from '../components/ui';
 import { AttestField, SessionChip } from '../components/Gate';
 import ProcessBanner from '../components/ProcessBanner';
 import CveVerifyPanel from '../components/CveVerifyPanel';
+import ManualCommandPanel from '../components/ManualCommandPanel';
 import { apiFetch, getAccess } from '../lib/auth';
 import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { fmtUtcTime } from '../lib/time';
@@ -1746,6 +1747,7 @@ export default function AndroidLab() {
         </div>
       )}
     </Card>
+    <ManualCommandPanel compact moduleKey="lab" />
     </>
   );
 }

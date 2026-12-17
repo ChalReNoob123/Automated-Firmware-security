@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Badge, Card, Empty, glassGlow } from '../components/ui';
 import ProcessBanner from '../components/ProcessBanner';
+import ManualCommandPanel from '../components/ManualCommandPanel';
 import { AttestField, SessionChip } from '../components/Gate';
 import { apiFetch, getAccess } from '../lib/auth';
 import { triggerHaptic } from '../lib/xrControls';
@@ -263,6 +264,7 @@ export default function AuditConsole() {
           </Card>
         </motion.div>
       </div>
+      <ManualCommandPanel compact moduleKey="audit" />
     </div>
   );
 }

@@ -14,8 +14,8 @@ import DeviceWizard from './DeviceWizard';
 // scroll event, weights written straight into spans (no React re-renders).
 // Reduced motion keeps the original static bold.
 
-const WORDS = ['Is', 'your', 'fleet', 'ready', 'to', 'be', 'proven?'];
-const BR_AFTER = 3; // "Is your fleet ready" / "to be proven?"
+const WORDS = ['Verify', 'your', 'firmware', 'before', 'it', 'ships.'];
+const BR_AFTER = 2; // "Verify your firmware" / "before it ships."
 const GRAD_WORD = WORDS.length - 1; // "proven?" keeps the gradient
 
 export default function ProveSection() {
@@ -58,7 +58,7 @@ export default function ProveSection() {
   return (
     <section ref={sec} style={{ maxWidth: 1100, margin: '0 auto', padding: '0 32px 72px', position: 'relative' }}>
       <GhostNum n="04" />
-      <p style={{ color: '#22d3ee', letterSpacing: 5, fontSize: 12 }}>04 · GET STARTED</p>
+      <p style={{ color: '#22d3ee', letterSpacing: 4.5, fontSize: 12, fontWeight: 600 }}>04 · AUTHORIZED WORKFLOW</p>
       <h2 className="sf-prove-h" style={{ fontSize: 'clamp(34px, 5.4vw, 64px)', margin: '8px 0 6px', letterSpacing: -2, lineHeight: 1.05 }}>
         {WORDS.map((w, i) => (
           <span key={`${w}-${i}`}>
@@ -75,9 +75,8 @@ export default function ProveSection() {
           </span>
         ))}
       </h2>
-      <p style={{ color: '#94a3b8', maxWidth: 640, lineHeight: 1.6 }}>
-        USB, Wi-Fi, BLE, Zigbee, Z-Wave, UART or JTAG — every test begins with a logged authorization attestation. No
-        attestation, no pipeline.
+      <p style={{ color: '#cbd5e1', maxWidth: 660, lineHeight: 1.65 }}>
+        USB, Wi-Fi, BLE, Zigbee, Z-Wave, UART, or JTAG—every inspection begins with a signed operator attestation recorded to the immutable audit log.
       </p>
       <div style={{ marginTop: 18 }}>
         <ProcessBanner

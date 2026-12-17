@@ -4,6 +4,7 @@ import { motion } from 'framer-motion';
 import { useSafeReducedMotion } from './lib/useSafeReducedMotion';
 import { Badge, Card, Code, glassGlow } from './components/ui';
 import ProcessBanner from './components/ProcessBanner';
+import ManualCommandPanel from './components/ManualCommandPanel';
 import { apiFetch, getAccess } from './lib/auth';
 
 // Round 33 — firmware intake.
@@ -563,6 +564,7 @@ export default function FirmwareIntake() {
         </div>
       )}
     </Card>
+    <ManualCommandPanel compact moduleKey="intake" />
     </div>
   );
 }

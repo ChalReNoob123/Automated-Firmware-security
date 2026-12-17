@@ -45,7 +45,7 @@ export default function Footer() {
               <span className="sf-brand-ver">v3</span>
             </div>
             <p className="sf-footer-tagline">
-              Predictive IoT firmware vulnerability discovery, symbolic constraint verification, and isolated digital twin telemetry built for modern hardware security teams.
+              Firmware binary dissection, symbolic taint verification, QEMU digital twin replay, and live CVE intelligence engineered for hardware security teams.
             </p>
             <div className="sf-footer-posture" aria-label="Security architecture guarantees">
               <span className="sf-footer-pill">
