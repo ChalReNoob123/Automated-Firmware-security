@@ -12,7 +12,7 @@ import { recordSimRun, type SimCvePrecedent, type SimExecutionMode, type SimScen
 import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { sfxComplete, sfxDeny, sfxSelect } from '../audio/sfx';
 import { triggerHaptic } from '../lib/xrControls';
-import { SCENARIOS, type Scenario } from './scenarios';
+import { SCENARIOS, type Scenario, type ScenarioCategory } from './scenarios';
 
 export const MAX_TERM_LINES = 250;
 
@@ -100,6 +100,24 @@ export default function AttackRunner() {
   const [lastSimRunId, setLastSimRunId] = useState<string | null>(null);
   const [huntResult, setHuntResult] = useState<HuntOutcome | null>(null);
   const [recordedCves, setRecordedCves] = useState<ConfirmedCve[]>([]);
+  const [atkPage, setAtkPage] = useState<string>('campaign');
+  const [catFilter, setCatFilter] = useState<'all' | 'zero-day' | ScenarioCategory>('all');
+  const [scenarioSearch, setScenarioSearch] = useState('');
+
+  const filteredScenarios = useMemo(() => {
+    const q = scenarioSearch.trim().toLowerCase();
+    return SCENARIOS.filter((s) => {
+      if (catFilter === 'zero-day' && !s.zeroDayClass) return false;
+      if (catFilter !== 'all' && catFilter !== 'zero-day' && s.category !== catFilter) return false;
+      if (!q) return true;
+      return (
+        s.name.toLowerCase().includes(q) ||
+        s.cwe.toLowerCase().includes(q) ||
+        s.cvePrecedent.toLowerCase().includes(q) ||
+        s.arch.toLowerCase().includes(q)
+      );
+    });
+  }, [catFilter, scenarioSearch]);
 
   useEffect(() => {
     speedRef.current = speed;
@@ -581,15 +599,17 @@ export default function AttackRunner() {
 
   const attestedReady = signedIn === true && att.trim().length > 0;
   const progressRatio = progress ? Math.min(1, Math.max(0, progress.done / Math.max(1, progress.total))) : 0;
+  const zeroDayCount = SCENARIOS.filter((s) => s.zeroDayClass).length;
+  const criticalCount = SCENARIOS.filter((s) => s.severity === 'critical').length;
 
   return (
     <>
       <ProcessBanner
         moduleTag="ATTACK AUTOMATION & TERMINAL EMULATOR"
         title="Safe Multi-Vector Adversary Emulation & Report Bridge"
-        summary="Runs 10 self-contained attack scenarios against internal synthetic fixtures (zero external traffic) or org-attested QEMU digital twins, streaming deterministic fault telemetry and publishing findings + remediations to /reports."
+        summary={`Runs ${SCENARIOS.length} self-contained attack & zero-day exploit scenarios against internal synthetic fixtures (zero external traffic) or org-attested QEMU digital twins, streaming deterministic fault telemetry and publishing findings + remediations to /reports.`}
         engines={['Internal Fixtures', 'QEMU Twin', 'Differential Fuzz', 'NVD/CIRCL Verifier']}
-        inputsLabel="Selected scenarios (10 library fixtures), playback speed, and optional attested device/firmware"
+        inputsLabel={`Selected scenarios (${SCENARIOS.length} library fixtures · ${criticalCount} critical), playback speed, and optional attested device/firmware`}
         outputsLabel="Visual terminal fault trace, CWE/CVE precedents, and structured /reports dossier"
         steps={[
           { label: 'Safe Mode Selection', detail: 'Run Sandboxed Internal Fixture Mode anytime (no login needed) or bind an Attested Digital Twin.' },
@@ -601,12 +621,21 @@ export default function AttackRunner() {
 
       <MultiPageWorkspace
         label="Attack simulator workspace pages"
+        activePage={atkPage}
+        onPageChange={setAtkPage}
         pages={[
           {
             id: 'campaign',
             label: 'Attack Terminal',
-            badge: multiIds.length,
-            summary: '10-vector adversary queue, interactive sandbox/twin terminal, and post-campaign verdicts.',
+            category: 'Emulation',
+            tone: running ? 'amber' : 'cyan',
+            badge: `${multiIds.length}/${SCENARIOS.length}`,
+            summary: `${SCENARIOS.length}-vector adversary queue (with ${zeroDayCount} zero-day classes), interactive sandbox/twin terminal, and post-campaign verdicts.`,
+            kpis: [
+              { label: 'Critical', value: criticalCount, tone: 'rose' },
+              { label: 'Zero-Day', value: zeroDayCount, tone: 'amber' },
+              { label: 'Queued', value: multiIds.length, tone: 'cyan' },
+            ],
             render: () => (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: 16, alignItems: 'start' }}>
         <Card style={{ marginTop: 0 }}>
@@ -614,7 +643,7 @@ export default function AttackRunner() {
             <h2 style={{ margin: 0, fontSize: 12, letterSpacing: 1.5, color: '#67e8f9' }}>
               MULTI-ATTACK QUEUE ({multiIds.length}/{SCENARIOS.length})
             </h2>
-            <div style={{ display: 'flex', gap: 6 }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               <button type="button" className="sf-btn" style={{ padding: '4px 10px', fontSize: 11, minHeight: 28 }} onClick={() => setMultiIds(SCENARIOS.map((s) => s.id))}>
                 Select All
               </button>
@@ -626,16 +655,56 @@ export default function AttackRunner() {
               >
                 Critical Only
               </button>
+              <button
+                type="button"
+                className="sf-btn"
+                style={{ padding: '4px 10px', fontSize: 11, minHeight: 28, borderColor: 'rgba(251,191,36,0.4)', color: '#fde68a' }}
+                onClick={() => setMultiIds(SCENARIOS.filter((s) => s.zeroDayClass).map((s) => s.id))}
+              >
+                Zero-Day Vectors
+              </button>
             </div>
           </div>
+
+          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 8 }}>
+            {(
+              [
+                ['all', `All (${SCENARIOS.length})`],
+                ['zero-day', `Zero-Day (${zeroDayCount})`],
+                ['memory', 'Memory/Kernel'],
+                ['boot-ota', 'Boot/DMA/OTA'],
+                ['web-ipc', 'RPC/IPC'],
+                ['wireless-proto', 'Wireless/RF'],
+              ] as const
+            ).map(([cat, label]) => (
+              <button
+                key={cat}
+                type="button"
+                className={catFilter === cat ? 'sf-btn sf-btn-accent' : 'sf-btn'}
+                style={{ padding: '3px 8px', fontSize: 10.5, minHeight: 26 }}
+                onClick={() => setCatFilter(cat)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <input
+            type="search"
+            className="sf-input"
+            aria-label="Filter attack scenarios"
+            placeholder="Filter by exploit name, CWE, CVE, or arch…"
+            value={scenarioSearch}
+            onChange={(e) => setScenarioSearch(e.target.value)}
+            style={{ width: '100%', fontSize: 12, marginBottom: 9, padding: '6px 10px' }}
+          />
 
           <motion.div
             initial={reduced ? false : 'hidden'}
             animate="show"
             variants={{ hidden: {}, show: { transition: { staggerChildren: 0.03 } } }}
-            style={{ display: 'flex', flexDirection: 'column', gap: 7 }}
+            style={{ display: 'flex', flexDirection: 'column', gap: 7, maxHeight: 420, overflowY: 'auto', paddingRight: 4 }}
           >
-            {SCENARIOS.map((s) => {
+            {filteredScenarios.map((s) => {
               const checked = multiIds.includes(s.id);
               return (
                 <motion.div
@@ -957,6 +1026,8 @@ export default function AttackRunner() {
           {
             id: 'hunt',
             label: 'Zero-Day & CVE Check',
+            category: 'Verification',
+            tone: huntResult ? 'rose' : 'violet',
             badge: huntResult ? `${huntResult.candidates.length} hits` : allCves.length || undefined,
             summary: 'Attested zero-day kill-chain hunt results, taint paths, and online NVD/MITRE/CIRCL CVE verification.',
             render: () => (
@@ -995,8 +1066,63 @@ export default function AttackRunner() {
             ),
           },
           {
+            id: 'matrix',
+            label: 'Zero-Day Blast Matrix',
+            category: 'Catalog',
+            tone: 'amber',
+            badge: SCENARIOS.length,
+            summary: `Inspect all ${SCENARIOS.length} safe exploit & zero-day primitives (CWE, CVSS, target binary, and remediation) and launch any vector directly.`,
+            render: () => (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12 }}>
+                {SCENARIOS.map((sc) => (
+                  <div
+                    key={`matrix-${sc.id}`}
+                    className="sf-glass"
+                    onPointerMove={glassGlow}
+                    style={{
+                      borderRadius: 14,
+                      padding: 14,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 7,
+                      borderColor: sc.severity === 'critical' ? 'rgba(244,63,94,0.35)' : undefined,
+                    }}
+                  >
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <Badge tone={SEV[sc.severity]}>{sc.severity.toUpperCase()}</Badge>
+                      <Badge tone="cyan">CVSS {sc.cvss}</Badge>
+                      <Badge tone="violet">{sc.cwe}</Badge>
+                      {sc.zeroDayClass && <Badge tone="amber">0-DAY CLASS</Badge>}
+                    </div>
+                    <strong style={{ color: '#f8fafc', fontSize: 13.5 }}>{sc.name}</strong>
+                    <div style={{ fontSize: 11, color: '#67e8f9', fontFamily: 'monospace' }}>
+                      {sc.arch.toUpperCase()} · {sc.cvePrecedent} · {sc.fixtureTarget}
+                    </div>
+                    <p style={{ margin: 0, fontSize: 12, color: '#94a3b8', lineHeight: 1.45 }}>{sc.description}</p>
+                    <div style={{ marginTop: 'auto', display: 'flex', gap: 8, paddingTop: 6 }}>
+                      <button
+                        type="button"
+                        className="sf-btn sf-btn-accent"
+                        style={{ padding: '5px 11px', fontSize: 11.5 }}
+                        onClick={() => {
+                          setSel(sc);
+                          if (!multiIds.includes(sc.id)) setMultiIds((m) => [...m, sc.id]);
+                          setAtkPage('campaign');
+                        }}
+                      >
+                        Stage in Terminal →
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ),
+          },
+          {
             id: 'cli',
             label: 'Manual Attack CLI',
+            category: 'CLI',
+            tone: 'neutral',
             summary: 'Executable curl and payload snippets to reproduce each adversary simulation from a local shell.',
             render: () => <ManualCommandPanel compact moduleKey="attacks" />,
           },

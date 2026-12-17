@@ -19,8 +19,8 @@ const webAppDir = path.resolve(__dirname, '../app');
 
 const readAppFile = (rel) => fs.readFileSync(path.join(webAppDir, rel), 'utf8');
 
-test('SCENARIOS contains 10 comprehensive safe internal fixture scenarios', () => {
-  assert.equal(SCENARIOS.length, 10);
+test('SCENARIOS contains 18 comprehensive safe internal fixture scenarios including zero-day primitives', () => {
+  assert.equal(SCENARIOS.length, 18);
   const ids = SCENARIOS.map((s) => s.id);
   for (const requiredId of [
     'mirai-telnet',
@@ -33,9 +33,19 @@ test('SCENARIOS contains 10 comprehensive safe internal fixture scenarios', () =
     'jtag-debug-unlock',
     'cgi-path-traversal',
     'weak-prng-token-forge',
+    'heap-integer-overflow-rce',
+    'format-string-aslr-leak',
+    'deserialization-rce-gadget',
+    'toctou-flash-verify-race',
+    'secureboot-dma-pcie-bypass',
+    'bootloader-env-cmd-inject',
+    'kernel-ioctl-oob-write',
+    'wifi-krack-nonce-reuse',
   ]) {
     assert.ok(ids.includes(requiredId), `Missing scenario ${requiredId}`);
   }
+  const criticalCount = SCENARIOS.filter((s) => s.severity === 'critical').length;
+  assert.ok(criticalCount >= 12, `Expected >= 12 critical scenarios, found ${criticalCount}`);
 
   for (const sc of SCENARIOS) {
     assert.match(sc.cwe, /^CWE-\d+$/, `Invalid CWE on ${sc.id}`);
