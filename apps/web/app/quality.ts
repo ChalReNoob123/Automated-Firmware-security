@@ -151,6 +151,11 @@ export function detectQuality(): QualityProfile {
   const cssPx = Math.max(1, window.innerWidth) * Math.max(1, window.innerHeight);
   const physical = cssPx * dpr * dpr; // raster target in device pixels
   const software = /swiftshader|llvmpipe|software|basic render/i.test(gpuName());
+  if (software) {
+    const lowProfile = PROFILES.low;
+    cachedProfile = { key: cacheKey, profile: lowProfile };
+    return lowProfile;
+  }
 
   let score = 0;
   score += cores >= 12 ? 3 : cores >= 8 ? 2 : cores >= 6 ? 1 : 0;
@@ -158,7 +163,6 @@ export function detectQuality(): QualityProfile {
   score += dpr >= 1.75 ? 2 : dpr >= 1.25 ? 1 : 0;
   // 4K raster (8.3 Mpx) is the top band; 1440p-class (3.7 Mpx) the middle.
   score += physical >= 3840 * 2160 ? 2 : physical >= 2560 * 1440 ? 1 : 0;
-  if (software) score -= 3;
   if (small) score -= 1;
 
   const tier: QualityTier = score >= 6 ? 'ultra' : score >= 4 ? 'high' : score >= 2 ? 'standard' : 'low';

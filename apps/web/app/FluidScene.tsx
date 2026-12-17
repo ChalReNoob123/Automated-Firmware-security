@@ -165,7 +165,7 @@ export default function FluidScene({ opacity = 0.5 }: { opacity?: number }) {
 
     let raf = 0;
     let live = true;
-    let inView = true;
+    let inView = rect.height > 8 && rect.bottom > -160 && rect.top < window.innerHeight + 160;
     let lastPaint = 0;
     const loop = (t: number) => {
       raf = 0;

@@ -118,7 +118,7 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
     };
 
     const resize = () => {
-      const dpr = Math.min(quality.bakeDpr || 2.0, window.devicePixelRatio || 1);
+      const dpr = Math.min(1.5, quality.bakeDpr || 1.5, window.devicePixelRatio || 1);
       const w = Math.max(1, canvas.clientWidth);
       const h = Math.max(1, canvas.clientHeight);
       canvas.width = Math.round(w * dpr);
@@ -330,6 +330,7 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
     let alive = true;
     let inView = true;
     let lastDraw = 0;
+    let slowDrawBudget = false;
 
     const tick = (ms: number) => {
       raf = 0;
@@ -339,16 +340,24 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
       }
       if (lastDraw === 0) {
         lastDraw = ms;
+        const d0 = performance.now();
         draw(ms, 1);
+        slowDrawBudget = performance.now() - d0 > 12;
       } else {
         const elapsed = ms - lastDraw;
-        // Allow 0.5ms tolerance on high/ultra so 120Hz rAF jitter (~8.1ms) does not drop to 60Hz
-        const threshold = quality.tier === 'ultra' || quality.tier === 'high' ? 7.5 : minFrameIntervalMs;
+        // Allow 0.5ms tolerance on high/ultra unless draw itself takes >12ms (software raster), then yield at ~30Hz
+        const threshold = slowDrawBudget
+          ? 32.0
+          : quality.tier === 'ultra' || quality.tier === 'high'
+            ? 7.5
+            : minFrameIntervalMs;
         if (elapsed >= threshold) {
           const dtSec = Math.min(0.05, Math.max(0.001, elapsed / 1000));
           const dtFactor = dtSec * 60;
           lastDraw = ms;
+          const d0 = performance.now();
           draw(ms, dtFactor);
+          slowDrawBudget = performance.now() - d0 > 12;
         }
       }
       raf = requestAnimationFrame(tick);

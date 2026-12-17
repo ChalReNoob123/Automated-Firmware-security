@@ -30,8 +30,19 @@ function mulberry(seed: number) {
 type Variant = 'circuit' | 'holo' | 'fluid' | 'gridwave' | 'device';
 
 /* A trace recorded during the circuit bake so pulses can ride it later. */
-type TracePath = { pts: [number, number][]; violet: boolean; hot: boolean };
+type TracePath = { pts: [number, number][]; segs: number[]; total: number; violet: boolean; hot: boolean };
 type Pulse = { path: TracePath; sp: number; ph: number; rev: boolean };
+
+function buildTraceMetrics(pts: [number, number][]): { segs: number[]; total: number } {
+  let total = 0;
+  const segs: number[] = [];
+  for (let i = 1; i < pts.length; i++) {
+    const len = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]) || 1e-6;
+    segs.push(len);
+    total += len;
+  }
+  return { segs, total };
+}
 
 /* --- circuit: dark PCB topology — Manhattan traces, vias, glowing rails --- */
 function bakeCircuit(w: number, h: number): { art: HTMLCanvasElement; paths: TracePath[] } {
@@ -47,14 +58,14 @@ function bakeCircuit(w: number, h: number): { art: HTMLCanvasElement; paths: Tra
   bg.addColorStop(1, '#020617');
   g.fillStyle = bg;
   g.fillRect(0, 0, w, h);
-  // faint substrate grid
+  // Guard grid step >= 12px so tiny/initializing containers never enter a zero-step or multi-thousand line loop.
   g.strokeStyle = 'rgba(148,163,184,0.05)';
   g.lineWidth = 1;
-  const grid = Math.round(Math.min(w, h) / 34);
+  const grid = Math.max(12, Math.round(Math.min(w, h) / 34));
   for (let x = grid; x < w; x += grid) {
     g.beginPath();
     g.moveTo(x, 0);
-    g.lineTo(x, 0 + h);
+    g.lineTo(x, h);
     g.stroke();
   }
   for (let y = grid; y < h; y += grid) {
@@ -64,17 +75,13 @@ function bakeCircuit(w: number, h: number): { art: HTMLCanvasElement; paths: Tra
     g.stroke();
   }
 
-  // Manhattan traces — geometry recorded so the animator can send light down it
+  // Manhattan traces — layered translucent halo + crisp core (avoids expensive Skia shadowBlur Gaussian passes)
   const cyan = 'rgba(34,211,238,';
   const violet = 'rgba(168,85,247,';
   for (let i = 0; i < 90; i++) {
     const hot = rng() > 0.86;
     const isViolet = rng() > 0.6;
     const col = (isViolet ? violet : cyan) + (hot ? '0.85' : String(0.08 + rng() * 0.24)) + ')';
-    g.strokeStyle = col;
-    g.shadowColor = hot ? 'rgba(34,211,238,0.9)' : 'transparent';
-    g.shadowBlur = hot ? Math.min(26, Math.max(8, w / 90)) : 0;
-    g.lineWidth = hot ? 2.2 : 1.2;
     let x = Math.floor(rng() * w);
     let y = Math.floor(rng() * h);
     const pts: [number, number][] = [[x, y]];
@@ -86,28 +93,37 @@ function bakeCircuit(w: number, h: number): { art: HTMLCanvasElement; paths: Tra
       const len = grid * (2 + Math.floor(rng() * 7)) * (rng() > 0.5 ? 1 : -1);
       x = horiz ? Math.max(6, Math.min(w - 6, x + len)) : x;
       y = horiz ? y : Math.max(6, Math.min(h - 6, y + len));
-      // rounded elbow: little quad curve
       const px = x,
         py = y;
       g.lineTo(px, py);
-      // handle outward
       const bend = 12;
       const up = y > h / 2 ? -bend : bend;
       if (horiz) g.quadraticCurveTo(px + Math.sign(-len) * bend, py, x, y + up);
       else g.quadraticCurveTo(px, py + Math.sign(-len) * bend, x + (rng() > 0.5 ? bend : -bend), y);
       pts.push([x, y]);
     }
+    if (hot) {
+      g.strokeStyle = isViolet ? 'rgba(168,85,247,0.2)' : 'rgba(34,211,238,0.22)';
+      g.lineWidth = 6.5;
+      g.stroke();
+    }
+    g.strokeStyle = col;
+    g.lineWidth = hot ? 2.2 : 1.2;
     g.stroke();
-    paths.push({ pts, violet: isViolet, hot });
+    const { segs, total } = buildTraceMetrics(pts);
+    paths.push({ pts, segs, total, violet: isViolet, hot });
     // via dot at the end
     if (rng() > 0.35) {
+      if (hot) {
+        g.fillStyle = isViolet ? 'rgba(168,85,247,0.24)' : 'rgba(34,211,238,0.24)';
+        g.beginPath();
+        g.arc(x, y, 7, 0, Math.PI * 2);
+        g.fill();
+      }
       g.fillStyle = col;
-      g.shadowColor = 'rgba(34,211,238,0.7)';
-      g.shadowBlur = hot ? 18 : 6;
       g.beginPath();
       g.arc(x, y, hot ? 3.2 : 2, 0, Math.PI * 2);
       g.fill();
-      g.shadowBlur = 0;
     }
   }
   // chip blocks
@@ -139,15 +155,9 @@ function bakeCircuit(w: number, h: number): { art: HTMLCanvasElement; paths: Tra
   return { art: c, paths };
 }
 
-/* Position along a recorded trace at progress p∈[0,1] (arc-length walk). */
-function walkPath(pts: [number, number][], p: number): [number, number] {
-  let total = 0;
-  const segs: number[] = [];
-  for (let i = 1; i < pts.length; i++) {
-    const L = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]) || 1e-6;
-    segs.push(L);
-    total += L;
-  }
+/* Position along a precomputed recorded trace at progress p∈[0,1] (zero allocations). */
+function walkPath(trace: TracePath, p: number): [number, number] {
+  const { pts, segs, total } = trace;
   let target = p * total;
   for (let i = 0; i < segs.length; i++) {
     if (target <= segs[i]) {
@@ -206,8 +216,6 @@ function bakeHolo(w: number, h: number): HTMLCanvasElement {
 
   g.strokeStyle = 'rgba(34,211,238,0.4)';
   g.lineWidth = 1.1;
-  g.shadowColor = 'rgba(34,211,238,0.8)';
-  g.shadowBlur = 12;
   // longitude arcs
   for (let i = 0; i < 8; i++) {
     const squash = 0.14 + 0.86 * Math.abs(Math.cos((i / 8) * Math.PI));
@@ -497,16 +505,17 @@ export default function ArtPanel({
     if (!canvas || !box) return;
     reduced.current = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const q = detectQuality();
-    const dprCap = Math.min(2.0, q.bakeDpr);
+    const dprCap = Math.min(1.5, q.bakeDpr);
     const animates = variant === 'holo' || variant === 'circuit' || variant === 'gridwave' || variant === 'device';
 
     let queued = 0;
     const rebake = () => {
       cancelAnimationFrame(queued);
       queued = requestAnimationFrame(() => {
+        if (box.clientWidth < 16 || box.clientHeight < 16) return;
         const dpr = Math.min(dprCap, window.devicePixelRatio || 1);
-        const w = Math.max(1, Math.round(box.clientWidth * dpr));
-        const h = Math.max(1, Math.round(box.clientHeight * dpr));
+        const w = Math.max(16, Math.round(box.clientWidth * dpr));
+        const h = Math.max(16, Math.round(box.clientHeight * dpr));
         canvas.width = w;
         canvas.height = h;
         if (variant === 'circuit') {
@@ -546,9 +555,10 @@ export default function ArtPanel({
     ro.observe(box);
     rebake();
 
+    const initRect = box.getBoundingClientRect();
     let raf = 0;
     let live = true;
-    let inView = true;
+    let inView = initRect.height > 8 && initRect.bottom > -160 && initRect.top < window.innerHeight + 160;
     let io: IntersectionObserver | null = null;
     if (animates && !reduced.current) {
       const g2 = canvas.getContext('2d')!;
@@ -693,7 +703,7 @@ export default function ArtPanel({
               const p = q.rev ? 1 - prog : prog;
               for (let k = 0; k < 4; k++) {
                 const pp = Math.max(0, Math.min(1, p - k * 0.018));
-                const [x, y] = walkPath(q.path.pts, pp);
+                const [x, y] = walkPath(q.path, pp);
                 const a = (1 - k / 4) * (q.path.hot ? 0.92 : 0.52);
                 const rad = (q.path.hot ? 2.8 : 1.9) * dpr * (1 - k * 0.18);
                 if (k === 0) {
