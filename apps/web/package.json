@@ -1,5 +1,6 @@
 {
   "name": "@sentinelforge/web",
+  "description": "SentinelForge Next.js 16 App Router console — SSR-hydrated multi-page workspaces, 120Hz 3D canvas & WebGL hardware twins, 4K transitions, editorial typography, and dynamic runtime orchestrator.",
   "version": "0.1.0",
   "private": true,
   "scripts": {

@@ -274,4 +274,16 @@ test('MultiPageWorkspace partitions dense workspaces into URL-synced accessible 
 
   assert.match(readAppFile('reports/Reports.tsx'), /printAll/);
   assert.match(readAppFile('lab/AndroidLab.tsx'), /defaultLayout="sidebar"/);
+
+  const dynClient = readAppFile('lib/dynamicRuntime.ts');
+  assert.match(dynClient, /fetchDynamicAttackCatalog/);
+  assert.match(dynClient, /runDynamicAttackBatch/);
+  assert.match(readAppFile('attacks/AttackRunner.tsx'), /executeDynamicEngineBatch/);
+  assert.match(css, /--sf-text-primary/);
+  assert.match(css, /\.sf-prose/);
+
+  const rootReadme = fs.readFileSync(path.resolve(webRoot, '..', '..', 'README.md'), 'utf8');
+  assert.match(rootReadme, /dynamicAttackEngine\.ts/);
+  assert.match(rootReadme, /30 Zero-Day Vectors|30/);
+  assert.doesNotMatch(rootReadme, /Spatial XR Blocks \(\/xr\)/);
 });

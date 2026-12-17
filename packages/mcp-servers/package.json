@@ -1,5 +1,6 @@
 {
   "name": "@sentinelforge/mcp-servers",
+  "description": "SentinelForge Model Context Protocol (MCP) server tools, EPSS scoring bridge, and dynamic firmware analysis adapters.",
   "version": "0.1.0",
   "private": true,
   "type": "module",

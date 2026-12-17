@@ -8,6 +8,7 @@ import ManualCommandPanel from '../components/ManualCommandPanel';
 import MultiPageWorkspace from '../components/MultiPageWorkspace';
 import { AttestField, SessionChip } from '../components/Gate';
 import { apiFetch, getAccess } from '../lib/auth';
+import { fetchDynamicAttackCatalog, runDynamicAttackBatch, type DynamicCatalogVector } from '../lib/dynamicRuntime';
 import { recordSimRun, type SimCvePrecedent, type SimExecutionMode, type SimScenarioOutcome } from '../lib/simSessionStore';
 import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { sfxComplete, sfxDeny, sfxSelect } from '../audio/sfx';
@@ -100,6 +101,7 @@ export default function AttackRunner() {
   const [lastSimRunId, setLastSimRunId] = useState<string | null>(null);
   const [huntResult, setHuntResult] = useState<HuntOutcome | null>(null);
   const [recordedCves, setRecordedCves] = useState<ConfirmedCve[]>([]);
+  const [dynamicVectors, setDynamicVectors] = useState<DynamicCatalogVector[]>([]);
   const [atkPage, setAtkPage] = useState<string>('campaign');
   const [catFilter, setCatFilter] = useState<'all' | 'zero-day' | ScenarioCategory>('all');
   const [scenarioSearch, setScenarioSearch] = useState('');
@@ -165,6 +167,8 @@ export default function AttackRunner() {
         setDeviceId(pickedDev);
         const matchedFw = fList.find((f) => f.deviceId === pickedDev)?.id ?? fList[0]?.id ?? '';
         setFirmwareId(matchedFw);
+        const dyn = await fetchDynamicAttackCatalog({ deviceId: pickedDev || undefined, firmwareId: matchedFw || undefined });
+        if (aliveRef.current && dyn?.vectors) setDynamicVectors(dyn.vectors);
       } catch {
         /* empty org still executes sandboxed scenario fixtures */
       }
@@ -581,6 +585,83 @@ export default function AttackRunner() {
     }
   };
 
+  const executeDynamicEngineBatch = async () => {
+    cancelRunRef.current = false;
+    setRunning(true);
+    setVerdict(null);
+    setProgress({ done: 0, total: Math.max(1, dynamicVectors.length), current: 'Synthesizing & executing dynamic backend worker checks…' });
+    sfxSelect();
+    triggerHaptic('select');
+    append('sys', `$ sentinelforge-dynamic-worker --device "${deviceId || 'org-inventory'}" --firmware "${firmwareId || 'auto'}"`);
+    try {
+      const outcome = await runDynamicAttackBatch({
+        ...(deviceId ? { deviceId } : {}),
+        ...(firmwareId ? { firmwareId } : {}),
+        vectorIds: dynamicVectors.slice(0, 4).map((v) => v.id),
+      });
+      if (!aliveRef.current) return;
+      const summaryLog: string[] = [];
+      const collectedCves: ConfirmedCve[] = [];
+      const outcomes: SimScenarioOutcome[] = [];
+      for (const r of outcome.results) {
+        append('sys', `\n══ [DYNAMIC WORKER] ${r.name} (${r.cwe} · CVSS ${r.cvss}) ══`);
+        for (const step of r.empiricalSteps) {
+          append(r.verdict === 'guarded' ? 'ok' : 'hit', `  ${step}`);
+          summaryLog.push(step);
+        }
+        for (const cv of r.cveVerification) collectedCves.push(cv);
+        outcomes.push({
+          id: r.vectorId,
+          name: r.name,
+          severity: r.severity,
+          arch: 'arm',
+          cwe: r.cwe,
+          cvePrecedent: r.cvePrecedent,
+          cvss: r.cvss,
+          fixtureTarget: 'internal://dynamic-worker/attested',
+          verdict: `${r.verdict.toUpperCase()} — ${r.empiricalSteps[r.empiricalSteps.length - 1] ?? ''}`,
+          stepsExecuted: r.empiricalSteps,
+          remediationSteps: r.remediation,
+        });
+      }
+      const deduped = collectedCves.filter((c, i, arr) => arr.findIndex((x) => x.cveId === c.cveId) === i);
+      const stored = recordSimRun({
+        mode: 'attested-twin',
+        targetLabel: devices.find((d) => d.id === deviceId)?.name ?? 'dynamic-backend-inventory',
+        deviceId: deviceId || null,
+        firmwareId: firmwareId || null,
+        sessionId: outcome.runId,
+        severity: outcome.summary.maxCvss >= 9.0 ? 'critical' : 'high',
+        verdict: `DYNAMIC EXECUTION: ${outcome.summary.vulnerableCount}/${outcome.summary.totalExecuted} target-tailored vector(s) triggered anomalies.`,
+        scenarios: outcomes,
+        cves: deduped.map((c) => ({
+          cveId: c.cveId,
+          cwe: c.cwe,
+          cvss: c.cvss ?? 7.5,
+          matchKind: c.matchKind,
+          confirmedZeroDay: c.confirmedZeroDay,
+        })),
+        terminalSummary: summaryLog,
+      });
+      setLastSimRunId(stored.id);
+      setRecordedCves(deduped);
+      setProgress({ done: outcome.results.length, total: Math.max(1, outcome.results.length), current: 'Dynamic execution complete' });
+      setVerdictTone(outcome.summary.vulnerableCount > 0 ? 'vulnerable' : 'ok');
+      setVerdict(`DYNAMIC WORKER BATCH (${outcome.runId}) — ${outcome.summary.vulnerableCount}/${outcome.summary.totalExecuted} vulnerable · Max CVSS ${outcome.summary.maxCvss}`);
+      sfxComplete();
+      triggerHaptic('success');
+    } catch (e) {
+      if (!aliveRef.current) return;
+      sfxDeny();
+      triggerHaptic('alert');
+      append('err', `✖ DYNAMIC RUN FAILED: ${(e as Error).message}`);
+      setVerdictTone('blocked');
+      setVerdict('DYNAMIC RUN BLOCKED — ' + (e as Error).message);
+    } finally {
+      if (aliveRef.current) setRunning(false);
+    }
+  };
+
   const toggleMulti = (id: string) => {
     setMultiIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
@@ -851,7 +932,29 @@ export default function AttackRunner() {
             <a className="sf-btn" href={deviceId ? `/reports?deviceId=${encodeURIComponent(deviceId)}` : '/reports'}>
               View Reports →
             </a>
+            {signedIn === true && (
+              <button
+                type="button"
+                className="sf-btn"
+                style={{ borderColor: 'rgba(168,85,247,0.45)', color: '#e9d5ff' }}
+                onClick={() => void executeDynamicEngineBatch()}
+                disabled={running}
+                title="Synthesize and execute live backend attack checks from registered devices and firmware"
+              >
+                ⚙ Run Dynamic Worker ({Math.max(1, Math.min(4, dynamicVectors.length))})
+              </button>
+            )}
           </div>
+          {dynamicVectors.length > 0 && (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10, alignItems: 'center' }}>
+              <Badge tone="violet">DYNAMIC TARGET ENGINE ({dynamicVectors.length})</Badge>
+              {dynamicVectors.slice(0, 3).map((dv) => (
+                <span key={dv.id} className="sf-mp-kpi" title={dv.rationale}>
+                  {dv.cwe} · {dv.name.slice(0, 34)}
+                </span>
+              ))}
+            </div>
+          )}
 
           {/* Terminal Playback Controls */}
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>

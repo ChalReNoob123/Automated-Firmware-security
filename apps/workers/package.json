@@ -1,5 +1,6 @@
 {
   "name": "@sentinelforge/workers",
+  "description": "SentinelForge firmware analysis workers — ELF/entropy, unpack, zero-day heuristics, taint & symbolic constraint checks, crypto/kernel/RoT audits, fuzzing, and QEMU twin execution.",
   "version": "0.1.0",
   "private": true,
   "type": "module",

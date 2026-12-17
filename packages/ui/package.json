@@ -1,5 +1,6 @@
 {
   "name": "@sentinelforge/ui",
+  "description": "Shared SentinelForge obsidian UI tokens and accessible React primitives.",
   "version": "0.1.0",
   "private": true,
   "type": "module",

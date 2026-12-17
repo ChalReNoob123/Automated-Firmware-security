@@ -48,6 +48,7 @@ import {
 import { verifyCveBatch, verifyCveOnline } from '../intel.js';
 import { getLoadBalancerStatus } from '../services/loadBalancer.js';
 import { getSelfScanStatus } from '../services/selfScanner.js';
+import { buildDynamicAttackCatalog, executeDynamicAttackRun } from '../services/dynamicAttackEngine.js';
 
 const router = Router();
 
@@ -991,6 +992,57 @@ router.get('/security-posture', requireAuth, async (_req, res) => {
     siemChainIntact: chain.intact,
     siemChecked: chain.checked,
   });
+});
+
+// ── Dynamic Target-Tailored Attack Synthesis & Execution Engine ──
+router.get('/attacks/dynamic-catalog', requireAuth, requirePerm('read:devices'), async (req, res) => {
+  const u = userOf(req);
+  const deviceId = typeof req.query.deviceId === 'string' && req.query.deviceId.trim() ? req.query.deviceId.trim() : undefined;
+  const firmwareId = typeof req.query.firmwareId === 'string' && req.query.firmwareId.trim() ? req.query.firmwareId.trim() : undefined;
+  const catalog = await buildDynamicAttackCatalog(u.org, { deviceId, firmwareId });
+  res.json(catalog);
+});
+
+const dynamicAttackSchema = z.object({
+  deviceId: z.string().max(128).optional(),
+  firmwareId: z.string().max(128).optional(),
+  vectorIds: z.array(z.string().min(1).max(128)).max(12).optional(),
+  openPorts: z.array(z.number().int().min(1).max(65535)).max(32).optional(),
+  tlsVersion: z.string().max(32).optional(),
+  secureBootEnabled: z.boolean().optional(),
+  protocol: z.enum(['mqtt', 'ble', 'modbus']).optional(),
+});
+
+router.post('/attacks/dynamic-run', requireAuth, requirePerm('scan:run'), async (req, res) => {
+  const parsed = dynamicAttackSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid dynamic attack run payload' });
+  }
+  const u = userOf(req);
+  const outcome = await executeDynamicAttackRun(u.org, parsed.data);
+  if (parsed.data.deviceId) {
+    await recordDeviceTestEvent({
+      orgId: u.org,
+      deviceId: parsed.data.deviceId,
+      firmwareId: parsed.data.firmwareId ?? null,
+      sessionId: null,
+      kind: 'attack-sim',
+      name: `Dynamic Worker Attack Batch (${outcome.summary.totalExecuted} vector(s))`,
+      verdict: outcome.summary.vulnerableCount > 0 ? 'Vulnerabilities Confirmed Dynamically' : 'Guarded',
+      severity: outcome.summary.maxCvss >= 9.0 ? 'critical' : 'high',
+      cvss: outcome.summary.maxCvss || 8.0,
+      steps: outcome.results.flatMap((r) => r.empiricalSteps).slice(0, 20),
+      cvesConfirmed: outcome.results.flatMap((r) => r.cveVerification),
+      metrics: { runId: outcome.runId, totalExecuted: outcome.summary.totalExecuted, vulnerableCount: outcome.summary.vulnerableCount },
+    }).catch(() => undefined);
+  }
+  await audit('dynamic_attack_run_executed', {
+    userId: u.sub,
+    orgId: u.org,
+    ip: req.ip,
+    targetId: outcome.runId,
+  }).catch(() => undefined);
+  res.json(outcome);
 });
 
 export default router;
