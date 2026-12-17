@@ -1,5 +1,6 @@
 {
   "name": "@sentinelforge/db",
+  "description": "SentinelForge PostgreSQL 16 schema, idempotent migrations, and hash-chained SIEM ledger definitions.",
   "version": "0.1.0",
   "private": true,
   "type": "module",

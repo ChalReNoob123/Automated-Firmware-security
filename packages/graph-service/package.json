@@ -1,5 +1,6 @@
 {
   "name": "@sentinelforge/graph-service",
+  "description": "SentinelForge attack-graph builder, force-directed layout solver, and shortest-path exploit chain engine.",
   "version": "0.1.0",
   "private": true,
   "type": "module",
