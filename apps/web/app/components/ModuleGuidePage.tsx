@@ -41,14 +41,16 @@ export default function ModuleGuidePage({ moduleKey }: { moduleKey: keyof typeof
   return (
     <main className="sf-page" style={{ maxWidth: 1180 }}>
       <PageHeader eyebrow={`SENTINELFORGE v3 · ${guide.moduleTag}`} title={guide.title} sub={guide.headline} />
-      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 16 }}>
-        <a href={guide.primaryHref} className="sf-btn sf-btn-accent">
-          {guide.primaryLabel} →
-        </a>
-        <a href="/" className="sf-btn">
-          Forge Overview
-        </a>
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 16 }}>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+          <a href={guide.primaryHref} className="sf-btn sf-btn-accent">
+            {guide.primaryLabel} →
+          </a>
+          <a href="/" className="sf-btn">
+            Forge Overview
+          </a>
+        </div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} aria-label="Switch module guide">
           {MODULE_GUIDE_LIST.map((m) => (
             <a
               key={m.slug}

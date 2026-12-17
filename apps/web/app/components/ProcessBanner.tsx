@@ -37,44 +37,54 @@ export default function ProcessBanner({
       aria-label={`${moduleTag} process overview`}
       style={{
         borderRadius: 16,
-        padding: '13px 16px',
-        marginBottom: 16,
-        borderColor: 'rgba(56, 189, 248, 0.22)',
+        padding: '16px 20px',
+        marginBottom: 18,
+        borderColor: 'rgba(56, 189, 248, 0.24)',
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <Badge tone="cyan">{moduleTag}</Badge>
-        <strong style={{ color: '#f8fafc', fontSize: 13.5 }}>{title}</strong>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginLeft: 'auto', alignItems: 'center' }}>
+      <div className="sf-process-head">
+        <div className="sf-process-head-left">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <Badge tone="cyan">{moduleTag}</Badge>
+            <span className="sf-process-stage-count">{steps.length}-STAGE WORKFLOW</span>
+          </div>
+          <h2 className="sf-process-title">{title}</h2>
+        </div>
+        <button
+          type="button"
+          className="sf-btn sf-process-toggle"
+          aria-expanded={expanded}
+          aria-controls={detailsId}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          {expanded ? 'Hide Process Details −' : 'Process & Engine Pipeline +'}
+        </button>
+      </div>
+
+      <p className="sf-process-summary">{summary}</p>
+
+      {engines.length > 0 && (
+        <div className="sf-process-engines" aria-label="Active analysis engines">
+          <span className="sf-process-engines-label">ENGINES</span>
           {engines.slice(0, 4).map((e) => (
             <Badge key={e} tone="violet">{e}</Badge>
           ))}
-          <button
-            type="button"
-            className="sf-btn"
-            aria-expanded={expanded}
-            aria-controls={detailsId}
-            style={{ padding: '5px 11px', fontSize: 11.5, minHeight: 30 }}
-            onClick={() => setExpanded((v) => !v)}
-          >
-            {expanded ? 'Hide Process Details −' : 'Process & Engine Pipeline +'}
-          </button>
         </div>
-      </div>
-
-      <p style={{ margin: '7px 0 0', fontSize: 12.5, color: '#cbd5e1', lineHeight: 1.55 }}>{summary}</p>
+      )}
 
       {(inputsLabel || outputsLabel) && (
         <div className="sf-process-io">
           {inputsLabel && (
-            <span className="sf-process-io-chip">
-              <strong style={{ color: '#67e8f9' }}>INPUTS:</strong> {inputsLabel}
-            </span>
+            <div className="sf-process-io-chip">
+              <span className="sf-process-io-key" style={{ color: '#67e8f9' }}>INPUTS</span>
+              <span>{inputsLabel}</span>
+            </div>
           )}
           {outputsLabel && (
-            <span className="sf-process-io-chip">
-              <strong style={{ color: '#d8b4fe' }}>OUTPUTS:</strong> {outputsLabel}
-            </span>
+            <div className="sf-process-io-chip">
+              <span className="sf-process-io-key" style={{ color: '#d8b4fe' }}>OUTPUTS</span>
+              <span>{outputsLabel}</span>
+            </div>
           )}
         </div>
       )}
