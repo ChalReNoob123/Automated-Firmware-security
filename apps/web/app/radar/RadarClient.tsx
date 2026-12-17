@@ -223,7 +223,7 @@ export default function RadarClient() {
                     <h2 style={{ margin: 0 }}>Live N-day CVE Radar</h2>
                     <Badge tone="violet">NVD 2.0 LIVE</Badge>
                   </div>
-                  <p style={{ color: '#94a3b8', fontSize: 13.5, margin: '0 0 12px' }}>
+                  <p style={{ color: '#cbd5e1', fontSize: 14, lineHeight: 1.65, margin: '0 0 12px' }}>
                     Query the live NVD 2.0 API and match fresh advisories against your real firmware SBOM component without demo fixtures.
                   </p>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12, alignItems: 'center' }}>
@@ -271,7 +271,7 @@ export default function RadarClient() {
                       <h2 style={{ margin: 0 }}>Fake Patch &amp; Backdoor Verification</h2>
                       <Badge tone="cyan">BINARY DIFF + BACKDOOR GUARD</Badge>
                     </div>
-                    <p style={{ color: '#94a3b8', fontSize: 13.5, margin: '0 0 12px' }}>
+                    <p style={{ color: '#cbd5e1', fontSize: 14, lineHeight: 1.65, margin: '0 0 12px' }}>
                       Upload the prior and patched firmware images to prove the target sink was eliminated and no backdoor sinks, secrets, or debug ports were injected.
                     </p>
                     <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12, alignItems: 'center' }}>
@@ -311,7 +311,7 @@ export default function RadarClient() {
                       <h2 style={{ margin: 0 }}>Signed &amp; Encrypted Update Protocol</h2>
                       <Badge tone="green">ED25519 + ANTI-ROLLBACK</Badge>
                     </div>
-                    <p style={{ color: '#94a3b8', fontSize: 13.5, margin: '0 0 12px' }}>
+                    <p style={{ color: '#cbd5e1', fontSize: 14, lineHeight: 1.65, margin: '0 0 12px' }}>
                       Verify an OTA firmware update package against its Ed25519 signature, SHA-256 manifest digest, monotonic rollback counter, and backdoor scanner before segment rollout.
                     </p>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, marginBottom: 12 }}>

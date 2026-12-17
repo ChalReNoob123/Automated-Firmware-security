@@ -68,7 +68,7 @@ export default function Footer() {
               </span>
               <span className="sf-footer-pill">Zero-Trust RBAC</span>
               <span className="sf-footer-pill">SHA-256 SIEM</span>
-              <span className="sf-footer-pill">30 Zero-Day Vectors</span>
+              <span className="sf-footer-pill">36 Zero-Day Vectors</span>
             </div>
           </div>
 
@@ -104,7 +104,7 @@ export default function Footer() {
         </div>
 
         <div className="sf-footer-metrics" aria-label="Platform capabilities overview">
-          <span>30 Adversary Scenarios</span>
+          <span>36 Adversary Scenarios</span>
           <span>13 Multi-Page Workspaces</span>
           <span>120Hz 3D Twin Optics</span>
           <span>4K UHD Route Transitions</span>

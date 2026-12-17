@@ -724,9 +724,9 @@ export default function CopilotPanel() {
             summary: 'Interactive natural-language security operator console with step execution traces and Markdown export.',
             render: () => (
               <motion.section initial={false} animate={{ opacity: 1 }} className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 20, padding: 22 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
                   <h2 style={{ margin: 0, fontSize: 12, letterSpacing: 2, color: '#7dd3fc', fontFamily: 'monospace' }}>MCP AGENT CONSOLE</h2>
-                  <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+                  <div style={{ display: 'flex', gap: 8 }}>
                     <button type="button" className="sf-btn" style={{ fontSize: 12, padding: '6px 12px' }} onClick={exportMarkdown} disabled={msgs.length <= 1}>
                       Export .md
                     </button>

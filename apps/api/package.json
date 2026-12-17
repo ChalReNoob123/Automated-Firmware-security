@@ -1,6 +1,6 @@
 {
   "name": "@sentinelforge/api",
-  "description": "SentinelForge Express 5 & WebSocket security API — multi-tenant PostgreSQL RBAC, dynamic attack synthesis engine, 24/7 self-scanner, load balancer, SIEM hash-chain, and CVE intelligence.",
+  "description": "SentinelForge Express 5 & WebSocket security API — multi-tenant PostgreSQL RBAC, dynamic attack synthesis & posture advisor engines, 24/7 self-scanner, load balancer, SIEM hash-chain, and CVE intelligence.",
   "version": "0.1.0",
   "private": true,
   "type": "module",

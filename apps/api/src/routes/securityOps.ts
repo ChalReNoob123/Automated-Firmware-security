@@ -49,6 +49,7 @@ import { verifyCveBatch, verifyCveOnline } from '../intel.js';
 import { getLoadBalancerStatus } from '../services/loadBalancer.js';
 import { getSelfScanStatus } from '../services/selfScanner.js';
 import { buildDynamicAttackCatalog, executeDynamicAttackRun } from '../services/dynamicAttackEngine.js';
+import { computeDynamicPosture } from '../services/dynamicPostureEngine.js';
 
 const router = Router();
 
@@ -1001,6 +1002,12 @@ router.get('/attacks/dynamic-catalog', requireAuth, requirePerm('read:devices'),
   const firmwareId = typeof req.query.firmwareId === 'string' && req.query.firmwareId.trim() ? req.query.firmwareId.trim() : undefined;
   const catalog = await buildDynamicAttackCatalog(u.org, { deviceId, firmwareId });
   res.json(catalog);
+});
+
+router.get('/posture/live-recommendations', requireAuth, async (req, res) => {
+  const u = userOf(req);
+  const snapshot = await computeDynamicPosture(u.org);
+  res.json(snapshot);
 });
 
 const dynamicAttackSchema = z.object({

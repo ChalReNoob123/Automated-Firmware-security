@@ -308,6 +308,16 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
           ctx.lineTo(verts[e1][0], verts[e1][1]);
         }
         ctx.stroke();
+
+        // Gyroscopic dual orbital frame flanking the isometric polyhedron
+        ctx.strokeStyle = `${cfg.c1}2b`;
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.ellipse(ox, oy, cubeR * 1.85, cubeR * 0.62, t * 0.18 + (px - 0.5) * 0.4, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.ellipse(ox, oy, cubeR * 1.55, cubeR * 0.48, -t * 0.24 - (py - 0.5) * 0.4, 0, Math.PI * 2);
+        ctx.stroke();
       }
     };
 
