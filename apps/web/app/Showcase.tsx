@@ -56,11 +56,10 @@ export default function Showcase() {
         {/* capability index — Lusion-style numbered rows */}
         <motion.div initial={false} whileInView="show" viewport={{ once: true, margin: '-80px' }} transition={{ staggerChildren: 0.06 }} style={{ position: 'relative' }}>
           <GhostNum n="01" />
-          <motion.p variants={rise} style={{ color: '#22d3ee', letterSpacing: 5, fontSize: 12 }}>01 · THE PLATFORM</motion.p>
-          <MaskWords text="Bold firmware, brought to light." style={{ fontSize: 'clamp(30px, 4.6vw, 54px)', margin: '8px 0 10px', letterSpacing: -1.5 }} />
-          <motion.p variants={rise} style={{ color: '#94a3b8', maxWidth: 640, lineHeight: 1.6, marginBottom: 26 }}>
-            Eleven modules run as one continuous loop — acquisition to attested verdict. Hover a row to see what it
-            proves.
+          <motion.p variants={rise} style={{ color: '#22d3ee', letterSpacing: 4.5, fontSize: 12, fontWeight: 600 }}>01 · ARCHITECTURE</motion.p>
+          <MaskWords text="Deterministic verification across every layer." style={{ fontSize: 'clamp(28px, 4.4vw, 50px)', margin: '8px 0 10px', letterSpacing: -1.4 }} />
+          <motion.p variants={rise} style={{ color: '#cbd5e1', maxWidth: 660, lineHeight: 1.65, marginBottom: 26 }}>
+            Each module captures reproducible artifacts—from encrypted firmware intake and host PnP telemetry to QEMU crash snapshots and signed compliance dossiers. Select any row to open its workbench or manual CLI runbook.
           </motion.p>
           <CapabilityIndex />
         </motion.div>
@@ -69,32 +68,31 @@ export default function Showcase() {
         <Reveal>
           <div style={{ marginTop: 72, position: 'relative' }}>
             <GhostNum n="02" />
-            <p style={{ color: '#22d3ee', letterSpacing: 5, fontSize: 12 }}>02 · 3D VIDEO VISUAL SYSTEM</p>
-            <MaskWords text="3D architecture, alive in real time." style={{ fontSize: 'clamp(28px, 4vw, 44px)', margin: '8px 0 10px', letterSpacing: -1 }} />
-            <p style={{ color: '#94a3b8', maxWidth: 680, lineHeight: 1.6 }}>
-              Every visual twin runs as an interactive 3D mathematical projection at 4K-class native resolution —
-              extruded silicon blocks, orbital gyroscopes, and volumetric attack-surface horizons rendered live.
+            <p style={{ color: '#22d3ee', letterSpacing: 4.5, fontSize: 12, fontWeight: 600 }}>02 · SPATIAL TELEMETRY</p>
+            <MaskWords text="Hardware &amp; silicon surface maps." style={{ fontSize: 'clamp(26px, 3.8vw, 42px)', margin: '8px 0 10px', letterSpacing: -1 }} />
+            <p style={{ color: '#cbd5e1', maxWidth: 680, lineHeight: 1.65 }}>
+              Procedural 3D canvas projections visualize PCB trace buses, isolated kernel boundaries, and attack-surface entropy horizons without blocking main-thread UI frames.
             </p>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16, marginTop: 26 }}>
               <Tilt max={6} className="sf-cinematic-3d">
                 <ArtPanel variant="circuit" height={320}>
-                  <div className="sf-caption-eyebrow">3D PCB MACRO VIDEO</div>
-                  <div className="sf-caption-title">Extruded silicon topology &amp; bus traces</div>
-                  <div className="sf-caption-sub">3D elevated microchip packages with real-time packet streams over seeded copper rails.</div>
+                  <div className="sf-caption-eyebrow">BUS &amp; SILICON TOPOLOGY</div>
+                  <div className="sf-caption-title">SPI, UART &amp; JTAG Signal Rails</div>
+                  <div className="sf-caption-sub">Maps hardware debug interfaces and flash buses targeted during attestation and binwalk carving.</div>
                 </ArtPanel>
               </Tilt>
               <Tilt max={6} className="sf-cinematic-3d">
                 <ArtPanel variant="holo" height={320}>
-                  <div className="sf-caption-eyebrow">3D GYROSCOPIC TWIN</div>
-                  <div className="sf-caption-title">Spatial kernel, live volumetric sweep</div>
-                  <div className="sf-caption-sub">True 3D rotated octahedral core, gimbal rings, and depth-sorted orbital telemetry.</div>
+                  <div className="sf-caption-eyebrow">EXECUTION BOUNDARY</div>
+                  <div className="sf-caption-title">Isolated Twin Core &amp; Memory Guard</div>
+                  <div className="sf-caption-sub">Represents sandboxed QEMU memory segmentation across ARM, MIPS, and RISC-V images.</div>
                 </ArtPanel>
               </Tilt>
               <Tilt max={6} className="sf-cinematic-3d">
                 <ArtPanel variant="gridwave" height={320} kenburns={false}>
-                  <div className="sf-caption-eyebrow">3D TERRAIN HORIZON</div>
-                  <div className="sf-caption-title">Undulating depth matrix, zero frame stalls</div>
-                  <div className="sf-caption-sub">Perspective sinusoidal scan ridges marching toward the operator camera in real time.</div>
+                  <div className="sf-caption-eyebrow">ENTROPY HORIZON</div>
+                  <div className="sf-caption-title">Packed Section &amp; Key Density Field</div>
+                  <div className="sf-caption-sub">Continuous Shannon entropy surface highlighting compressed blobs and obfuscated payloads.</div>
                 </ArtPanel>
               </Tilt>
             </div>
@@ -105,11 +103,10 @@ export default function Showcase() {
         <Reveal>
           <div style={{ marginTop: 72, position: 'relative' }}>
             <GhostNum n="03" />
-            <p style={{ color: '#22d3ee', letterSpacing: 5, fontSize: 12 }}>03 · 3D HARDWARE AUTO-TOUR &amp; FIELD REEL</p>
-            <MaskWords text="Hardware on the wall, in motion." style={{ fontSize: 'clamp(28px, 4vw, 44px)', margin: '8px 0 10px', letterSpacing: -1 }} />
-            <p style={{ color: '#94a3b8', maxWidth: 700, lineHeight: 1.6 }}>
-              Autonomous 4K auto-tour across real hardware plates paired with volumetric 3D digital twins and optical
-              transitions — calibrated purely for ambient clarity.
+            <p style={{ color: '#22d3ee', letterSpacing: 4.5, fontSize: 12, fontWeight: 600 }}>03 · HARDWARE BENCH TOUR</p>
+            <MaskWords text="Hardware bench &amp; RF probe rigs." style={{ fontSize: 'clamp(26px, 3.8vw, 42px)', margin: '8px 0 10px', letterSpacing: -1 }} />
+            <p style={{ color: '#cbd5e1', maxWidth: 700, lineHeight: 1.65 }}>
+              Interactive hardware tour covering embedded gateway PCBs, boot-ROM extraction dies, SDR wireless harnesses, and FIDO2/UEFI verification benches.
             </p>
             <div style={{ marginTop: 22 }}>
               <Interactive3DModelStage />
@@ -147,13 +144,15 @@ export default function Showcase() {
           style={{ marginTop: 56, borderRadius: 20, padding: 28, display: 'flex', gap: 20, alignItems: 'center', flexWrap: 'wrap' }}
         >
           <div style={{ flex: '1 1 280px' }}>
-            <div style={{ fontSize: 20, fontWeight: 800 }}>Analysts drown in fuzzer output. Ours don&apos;t.</div>
-            <div style={{ color: '#94a3b8', marginTop: 6, fontSize: 14, lineHeight: 1.6 }}>
-              A finding is <b style={{ color: '#6ee7b7' }}>Confirmed</b> only when two independent engines corroborate it.
-              Everything else waits in triage — with its reasoning attached.
+            <div style={{ fontSize: 20, fontWeight: 800 }}>Multi-engine corroboration cuts false positives before triage.</div>
+            <p style={{ color: '#cbd5e1', fontSize: 14, lineHeight: 1.65, margin: '8px 0 0' }}>
+              A finding is <b style={{ color: '#6ee7b7' }}>Confirmed</b> only when independent static, symbolic, or twin engines corroborate it. Single-signal heuristics remain in triage with full process trace evidence and manual CLI commands attached.
+            </p>
+            <div style={{ marginTop: 14 }}>
+              <a href="/attacks/playbooks" className="sf-btn sf-btn-accent">Open Playbooks &amp; Manual CLI →</a>
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 10 }}>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             {([['Confirmed', '#6ee7b7'], ['Likely', '#fcd34d'], ['Unconfirmed', '#94a3b8']] as const).map(([label, color]) => (
               <span key={label} style={{ border: `1px solid ${color}55`, background: `${color}14`, color, borderRadius: 999, padding: '8px 16px', fontSize: 13, fontWeight: 700 }}>
                 {label}
@@ -165,7 +164,7 @@ export default function Showcase() {
         {/* CTA */}
         <motion.div initial={false} whileInView="show" viewport={{ once: true }} variants={rise} style={{ textAlign: 'center', margin: '72px 0 40px' }}>
           <div className="sf-gradient-text" style={{ fontSize: 'clamp(26px, 3.6vw, 40px)', fontWeight: 800, letterSpacing: -1 }}>
-            React before attackers do.
+            Launch a verification workbench.
           </div>
           <div style={{ display: 'flex', gap: 14, justifyContent: 'center', marginTop: 22, flexWrap: 'wrap' }}>
             <a className="sf-btn-primary" href="/intake">Ingest firmware</a>

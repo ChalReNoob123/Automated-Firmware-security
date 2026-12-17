@@ -25,7 +25,7 @@ type NavIconId =
 
 type NavGroup = {
   section: string;
-  items: { label: string; href: string; icon: NavIconId; badge?: string }[];
+  items: { label: string; href: string; icon: NavIconId }[];
 };
 
 export const GROUPS: NavGroup[] = [
@@ -35,14 +35,14 @@ export const GROUPS: NavGroup[] = [
       { label: 'Forge', href: '/', icon: 'forge' },
       { label: 'Dashboard', href: '/dashboard', icon: 'dashboard' },
       { label: 'Firmware Intake', href: '/intake', icon: 'intake' },
-      { label: 'SIEM & Watchdog', href: '/telemetry', icon: 'telemetry', badge: 'Live' },
+      { label: 'SIEM & Watchdog', href: '/telemetry', icon: 'telemetry' },
     ],
   },
   {
     section: 'Hardware & Twin',
     items: [
-      { label: 'Devices', href: '/devices', icon: 'devices', badge: 'USB+RF' },
-      { label: 'Device Lab', href: '/lab', icon: 'lab', badge: '0-Day' },
+      { label: 'Devices', href: '/devices', icon: 'devices' },
+      { label: 'Device Lab', href: '/lab', icon: 'lab' },
       { label: 'Emulator', href: '/emulator', icon: 'emulator' },
     ],
   },
@@ -50,6 +50,7 @@ export const GROUPS: NavGroup[] = [
     section: 'Offense & Compliance',
     items: [
       { label: 'Attack Sim', href: '/attacks', icon: 'attacks' },
+      { label: 'Playbooks & CLI', href: '/attacks/playbooks', icon: 'reports' },
       { label: 'Endpoint Audit', href: '/audit', icon: 'audit' },
       { label: 'CVE Radar', href: '/radar', icon: 'radar' },
       { label: 'Reports', href: '/reports', icon: 'reports' },
@@ -58,7 +59,7 @@ export const GROUPS: NavGroup[] = [
   {
     section: 'Intelligence',
     items: [
-      { label: 'Copilot', href: '/copilot', icon: 'copilot', badge: 'AI' },
+      { label: 'Copilot', href: '/copilot', icon: 'copilot' },
       { label: 'Account', href: '/account', icon: 'account' },
     ],
   },
@@ -564,27 +565,20 @@ export default function Nav() {
         {/* Rail Header */}
         <div className="sf-nav-top">
           <a href="/" className="sf-brand" aria-label="SentinelForge home">
-            <BrandLogo collapsed={collapsed} size={collapsed ? 30 : 36} />
+            <BrandLogo collapsed={collapsed} size={collapsed ? 28 : 34} />
           </a>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            {!collapsed && (
-              <span className="sf-nav-module-badge" title={`${TOTAL_MODULES} active workspace modules`}>
-                {TOTAL_MODULES}
-              </span>
-            )}
-            <button
-              type="button"
-              className="sf-rail-toggle"
-              onClick={toggleCollapse}
-              aria-expanded={!collapsed}
-              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                {collapsed ? <polyline points="9 18 15 12 9 6" /> : <polyline points="15 18 9 12 15 6" />}
-              </svg>
-            </button>
-          </div>
+          <button
+            type="button"
+            className="sf-rail-toggle"
+            onClick={toggleCollapse}
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              {collapsed ? <polyline points="9 18 15 12 9 6" /> : <polyline points="15 18 9 12 15 6" />}
+            </svg>
+          </button>
         </div>
 
         {/* Inline Module Filter */}
@@ -677,10 +671,7 @@ export default function Nav() {
                       aria-expanded={!isSectionClosed}
                     >
                       <span>{group.section}</span>
-                      <span className="sf-nav-section-meta">
-                        <span className="sf-nav-count">{group.items.length}</span>
-                        <span aria-hidden>{isSectionClosed ? '+' : '−'}</span>
-                      </span>
+                      <span className="sf-nav-section-meta" aria-hidden>{isSectionClosed ? '+' : '−'}</span>
                     </button>
                   )}
                   {!isSectionClosed &&
@@ -700,9 +691,6 @@ export default function Nav() {
                             <NavIcon id={item.icon} />
                           </span>
                           {!collapsed && <span className="sf-nav-label">{item.label}</span>}
-                          {!collapsed && item.badge && (
-                            <span className={`sf-nav-pill${item.badge === 'Live' ? ' sf-nav-pill-live' : ''}`}>{item.badge}</span>
-                          )}
                         </a>
                       );
                     })}
@@ -721,81 +709,63 @@ export default function Nav() {
 
           <LiveOpsPill signedIn={signedIn} compact={collapsed} />
 
-          {/* Interactive Help (?) & 120 FPS Perf HUD toggles */}
-          <div className={collapsed ? 'sf-dock-tools compact' : 'sf-dock-tools'}>
+          {/* Clean single-row utility controls without decorative icon clutter */}
+          <div className={collapsed ? 'sf-dock-tools sf-dock-tools-clean compact' : 'sf-dock-tools sf-dock-tools-clean'}>
             <button
               type="button"
               className={`sf-dock-tool-btn${helpOpen ? ' active' : ''}`}
               aria-label="Open interactive workspace help"
               aria-expanded={helpOpen}
-              title="Interactive Workspace Help (? or F1)"
+              title="Workspace Help (? or F1)"
               onClick={() => {
                 triggerHaptic('select');
                 setHelpOpen((v) => !v);
               }}
             >
-              <span aria-hidden="true" style={{ fontWeight: 800, color: '#67e8f9' }}>?</span>
-              {!collapsed && <span>Help</span>}
-              {!collapsed && <kbd className="sf-dock-kbd">?</kbd>}
+              <span>{collapsed ? '?' : 'Help'}</span>
             </button>
-            <button
-              type="button"
-              className={`sf-dock-tool-btn${perfOpen ? ' active' : ''}`}
-              aria-label="Toggle 120 FPS and Memory telemetry HUD"
-              aria-expanded={perfOpen}
-              title="120 FPS & Cache Memory Telemetry HUD"
-              onClick={() => {
-                triggerHaptic('tap');
-                setPerfOpen((v) => !v);
-              }}
-            >
-              <span className="sf-dock-perf-dot" aria-hidden="true" />
-              {!collapsed && <span>120 FPS · MEM</span>}
-            </button>
+            {!collapsed && (
+              <button
+                type="button"
+                className={`sf-dock-tool-btn${perfOpen ? ' active' : ''}`}
+                aria-label="Toggle 120 FPS and Memory telemetry HUD"
+                aria-expanded={perfOpen}
+                title="Frame & Memory Telemetry"
+                onClick={() => {
+                  triggerHaptic('tap');
+                  setPerfOpen((v) => !v);
+                }}
+              >
+                <span>Perf</span>
+              </button>
+            )}
+            {!collapsed && (
+              <button
+                type="button"
+                className="sf-dock-tool-btn"
+                aria-label="Open workspace index"
+                aria-expanded={menu}
+                title={`All ${TOTAL_MODULES} workspace modules`}
+                onClick={() => {
+                  triggerHaptic('select');
+                  setMenu(true);
+                }}
+              >
+                <span>Index</span>
+              </button>
+            )}
           </div>
 
           {!collapsed && (
             <button
               type="button"
-              className="sf-dock-audio-bar"
+              className="sf-dock-quiet-haptic"
               aria-label="AUDIO + HAPTIC ACTIVE"
-              title="Audio and tactile haptic feedback enabled — tap to test impulse"
+              title="Tactile haptics and confirmation audio enabled — click to test impulse"
               onClick={() => triggerHaptic('select')}
             >
-              <span className="sf-dock-audio-left">
-                <span className="sf-eq" aria-hidden>
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                </span>
-                <span>Audio &amp; Haptics</span>
-              </span>
-              <span className="sf-dock-audio-state">Active</span>
-            </button>
-          )}
-          {!collapsed && <div className="sf-dock-divider" aria-hidden="true" />}
-          {!collapsed && (
-            <button
-              type="button"
-              className="sf-dock-index-btn"
-              aria-label="Open workspace index"
-              aria-expanded={menu}
-              onClick={() => {
-                triggerHaptic('select');
-                setMenu(true);
-              }}
-            >
-              <span className="sf-dock-index-left">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                  <rect x="3" y="3" width="7" height="7" rx="1.5" />
-                  <rect x="14" y="3" width="7" height="7" rx="1.5" />
-                  <rect x="3" y="14" width="7" height="7" rx="1.5" />
-                  <rect x="14" y="14" width="7" height="7" rx="1.5" />
-                </svg>
-                <span>Workspace Index</span>
-              </span>
-              <span className="sf-dock-index-badge">{TOTAL_MODULES} →</span>
+              <span>Audio &amp; Haptics</span>
+              <span className="sf-dock-audio-state">On</span>
             </button>
           )}
           <OperatorStatus me={me} onSignedOut={() => setMe(null)} compact={collapsed} />

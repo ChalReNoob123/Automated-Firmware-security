@@ -173,8 +173,22 @@ tr:hover{background:rgba(255,255,255,.03)}
 .mitre-tag{padding:.3rem .6rem;background:rgba(99,102,241,.12);border:1px solid rgba(99,102,241,.25);border-radius:.4rem;font-size:.7rem;color:#a5b4fc}
 .search{padding:.5rem 1rem;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:.5rem;color:#e2e8f0;width:100%;max-width:400px;margin-bottom:1rem;font-size:.85rem}
 .search:focus{outline:none;border-color:#38bdf8}
+.toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:1rem}
+.print-btn{padding:.45rem .9rem;background:#0ea5e9;color:#0b1120;border:none;border-radius:.45rem;font-weight:700;cursor:pointer;font-size:.8rem}
+@page{size:A4;margin:14mm}
+@media print{
+  body{background:#ffffff !important;color:#0f172a !important}
+  .container{max-width:100%;padding:0}
+  .print-btn,.search{display:none !important}
+  .header,.stat{background:#f8fafc !important;border-color:#cbd5e1 !important}
+  h1{-webkit-text-fill-color:#0f172a !important;background:none !important;color:#0f172a !important}
+  th{background:#f1f5f9 !important;color:#334155 !important}
+  td{border-color:#cbd5e1 !important;white-space:normal;max-width:none}
+  .mitre-tag{background:#f1f5f9 !important;border-color:#cbd5e1 !important;color:#1e293b !important}
+}
 </style></head><body>
 <div class="container">
+<div class="toolbar"><span style="font-size:.75rem;color:#64748b">SENTINELFORGE / SENTINELGRID · EXPORTED SCAN DOSSIER</span><button class="print-btn" onclick="window.print()">Print / Save PDF</button></div>
 <div class="header">
   <div><h1>🛡 SentinelGrid Scan Report</h1><p style="color:#94a3b8;margin-top:.25rem;font-size:.85rem">Session: ${escHtml(session.id)} • ${escHtml(new Date(session.started_at).toLocaleString())} • Duration: ${((summary.duration || 0) / 1000).toFixed(1)}s</p></div>
   <div style="text-align:right"><span class="badge ${session.risk_score >= 50 ? 'b-critical' : session.risk_score >= 25 ? 'b-suspicious' : 'b-clean'}" style="font-size:.85rem;padding:.4rem .8rem">Risk Score: ${escHtml(session.risk_score?.toFixed?.(1) || '0')}</span></div>

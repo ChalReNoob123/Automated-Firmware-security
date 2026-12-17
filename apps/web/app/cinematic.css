@@ -1981,36 +1981,105 @@ html {
   .sf-curtain, .sf-palette-scrim, .sf-palette, .sf-palette-row, .sf-curtain-center, .sf-curtain-line { animation: none !important; }
 }
 
-/* Print / PDF export (Reports "Print" button): light paper, no chrome.
-   !important beats the inline styles on <body>/<footer>. */
+/* Executive A4 Print / PDF Dossier Stylesheet */
+.sf-print-only {
+  display: none;
+}
+
+@page {
+  size: A4;
+  margin: 16mm 14mm 18mm 14mm;
+}
+
 @media print {
-  .sf-nav, .sf-stars, .sf-hero-vignette, .sf-ticker, .sf-ticker-track, .sf-scroll-cue,
-  .uv-term, .uv-loader, .sf-pipe-dot, .sf-scroll-cue, video, canvas, footer, .sf-cinematic, .sf-reel-wrap { display: none !important; }
+  .sf-nav, .sf-no-print, .sf-stars, .sf-hero-vignette, .sf-ticker, .sf-ticker-track, .sf-scroll-cue,
+  .uv-term, .uv-loader, .sf-pipe-dot, video, canvas, footer, .sf-cinematic, .sf-reel-wrap,
+  .sf-process-banner, .sf-btn, button, select, input {
+    display: none !important;
+  }
+  .sf-print-only {
+    display: flex !important;
+  }
+  .sf-print-masthead {
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    padding-bottom: 12px;
+    margin-bottom: 16px;
+    border-bottom: 2px solid #0f172a;
+    break-after: avoid;
+  }
+  .sf-print-eyebrow {
+    font-size: 9pt;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    color: #0369a1 !important;
+  }
+  .sf-print-title {
+    margin: 4px 0 !important;
+    font-size: 19pt !important;
+    font-weight: 800 !important;
+    color: #0f172a !important;
+  }
+  .sf-print-meta {
+    margin: 0 !important;
+    font-size: 9.5pt !important;
+    color: #475569 !important;
+  }
+  .sf-print-seal {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 3px;
+    font-size: 9pt;
+    color: #334155 !important;
+  }
+  .sf-print-classif {
+    padding: 2px 7px;
+    border: 1px solid #0f172a;
+    font-weight: 700;
+    font-size: 8pt;
+    letter-spacing: 1px;
+  }
   .sf-body, body {
     display: block !important;
     background: #ffffff !important;
     color: #0f172a !important;
     min-height: 0 !important;
+    font-size: 10.5pt !important;
   }
-  .sf-page { padding-top: 0 !important; max-width: 100% !important; }
-  .sf-glass, .sf-glass::before, .sf-chip, .sf-btn {
-    background: #f6f7f9 !important;
+  .sf-page {
+    padding: 0 !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+  }
+  .sf-glass, .sf-glass::before, .sf-hw-card, .sf-chip {
+    background: #ffffff !important;
     color: #0f172a !important;
-    border-color: #cbd5e1 !important;
+    border: 1px solid #cbd5e1 !important;
     box-shadow: none !important;
     backdrop-filter: none !important;
     animation: none !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .sf-hw-card {
+    background: #f8fafc !important;
+  }
+  details ul {
+    display: block !important;
   }
   .sf-gradient-text {
     background: none !important;
     -webkit-background-clip: initial !important;
     background-clip: initial !important;
-    -webkit-text-fill-color: #0d1b3d !important;
-    color: #0d1b3d !important;
+    -webkit-text-fill-color: #0f172a !important;
+    color: #0f172a !important;
   }
-  a { color: #0369a1 !important; text-decoration: underline !important; }
-  h1, h2, h3, h4, p, li, code, span, b, em { color: #0f172a !important; }
-  pre, code, .sf-console { background: #f4f4f5 !important; color: #111827 !important; border-color: #d4d4d8 !important; }
+  a { color: #0369a1 !important; text-decoration: none !important; }
+  h1, h2, h3, h4, p, li, code, span, b, em, strong { color: #0f172a !important; }
+  pre, code, .sf-console { background: #f8fafc !important; color: #1e293b !important; border: 1px solid #cbd5e1 !important; }
 }
 
 /* ---------------- round-16: SF://AUDIO — synthesized interface sound ---------------- */
@@ -5106,11 +5175,48 @@ html[data-sf-rail='collapsed'] {
 
 .sf-dock-tools {
   display: grid;
-  grid-template-columns: 1fr 1.3fr;
-  gap: 6px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
 }
 .sf-dock-tools.compact {
   grid-template-columns: 1fr;
+}
+.sf-dock-quiet-haptic {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(15, 23, 42, 0.45);
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.18s ease, color 0.18s ease;
+}
+.sf-dock-quiet-haptic:hover {
+  border-color: rgba(56, 189, 248, 0.35);
+  color: #e2e8f0;
+}
+.sf-nav-dock,
+.sf-session-card {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.sf-session-meta {
+  min-width: 0;
+  overflow: hidden;
+}
+.sf-user-chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sf-dock-tool-btn {

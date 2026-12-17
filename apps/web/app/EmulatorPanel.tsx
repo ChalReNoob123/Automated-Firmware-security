@@ -6,6 +6,7 @@ import { AttestField, SessionChip } from './components/Gate';
 import { Badge, Empty, glassGlow } from './components/ui';
 import ProcessBanner from './components/ProcessBanner';
 import CveVerifyPanel from './components/CveVerifyPanel';
+import ManualCommandPanel from './components/ManualCommandPanel';
 
 // Emulator console (spec §6): live boot console, snapshot + step-by-step replay,
 // crash list with repro bundles. Identity comes from the memory token (silent
@@ -629,6 +630,7 @@ export default function EmulatorPanel() {
         suggestedCves={fuzzCves}
         title="VERIFY TWIN CRASH CVE / ZERO-DAY CLASS ONLINE"
       />
+      <ManualCommandPanel compact moduleKey="emulator" />
     </motion.section>
     </>
   );

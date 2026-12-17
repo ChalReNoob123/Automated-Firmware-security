@@ -4,6 +4,7 @@ import { motion } from 'framer-motion';
 import { Badge, Card, Code, Empty, glassGlow } from '../components/ui';
 import ProcessBanner from '../components/ProcessBanner';
 import CveVerifyPanel from '../components/CveVerifyPanel';
+import ManualCommandPanel from '../components/ManualCommandPanel';
 import type { LbStatusResponse, SelfScanReport, SelfScanStatusResponse } from '../components/SelfScanAndBalancerPanel';
 import { apiFetch, getAccess } from '../lib/auth';
 import { priority } from '../lib/scoring';
@@ -112,6 +113,111 @@ function download(name: string, text: string, type: string) {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+function escPrintHtml(v: unknown): string {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function toPrintHtmlDossier(opts: {
+  findings: Finding[];
+  cves: CveConfirmationRow[];
+  tests: DeviceTestRecord[];
+  simRuns: SimSessionRun[];
+  selectedDevice: DossierDevice | null;
+  selfScan: SelfScanReport | null;
+  loadBalancer: LbStatusResponse | null;
+  dossier: DossierResponse | null;
+}): string {
+  const { findings, cves, tests, simRuns, selectedDevice, selfScan, loadBalancer, dossier } = opts;
+  const targetTitle = selectedDevice
+    ? `${selectedDevice.name} (${selectedDevice.transport.toUpperCase()})`
+    : 'All Fleet Devices';
+  const simScenarios = simRuns.flatMap((r) => r.scenarios.map((sc) => ({ run: r, sc })));
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>SentinelForge Assurance Dossier — ${escPrintHtml(targetTitle)}</title>
+<style>
+  @page { size: A4; margin: 16mm 14mm 18mm 14mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif; color: #0f172a; background: #ffffff; line-height: 1.5; font-size: 11pt; }
+  .doc { max-width: 960px; margin: 0 auto; padding: 28px 32px; }
+  .masthead { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; border-bottom: 2px solid #0f172a; padding-bottom: 14px; margin-bottom: 18px; }
+  .eyebrow { font-size: 9pt; letter-spacing: 1.8px; text-transform: uppercase; font-weight: 700; color: #0369a1; }
+  h1 { margin: 4px 0 4px; font-size: 20pt; font-weight: 800; letter-spacing: -0.02em; color: #0f172a; }
+  .meta { font-size: 9.5pt; color: #475569; }
+  .seal { text-align: right; font-size: 9pt; color: #334155; }
+  .classif { display: inline-block; padding: 3px 8px; border: 1px solid #0f172a; font-weight: 700; font-size: 8.5pt; letter-spacing: 1px; margin-bottom: 6px; }
+  .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 20px; }
+  .kpi { border: 1px solid #cbd5e1; border-radius: 6px; padding: 9px 10px; background: #f8fafc; }
+  .kpi span { display: block; font-size: 7.5pt; text-transform: uppercase; letter-spacing: 0.8px; color: #475569; font-weight: 700; }
+  .kpi strong { display: block; font-size: 15pt; font-weight: 800; color: #0f172a; margin-top: 2px; }
+  h2 { font-size: 12pt; text-transform: uppercase; letter-spacing: 1px; color: #0f172a; border-bottom: 1px solid #cbd5e1; padding-bottom: 5px; margin: 20px 0 10px; }
+  table { width: 100%; border-collapse: collapse; font-size: 9.5pt; margin-bottom: 14px; }
+  th { background: #f1f5f9; color: #334155; text-align: left; padding: 7px 8px; border-bottom: 1.5px solid #94a3b8; font-size: 8.5pt; text-transform: uppercase; letter-spacing: 0.5px; }
+  td { padding: 7px 8px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+  .pill { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 8pt; font-weight: 700; border: 1px solid #cbd5e1; }
+  .crit { color: #991b1b; background: #fef2f2; border-color: #fecaca; }
+  .high { color: #92400e; background: #fffbeb; border-color: #fde68a; }
+  .ok { color: #065f46; background: #ecfdf5; border-color: #a7f3d0; }
+  .card { border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; break-inside: avoid; page-break-inside: avoid; }
+  .foot { margin-top: 24px; padding-top: 10px; border-top: 1px solid #cbd5e1; display: flex; justify-content: space-between; font-size: 8.5pt; color: #64748b; }
+  .print-btn { padding: 7px 14px; border: 1px solid #0f172a; background: #0f172a; color: #ffffff; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 10pt; margin-bottom: 14px; }
+  @media print { .no-print { display: none !important; } .doc { padding: 0; max-width: 100%; } }
+</style>
+</head>
+<body>
+<div class="doc">
+  <button class="print-btn no-print" onclick="window.print()">Print / Save as PDF</button>
+  <header class="masthead">
+    <div>
+      <div class="eyebrow">SentinelForge v3 · Security Assurance Dossier</div>
+      <h1>Firmware &amp; Hardware Security Assessment</h1>
+      <div class="meta">Scope: <strong>${escPrintHtml(targetTitle)}</strong> · Generated: ${escPrintHtml(fmtUtcDateTime(Date.now()))}</div>
+    </div>
+    <div class="seal">
+      <div class="classif">AUTHORIZED AUDIT</div>
+      <div>SIEM Chain: <strong>${dossier?.summary.siemChainIntact ? 'INTACT' : 'STANDBY'}</strong></div>
+      <div>Self-Scan: <strong>${selfScan ? `${selfScan.score}/100 (${selfScan.status.toUpperCase()})` : 'N/A'}</strong></div>
+    </div>
+  </header>
+
+  <section class="kpis">
+    <div class="kpi"><span>Simulations</span><strong>${simScenarios.length + tests.length}</strong></div>
+    <div class="kpi"><span>Zero-Days</span><strong>${dossier?.summary.confirmedZeroDays ?? 0}</strong></div>
+    <div class="kpi"><span>Confirmed CVEs</span><strong>${cves.length}</strong></div>
+    <div class="kpi"><span>Findings</span><strong>${findings.length}</strong></div>
+    <div class="kpi"><span>LB Healthy</span><strong>${loadBalancer ? `${loadBalancer.nodes.filter((n) => n.status === 'healthy').length}/${loadBalancer.nodes.length}` : 'N/A'}</strong></div>
+  </section>
+
+  ${simScenarios.length > 0 ? `<h2>Attack Simulation Findings &amp; Remediations (${simScenarios.length})</h2>
+  <table><thead><tr><th>Scenario</th><th>Severity</th><th>CWE / CVE</th><th>CVSS</th><th>Verdict &amp; Remediations</th></tr></thead><tbody>
+  ${simScenarios.map(({ sc }) => `<tr><td><strong>${escPrintHtml(sc.name)}</strong><br/><span style="color:#475569;font-size:8.5pt">${escPrintHtml(sc.fixtureTarget)}</span></td><td><span class="pill ${sc.severity === 'critical' ? 'crit' : 'high'}">${escPrintHtml(sc.severity.toUpperCase())}</span></td><td>${escPrintHtml(sc.cwe)}<br/>${escPrintHtml(sc.cvePrecedent)}</td><td>${escPrintHtml(sc.cvss)}</td><td>${escPrintHtml(sc.verdict)}<br/><em>Fix:</em> ${escPrintHtml(sc.remediationSteps.join(' · '))}</td></tr>`).join('')}
+  </tbody></table>` : ''}
+
+  ${cves.length > 0 ? `<h2>Confirmed CVEs &amp; Zero-Day Precedents (${cves.length})</h2>
+  ${cves.map((c) => `<div class="card"><div><span class="pill ${c.matchKind === 'sbom-direct' ? 'crit' : 'high'}">${escPrintHtml(c.cveId)}</span> <span class="pill">${escPrintHtml(c.cwe)}</span> <span class="pill">CVSS ${escPrintHtml(c.publishedScore ?? c.cvss)}</span></div><div style="margin-top:4px"><strong>${escPrintHtml(c.title)}</strong></div><div style="font-size:9.5pt;color:#334155;margin-top:3px">${escPrintHtml(c.summary)}</div>${c.remediation ? `<div style="font-size:9pt;color:#065f46;margin-top:4px"><strong>Remediation:</strong> ${escPrintHtml(c.remediation)}</div>` : ''}</div>`).join('')}` : ''}
+
+  ${findings.length > 0 ? `<h2>Evidence-Backed Findings Queue (${findings.length})</h2>
+  <table><thead><tr><th>Finding</th><th>Confidence</th><th>Engines</th><th>Summary</th></tr></thead><tbody>
+  ${findings.map((f) => `<tr><td><strong>${escPrintHtml(f.title)}</strong></td><td><span class="pill ${f.confidence === 'Confirmed' ? 'ok' : 'high'}">${escPrintHtml(f.confidence)}</span></td><td>${escPrintHtml((f.corroborating_engines ?? []).join(', '))}</td><td>${escPrintHtml(f.why_flagged ?? 'Corroborated finding')}</td></tr>`).join('')}
+  </tbody></table>` : ''}
+
+  <footer class="foot">
+    <span>SentinelForge Hardware &amp; Firmware Assurance Platform</span>
+    <span>Attestation-gated · Tamper-evident SIEM audit trail</span>
+  </footer>
+</div>
+</body>
+</html>`;
 }
 
 function escapeMdCell(value: string | null | undefined): string {
@@ -523,7 +629,39 @@ export default function Reports() {
           <button type="button" className="sf-btn" onClick={() => window.print()}>
             Print / PDF
           </button>
+          <button
+            type="button"
+            className="sf-btn"
+            disabled={!hasAnyExportData}
+            onClick={() =>
+              download(
+                `sentinelforge-dossier-${stamp()}.html`,
+                toPrintHtmlDossier({ findings, cves, tests, simRuns, selectedDevice, selfScan, loadBalancer, dossier }),
+                'text/html',
+              )
+            }
+          >
+            Print HTML Dossier
+          </button>
         </div>
+
+        {/* Dedicated Print-Only Executive Document Masthead (Rendered in A4 PDF exports) */}
+        <header className="sf-print-only sf-print-masthead">
+          <div>
+            <div className="sf-print-eyebrow">SentinelForge v3 · Authorized Firmware Assurance Dossier</div>
+            <h1 className="sf-print-title">
+              {selectedDevice ? `${selectedDevice.name} (${selectedDevice.transport.toUpperCase()})` : 'Enterprise Hardware & Firmware Security Report'}
+            </h1>
+            <p className="sf-print-meta">
+              Generated {fmtUtcDateTime(Date.now())} · Scope: {selectedDevice ? selectedDevice.id : `Fleet (${devices.length} devices)`}
+            </p>
+          </div>
+          <div className="sf-print-seal">
+            <span className="sf-print-classif">CONFIDENTIAL · AUDIT RECORD</span>
+            <span>Self-Scan: {selfScan ? `${selfScan.score}/100 (${selfScan.status.toUpperCase()})` : 'Standby'}</span>
+            <span>SIEM Chain: {dossier?.summary.siemChainIntact ? `INTACT (${dossier.summary.siemChecked})` : 'Standby'}</span>
+          </div>
+        </header>
 
         {err && (
           <p role="alert" style={{ color: '#f87171', fontSize: 13 }}>
@@ -812,8 +950,12 @@ export default function Reports() {
 
         {/* Interactive On-Demand Internet CVE & CVSS Verifier */}
         {signedIn === true && (
-          <CveVerifyPanel suggestedCves={suggestedVerifyCves} title="VERIFY ANY CVE / ZERO-DAY FINDING ONLINE (NVD 2.0 + MITRE + CIRCL)" />
+          <div className="sf-no-print">
+            <CveVerifyPanel suggestedCves={suggestedVerifyCves} title="Verify Any CVE or Zero-Day Online (NVD 2.0, MITRE & CIRCL)" />
+          </div>
         )}
+
+        <ManualCommandPanel compact moduleKey="reports" />
 
         {/* Section 4: Findings Queue (Authenticated) */}
         {signedIn === true && (

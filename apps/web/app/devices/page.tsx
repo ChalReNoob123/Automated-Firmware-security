@@ -1,6 +1,7 @@
 import { DevicesCanvas } from '../canvases';
 import { PageHeader } from '../motionKit';
 import UsbConnector from '../UsbConnector';
+import ManualCommandPanel from '../components/ManualCommandPanel';
 
 export default function DevicesPage() {
   return (
@@ -18,7 +19,9 @@ export default function DevicesPage() {
         <div style={{ display: 'flex', gap: 12, marginTop: 18, flexWrap: 'wrap' }}>
           <a className="sf-btn" href="/lab">Open device lab →</a>
           <a className="sf-btn" href="/emulator">Boot a twin →</a>
+          <a className="sf-btn" href="/devices/guide">Hardware Onboarding &amp; CLI Guide →</a>
         </div>
+        <ManualCommandPanel compact moduleKey="devices" />
       </main>
     </>
   );
