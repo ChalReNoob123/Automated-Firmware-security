@@ -4,6 +4,7 @@ import { motion } from 'framer-motion';
 import { Badge, Card, Empty, glassGlow } from '../components/ui';
 import ProcessBanner from '../components/ProcessBanner';
 import ManualCommandPanel from '../components/ManualCommandPanel';
+import MultiPageWorkspace from '../components/MultiPageWorkspace';
 import { AttestField, SessionChip } from '../components/Gate';
 import { apiFetch, getAccess } from '../lib/auth';
 import { triggerHaptic } from '../lib/xrControls';
@@ -164,107 +165,136 @@ export default function AuditConsole() {
         {err && <p role="alert" style={{ color: '#f87171', fontSize: 13, margin: '10px 0 0' }}>{err}</p>}
       </Card>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 16 }}>
-        <motion.div initial={false} animate={{ opacity: 1, y: 0 }}>
-          <Card style={{ marginTop: 0 }}>
-            <h2 style={{ margin: '0 0 6px' }}>Endpoint Security &amp; Pentest</h2>
-            <p style={{ color: '#94a3b8', fontSize: 13, margin: '0 0 12px' }}>
-              Verify attested device exposure across physical debug ports, service ports, TLS posture, Secure Boot, and protocol state machines.
-            </p>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <select className="sf-input" value={deviceId} onChange={(e) => setDeviceId(e.target.value)} aria-label="Target device">
-                {devices.length === 0 ? (
-                  <option value="">No registered devices — add one at /devices</option>
-                ) : (
-                  devices.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name} ({d.transport.toUpperCase()})
-                    </option>
-                  ))
-                )}
-              </select>
-              <input className="sf-input" value={portsInput} onChange={(e) => setPortsInput(e.target.value)} placeholder="Observed open ports (e.g. 23, 443, 1883)" />
-              <input className="sf-input" value={tlsVersion} onChange={(e) => setTlsVersion(e.target.value)} placeholder="TLS version (e.g. TLSv1.3 or TLSv1.0)" />
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#cbd5e1' }}>
-                <input type="checkbox" checked={secureBoot} onChange={(e) => setSecureBoot(e.target.checked)} />
-                Secure Boot &amp; RoT enforcement active
-              </label>
-              <button type="button" className="sf-btn sf-btn-accent" disabled={busy || signedIn !== true || !deviceId} onClick={() => void runEndpointAudit()}>
-                {busy ? 'Auditing…' : 'Run Endpoint Security Audit'}
-              </button>
-            </div>
-            {epReport && (
-              <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 12, padding: 12, marginTop: 14 }}>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
-                  <Badge tone={epReport.overallPosture === 'hardened' ? 'green' : epReport.overallPosture === 'needs-remediation' ? 'amber' : 'rose'}>
-                    {epReport.overallPosture.toUpperCase()}
-                  </Badge>
-                  <span style={{ fontSize: 12, color: '#94a3b8' }}>{epReport.checks.length} checks</span>
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5 }}>
-                  {epReport.checks.map((c) => (
-                    <div key={c.vector} style={{ padding: 8, borderRadius: 8, background: 'rgba(15,23,42,0.55)' }}>
-                      <b>{c.vector}</b> [{c.status}] — {c.detail}
-                      <div style={{ color: '#94a3b8', fontSize: 11.5, marginTop: 2 }}>Remediation: {c.remediation}</div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </Card>
-        </motion.div>
-
-        <motion.div initial={false} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.08 }}>
-          <Card style={{ marginTop: 0 }}>
-            <h2 style={{ margin: '0 0 6px' }}>IoT Network Flow Telemetry Audit</h2>
-            <p style={{ color: '#94a3b8', fontSize: 13, margin: '0 0 12px' }}>
-              Inspect device traffic flows for cleartext protocols, brute-force authentication bursts, and anomalous outbound spikes.
-            </p>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              <input className="sf-input" value={dstHost} onChange={(e) => setDstHost(e.target.value)} placeholder="Destination host" />
-              <input className="sf-input" type="number" value={dstPort} onChange={(e) => setDstPort(Number(e.target.value))} placeholder="Port" />
-              <select className="sf-input" value={protocol} onChange={(e) => setProtocol(e.target.value as typeof protocol)}>
-                {['mqtt', 'https', 'coap', 'modbus', 'telnet', 'tcp', 'udp', 'http', 'ble'].map((p) => (
-                  <option key={p} value={p}>{p.toUpperCase()}</option>
-                ))}
-              </select>
-              <input className="sf-input" type="number" value={failedAuth} onChange={(e) => setFailedAuth(Number(e.target.value))} placeholder="Failed auth count" />
-              <input className="sf-input" type="number" value={bytesOut} onChange={(e) => setBytesOut(Number(e.target.value))} placeholder="Bytes out" />
-              <input className="sf-input" type="number" value={bytesIn} onChange={(e) => setBytesIn(Number(e.target.value))} placeholder="Bytes in" />
-            </div>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#cbd5e1', margin: '10px 0' }}>
-              <input type="checkbox" checked={encrypted} onChange={(e) => setEncrypted(e.target.checked)} />
-              Transport encrypted (TLS / DTLS / SSH)
-            </label>
-            <div>
-              <button type="button" className="sf-btn sf-btn-accent" disabled={busy || signedIn !== true} onClick={() => void runNetworkAudit()}>
-                Analyze Network Flow
-              </button>
-            </div>
-            {!netReport ? (
-              <div style={{ marginTop: 14 }}>
-                <Empty title="No flow evaluated yet" hint="Submit real flow telemetry above to flag cleartext or brute-force anomalies." />
-              </div>
-            ) : (
-              <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 12, padding: 12, marginTop: 14 }}>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
-                  <Badge tone={netReport.riskScore >= 35 ? 'rose' : netReport.riskScore > 0 ? 'amber' : 'green'}>
-                    RISK {netReport.riskScore}/100
-                  </Badge>
-                  <span style={{ fontSize: 12, color: '#94a3b8' }}>{netReport.anomalies.length} anomaly/anomalies</span>
-                </div>
-                {netReport.anomalies.map((a) => (
-                  <div key={a.id} style={{ padding: 8, borderRadius: 8, background: 'rgba(15,23,42,0.55)', marginTop: 6, fontSize: 12.5 }}>
-                    <b>{a.category}</b> [{a.severity}]: {a.detail}
-                    <div style={{ color: '#94a3b8', fontSize: 11.5, marginTop: 2 }}>Remediation: {a.remediation}</div>
+      <MultiPageWorkspace
+        label="Endpoint & Network Audit sub-pages"
+        pages={[
+          {
+            id: 'endpoint',
+            label: 'Endpoint Pentest',
+            category: 'Hardening',
+            tone: epReport ? (epReport.overallPosture === 'hardened' ? 'green' : 'rose') : 'cyan',
+            badge: epReport ? epReport.overallPosture.toUpperCase() : undefined,
+            summary: 'Audit physical debug ports, TLS versions, and Secure Boot RoT enforcement on attested endpoints.',
+            render: () => (
+              <motion.div initial={false} animate={{ opacity: 1, y: 0 }}>
+                <Card style={{ marginTop: 0 }}>
+                  <h2 style={{ margin: '0 0 6px' }}>Endpoint Security &amp; Pentest</h2>
+                  <p style={{ color: '#94a3b8', fontSize: 13, margin: '0 0 12px' }}>
+                    Verify attested device exposure across physical debug ports, service ports, TLS posture, Secure Boot, and protocol state machines.
+                  </p>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <select className="sf-input" value={deviceId} onChange={(e) => setDeviceId(e.target.value)} aria-label="Target device">
+                      {devices.length === 0 ? (
+                        <option value="">No registered devices — add one at /devices</option>
+                      ) : (
+                        devices.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.name} ({d.transport.toUpperCase()})
+                          </option>
+                        ))
+                      )}
+                    </select>
+                    <input className="sf-input" value={portsInput} onChange={(e) => setPortsInput(e.target.value)} placeholder="Observed open ports (e.g. 23, 443, 1883)" />
+                    <input className="sf-input" value={tlsVersion} onChange={(e) => setTlsVersion(e.target.value)} placeholder="TLS version (e.g. TLSv1.3 or TLSv1.0)" />
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#cbd5e1' }}>
+                      <input type="checkbox" checked={secureBoot} onChange={(e) => setSecureBoot(e.target.checked)} />
+                      Secure Boot &amp; RoT enforcement active
+                    </label>
+                    <button type="button" className="sf-btn sf-btn-accent" disabled={busy || signedIn !== true || !deviceId} onClick={() => void runEndpointAudit()}>
+                      {busy ? 'Auditing…' : 'Run Endpoint Security Audit'}
+                    </button>
                   </div>
-                ))}
-              </div>
-            )}
-          </Card>
-        </motion.div>
-      </div>
-      <ManualCommandPanel compact moduleKey="audit" />
+                  {epReport && (
+                    <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 12, padding: 12, marginTop: 14 }}>
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+                        <Badge tone={epReport.overallPosture === 'hardened' ? 'green' : epReport.overallPosture === 'needs-remediation' ? 'amber' : 'rose'}>
+                          {epReport.overallPosture.toUpperCase()}
+                        </Badge>
+                        <span style={{ fontSize: 12, color: '#94a3b8' }}>{epReport.checks.length} checks</span>
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5 }}>
+                        {epReport.checks.map((c) => (
+                          <div key={c.vector} style={{ padding: 8, borderRadius: 8, background: 'rgba(15,23,42,0.55)' }}>
+                            <b>{c.vector}</b> [{c.status}] — {c.detail}
+                            <div style={{ color: '#94a3b8', fontSize: 11.5, marginTop: 2 }}>Remediation: {c.remediation}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </Card>
+              </motion.div>
+            ),
+          },
+          {
+            id: 'network',
+            label: 'Network Flow Telemetry',
+            category: 'Traffic',
+            tone: netReport ? (netReport.anomalies.length > 0 ? 'rose' : 'green') : 'amber',
+            badge: netReport ? `${netReport.anomalies.length} alerts` : undefined,
+            summary: 'Analyze cleartext protocol leaks, failed auth bursts, and anomalous egress byte volume.',
+            render: () => (
+              <motion.div initial={false} animate={{ opacity: 1, y: 0 }}>
+                <Card style={{ marginTop: 0 }}>
+                  <h2 style={{ margin: '0 0 6px' }}>IoT Network Flow Telemetry Audit</h2>
+                  <p style={{ color: '#94a3b8', fontSize: 13, margin: '0 0 12px' }}>
+                    Inspect device traffic flows for cleartext protocols, brute-force authentication bursts, and anomalous outbound spikes.
+                  </p>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    <input className="sf-input" value={dstHost} onChange={(e) => setDstHost(e.target.value)} placeholder="Destination host" />
+                    <input className="sf-input" type="number" value={dstPort} onChange={(e) => setDstPort(Number(e.target.value))} placeholder="Port" />
+                    <select className="sf-input" value={protocol} onChange={(e) => setProtocol(e.target.value as typeof protocol)}>
+                      {['mqtt', 'https', 'coap', 'modbus', 'telnet', 'tcp', 'udp', 'http', 'ble'].map((p) => (
+                        <option key={p} value={p}>{p.toUpperCase()}</option>
+                      ))}
+                    </select>
+                    <input className="sf-input" type="number" value={failedAuth} onChange={(e) => setFailedAuth(Number(e.target.value))} placeholder="Failed auth count" />
+                    <input className="sf-input" type="number" value={bytesOut} onChange={(e) => setBytesOut(Number(e.target.value))} placeholder="Bytes out" />
+                    <input className="sf-input" type="number" value={bytesIn} onChange={(e) => setBytesIn(Number(e.target.value))} placeholder="Bytes in" />
+                  </div>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#cbd5e1', margin: '10px 0' }}>
+                    <input type="checkbox" checked={encrypted} onChange={(e) => setEncrypted(e.target.checked)} />
+                    Transport encrypted (TLS / DTLS / SSH)
+                  </label>
+                  <div>
+                    <button type="button" className="sf-btn sf-btn-accent" disabled={busy || signedIn !== true} onClick={() => void runNetworkAudit()}>
+                      Analyze Network Flow
+                    </button>
+                  </div>
+                  {!netReport ? (
+                    <div style={{ marginTop: 14 }}>
+                      <Empty title="No flow evaluated yet" hint="Submit real flow telemetry above to flag cleartext or brute-force anomalies." />
+                    </div>
+                  ) : (
+                    <div className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 12, padding: 12, marginTop: 14 }}>
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+                        <Badge tone={netReport.riskScore >= 35 ? 'rose' : netReport.riskScore > 0 ? 'amber' : 'green'}>
+                          RISK {netReport.riskScore}/100
+                        </Badge>
+                        <span style={{ fontSize: 12, color: '#94a3b8' }}>{netReport.anomalies.length} anomaly/anomalies</span>
+                      </div>
+                      {netReport.anomalies.map((a) => (
+                        <div key={a.id} style={{ padding: 8, borderRadius: 8, background: 'rgba(15,23,42,0.55)', marginTop: 6, fontSize: 12.5 }}>
+                          <b>{a.category}</b> [{a.severity}]: {a.detail}
+                          <div style={{ color: '#94a3b8', fontSize: 11.5, marginTop: 2 }}>Remediation: {a.remediation}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </Card>
+              </motion.div>
+            ),
+          },
+          {
+            id: 'cli',
+            label: 'Manual Audit CLI',
+            category: 'CLI',
+            tone: 'neutral',
+            summary: 'Copyable endpoint pentest and flow telemetry API curl snippets for CI/CD integration.',
+            render: () => <ManualCommandPanel compact moduleKey="audit" />,
+          },
+        ]}
+      />
     </div>
   );
 }

@@ -205,8 +205,15 @@ test('MultiPageWorkspace partitions dense workspaces into URL-synced accessible 
   assert.match(mp, /role="tablist"/);
   assert.match(mp, /role="tab"/);
   assert.match(mp, /role="tabpanel"/);
+  assert.match(mp, /aria-orientation/);
   assert.match(mp, /e\.key === 'ArrowRight'/);
   assert.match(mp, /e\.key === 'ArrowLeft'/);
+  assert.match(mp, /e\.key === 'Home'/);
+  assert.match(mp, /e\.key === 'End'/);
+  assert.match(mp, /popstate/);
+  assert.match(mp, /RenderBoundary/);
+  assert.match(mp, /Copy View Link/);
+  assert.match(mp, /Sidebar Index/);
   assert.match(mp, /queryParam = 'view'/);
   assert.match(mp, /window\.history\.replaceState/);
   assert.match(mp, /sf-print-all-pages/);
@@ -214,6 +221,9 @@ test('MultiPageWorkspace partitions dense workspaces into URL-synced accessible 
 
   const css = readAppFile('cinematic.css');
   assert.match(css, /\.sf-mp-bar/);
+  assert.match(css, /\.sf-mp-layout-sidebar/);
+  assert.match(css, /\.sf-mp-breadcrumb/);
+  assert.match(css, /\.sf-mp-kpi/);
   assert.match(css, /\.sf-mp-tab\.active/);
   assert.match(css, /\.sf-print-all-pages\s*\{/);
 
@@ -224,6 +234,12 @@ test('MultiPageWorkspace partitions dense workspaces into URL-synced accessible 
     { file: 'FirmwareIntake.tsx', ids: ['upload', 'intelligence', 'zeroday', 'cli'] },
     { file: 'CopilotPanel.tsx', ids: ['scan', 'playbooks', 'console', 'guides'] },
     { file: 'attacks/AttackRunner.tsx', ids: ['campaign', 'hunt', 'cli'] },
+    { file: 'EmulatorPanel.tsx', ids: ['console', 'fuzzer', 'snapshots', 'verify'] },
+    { file: 'radar/RadarClient.tsx', ids: ['cve-check', 'nvd-radar', 'patch-proof', 'cli'] },
+    { file: 'audit/AuditConsole.tsx', ids: ['endpoint', 'network', 'cli'] },
+    { file: 'UsbConnector.tsx', ids: ['buses', 'fleet', 'manual', 'cve'] },
+    { file: 'account/AccountClient.tsx', ids: ['credentials', 'teammates', 'sessions'] },
+    { file: 'lab/AndroidLab.tsx', ids: ['targets', 'screen', 'zeroday', 'log', 'adb', 'snaps', 'sec', 'cli'] },
   ];
 
   for (const { file, ids } of consumers) {
@@ -236,4 +252,5 @@ test('MultiPageWorkspace partitions dense workspaces into URL-synced accessible 
   }
 
   assert.match(readAppFile('reports/Reports.tsx'), /printAll/);
+  assert.match(readAppFile('lab/AndroidLab.tsx'), /defaultLayout="sidebar"/);
 });

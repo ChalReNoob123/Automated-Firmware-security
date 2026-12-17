@@ -1,197 +1,384 @@
 'use client';
-import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
 import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { sfxSelect } from '../audio/sfx';
 import { triggerHaptic } from '../lib/xrControls';
+import RenderBoundary from './RenderBoundary';
+
+export type WorkspaceSubPageTone = 'cyan' | 'violet' | 'rose' | 'green' | 'amber' | 'neutral';
+
+export type WorkspaceSubPageKpi = {
+  label: string;
+  value: string | number;
+  tone?: Exclude<WorkspaceSubPageTone, 'neutral'>;
+};
 
 export type WorkspaceSubPage = {
   id: string;
   label: string;
   badge?: string | number;
+  tone?: WorkspaceSubPageTone;
+  category?: string;
   summary?: string;
+  kpis?: WorkspaceSubPageKpi[];
   render: () => ReactNode;
+};
+
+const TONE_COLOR: Record<WorkspaceSubPageTone, string> = {
+  cyan: '#22d3ee',
+  violet: '#a855f7',
+  rose: '#fb7185',
+  green: '#34d399',
+  amber: '#fbbf24',
+  neutral: '#64748b',
 };
 
 export default function MultiPageWorkspace({
   pages,
   defaultPage,
+  activePage,
+  onPageChange,
   queryParam = 'view',
   printAll = false,
   label = 'Workspace sub-pages',
+  defaultLayout = 'topbar',
+  enableFilter,
 }: {
   pages: WorkspaceSubPage[];
   defaultPage?: string;
+  activePage?: string;
+  onPageChange?: (id: string) => void;
   queryParam?: string;
   printAll?: boolean;
   label?: string;
+  defaultLayout?: 'topbar' | 'sidebar';
+  enableFilter?: boolean;
 }) {
   const reduced = useSafeReducedMotion();
   const baseId = useId();
-  const fallbackId = defaultPage && pages.some((p) => p.id === defaultPage) ? defaultPage : pages[0]?.id ?? '';
-  const [activeId, setActiveId] = useState<string>(fallbackId);
+  const filterId = useId();
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+
+  const fallbackId = useMemo(
+    () => (defaultPage && pages.some((p) => p.id === defaultPage) ? defaultPage : pages[0]?.id ?? ''),
+    [defaultPage, pages],
+  );
+  const [internalId, setInternalId] = useState<string>(fallbackId);
+  const activeId = activePage !== undefined && pages.some((p) => p.id === activePage) ? activePage : internalId;
   const [showAll, setShowAll] = useState(false);
+  const [layout, setLayout] = useState<'topbar' | 'sidebar'>(defaultLayout);
+  const [filterText, setFilterText] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
 
+  const pageIdsKey = useMemo(() => pages.map((p) => p.id).join('|'), [pages]);
+
+  // Synchronize initial ?view= query parameter and browser back/forward history
   useEffect(() => {
-    try {
-      const qs = new URLSearchParams(window.location.search);
-      const fromUrl = qs.get(queryParam);
-      if (fromUrl && pages.some((p) => p.id === fromUrl)) {
-        setActiveId(fromUrl);
+    const syncFromUrl = () => {
+      try {
+        const qs = new URLSearchParams(window.location.search);
+        const fromUrl = qs.get(queryParam);
+        if (fromUrl && pages.some((p) => p.id === fromUrl)) {
+          setInternalId(fromUrl);
+          onPageChange?.(fromUrl);
+          setShowAll(false);
+        }
+      } catch {
+        /* ignore URL read issues */
       }
-    } catch {
-      /* ignore URL read issues */
-    }
+    };
+    syncFromUrl();
+    window.addEventListener('popstate', syncFromUrl);
+    return () => window.removeEventListener('popstate', syncFromUrl);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queryParam]);
+  }, [queryParam, pageIdsKey]);
 
-  const selectPage = (id: string) => {
-    if (!pages.some((p) => p.id === id)) return;
-    triggerHaptic('tap');
-    sfxSelect();
-    setActiveId(id);
-    setShowAll(false);
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.set(queryParam, id);
-      window.history.replaceState({}, '', url.toString());
-    } catch {
-      /* ignore history issues */
-    }
-  };
+  const selectPage = useCallback(
+    (id: string, focusTab = false) => {
+      if (!pages.some((p) => p.id === id)) return;
+      triggerHaptic('tap');
+      sfxSelect();
+      setInternalId(id);
+      onPageChange?.(id);
+      setShowAll(false);
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set(queryParam, id);
+        window.history.replaceState({}, '', url.toString());
+      } catch {
+        /* ignore history issues */
+      }
+      if (focusTab) {
+        window.requestAnimationFrame(() => {
+          tabRefs.current[id]?.focus();
+        });
+      }
+    },
+    [onPageChange, pages, queryParam],
+  );
+
+  const showFilter = enableFilter ?? pages.length >= 4;
+  const visiblePages = useMemo(() => {
+    const q = filterText.trim().toLowerCase();
+    if (!q) return pages;
+    return pages.filter(
+      (p) =>
+        p.label.toLowerCase().includes(q) ||
+        (p.summary ?? '').toLowerCase().includes(q) ||
+        (p.category ?? '').toLowerCase().includes(q),
+    );
+  }, [filterText, pages]);
 
   const activeIdx = Math.max(0, pages.findIndex((p) => p.id === activeId));
   const current = pages[activeIdx] ?? pages[0];
 
   const onTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'ArrowRight') {
+    const pool = visiblePages.length > 0 ? visiblePages : pages;
+    if (pool.length === 0) return;
+    const poolIdx = Math.max(0, pool.findIndex((p) => p.id === current?.id));
+    const vertical = layout === 'sidebar';
+    if (e.key === 'ArrowRight' || (vertical && e.key === 'ArrowDown')) {
       e.preventDefault();
-      selectPage(pages[(activeIdx + 1) % pages.length].id);
-    } else if (e.key === 'ArrowLeft') {
+      selectPage(pool[(poolIdx + 1) % pool.length].id, true);
+    } else if (e.key === 'ArrowLeft' || (vertical && e.key === 'ArrowUp')) {
       e.preventDefault();
-      selectPage(pages[(activeIdx - 1 + pages.length) % pages.length].id);
+      selectPage(pool[(poolIdx - 1 + pool.length) % pool.length].id, true);
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      selectPage(pool[0].id, true);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      selectPage(pool[pool.length - 1].id, true);
+    }
+  };
+
+  const copyCurrentLink = () => {
+    try {
+      const url = new URL(window.location.href);
+      if (current) url.searchParams.set(queryParam, current.id);
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(url.toString());
+      }
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 1800);
+    } catch {
+      /* ignore clipboard availability */
     }
   };
 
   if (pages.length === 0) return null;
 
+  const isSidebar = layout === 'sidebar' && !showAll;
+
   return (
-    <div className="sf-mp-root">
-      {/* Sub-Page Switcher Bar */}
-      <div className="sf-mp-bar sf-no-print">
+    <div className={isSidebar ? 'sf-mp-root sf-mp-layout-sidebar' : 'sf-mp-root'}>
+      {/* Sub-Page Switcher & Directory Bar */}
+      <div className={isSidebar ? 'sf-mp-bar sf-mp-bar-sidebar sf-no-print' : 'sf-mp-bar sf-no-print'}>
+        {showFilter && (
+          <div className="sf-mp-filter-wrap">
+            <label htmlFor={filterId} style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>
+              Filter sub-pages
+            </label>
+            <input
+              id={filterId}
+              type="search"
+              value={filterText}
+              onChange={(e) => setFilterText(e.target.value)}
+              placeholder={`Find page (${pages.length})…`}
+              className="sf-input sf-mp-filter"
+            />
+          </div>
+        )}
+
         <div
           role="tablist"
           aria-label={label}
-          className="sf-mp-tabs"
+          aria-orientation={isSidebar ? 'vertical' : 'horizontal'}
+          className={isSidebar ? 'sf-mp-tabs sf-mp-tabs-vertical' : 'sf-mp-tabs'}
           onKeyDown={onTabKeyDown}
         >
-          {pages.map((p, idx) => {
-            const selected = !showAll && p.id === current?.id;
-            return (
-              <button
-                key={p.id}
-                id={`${baseId}-tab-${p.id}`}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                aria-controls={`${baseId}-panel-${p.id}`}
-                tabIndex={selected || showAll ? 0 : -1}
-                className={selected ? 'sf-mp-tab active' : 'sf-mp-tab'}
-                onClick={() => selectPage(p.id)}
-              >
-                <span className="sf-mp-num">{String(idx + 1).padStart(2, '0')}</span>
-                <span>{p.label}</span>
-                {p.badge !== undefined && p.badge !== '' && (
-                  <span className="sf-mp-badge">{p.badge}</span>
-                )}
+          {visiblePages.length === 0 ? (
+            <div style={{ fontSize: 12, color: '#94a3b8', padding: '4px 8px', display: 'flex', gap: 8, alignItems: 'center' }}>
+              <span>No sub-page matched &ldquo;{filterText}&rdquo;</span>
+              <button type="button" className="sf-btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => setFilterText('')}>
+                Reset
               </button>
-            );
-          })}
+            </div>
+          ) : (
+            visiblePages.map((p) => {
+              const globalIdx = pages.findIndex((pg) => pg.id === p.id);
+              const selected = !showAll && p.id === current?.id;
+              const dotColor = p.tone ? TONE_COLOR[p.tone] : undefined;
+              return (
+                <button
+                  key={p.id}
+                  ref={(el) => {
+                    tabRefs.current[p.id] = el;
+                  }}
+                  id={`${baseId}-tab-${p.id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  aria-controls={`${baseId}-panel-${p.id}`}
+                  tabIndex={selected || showAll ? 0 : -1}
+                  title={p.summary}
+                  className={selected ? 'sf-mp-tab active' : 'sf-mp-tab'}
+                  onClick={() => selectPage(p.id)}
+                >
+                  <span className="sf-mp-num">{String(globalIdx + 1).padStart(2, '0')}</span>
+                  {dotColor && <span className="sf-mp-dot" style={{ background: dotColor, boxShadow: `0 0 8px ${dotColor}` }} aria-hidden />}
+                  <span className="sf-mp-tab-label">{p.label}</span>
+                  {p.badge !== undefined && p.badge !== '' && (
+                    <span className="sf-mp-badge">{p.badge}</span>
+                  )}
+                </button>
+              );
+            })
+          )}
         </div>
 
-        <button
-          type="button"
-          className={showAll ? 'sf-mp-all active' : 'sf-mp-all'}
-          aria-pressed={showAll}
-          onClick={() => {
-            triggerHaptic('tap');
-            setShowAll((v) => !v);
-          }}
-        >
-          {showAll ? 'Single Page View' : `All Pages (${pages.length})`}
-        </button>
+        <div className="sf-mp-tools">
+          <button
+            type="button"
+            className="sf-mp-all"
+            title={layout === 'sidebar' ? 'Switch to Top Tabs layout' : 'Switch to Left Directory Sidebar layout'}
+            aria-pressed={layout === 'sidebar'}
+            onClick={() => {
+              triggerHaptic('tap');
+              setLayout((l) => (l === 'topbar' ? 'sidebar' : 'topbar'));
+            }}
+          >
+            {layout === 'sidebar' ? 'Top Tabs' : 'Sidebar Index'}
+          </button>
+          <button
+            type="button"
+            className={showAll ? 'sf-mp-all active' : 'sf-mp-all'}
+            aria-pressed={showAll}
+            onClick={() => {
+              triggerHaptic('tap');
+              setShowAll((v) => !v);
+            }}
+          >
+            {showAll ? 'Single Page View' : `All Pages (${pages.length})`}
+          </button>
+        </div>
       </div>
 
-      {/* Focused Active Sub-Page or All-Pages Stack */}
-      {showAll ? (
-        <div className="sf-mp-stack">
-          {pages.map((p, idx) => (
-            <section
-              key={p.id}
-              id={`${baseId}-panel-${p.id}`}
-              aria-labelledby={`${baseId}-tab-${p.id}`}
-              className="sf-mp-section"
+      {/* Main Content Stage */}
+      <div className="sf-mp-main">
+        {showAll ? (
+          <div className="sf-mp-stack">
+            {pages.map((p, idx) => (
+              <section
+                key={p.id}
+                id={`${baseId}-panel-${p.id}`}
+                aria-labelledby={`${baseId}-tab-${p.id}`}
+                className="sf-mp-section"
+              >
+                <div className="sf-mp-section-head">
+                  <span className="sf-mp-num">{String(idx + 1).padStart(2, '0')}</span>
+                  {p.category && <span className="sf-mp-cat">{p.category}</span>}
+                  <strong>{p.label}</strong>
+                  {p.summary && <span className="sf-mp-summary">{p.summary}</span>}
+                </div>
+                <RenderBoundary
+                  label={`subpage-${p.id}`}
+                  fallback={
+                    <div className="sf-glass" style={{ borderRadius: 12, padding: 14, color: '#fda4af', fontSize: 13 }}>
+                      Section &ldquo;{p.label}&rdquo; encountered a rendering fault.
+                    </div>
+                  }
+                >
+                  {p.render()}
+                </RenderBoundary>
+              </section>
+            ))}
+          </div>
+        ) : (
+          current && (
+            <motion.section
+              key={current.id}
+              id={`${baseId}-panel-${current.id}`}
+              role="tabpanel"
+              aria-labelledby={`${baseId}-tab-${current.id}`}
+              initial={reduced ? false : { opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: reduced ? 0 : 0.22, ease: [0.22, 1, 0.36, 1] }}
+              className={printAll && !showAll ? 'sf-no-print' : undefined}
             >
-              <div className="sf-mp-section-head">
-                <span className="sf-mp-num">{String(idx + 1).padStart(2, '0')}</span>
-                <strong>{p.label}</strong>
-                {p.summary && <span className="sf-mp-summary">{p.summary}</span>}
+              <div className="sf-mp-context-bar sf-no-print">
+                <div className="sf-mp-breadcrumb">
+                  <span className="sf-mp-num">
+                    Page {activeIdx + 1} / {pages.length}
+                  </span>
+                  {current.category && <span className="sf-mp-cat">{current.category}</span>}
+                  <strong style={{ color: '#f8fafc', fontSize: 13 }}>{current.label}</strong>
+                  {current.summary && <span style={{ color: '#94a3b8' }}>— {current.summary}</span>}
+                </div>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginLeft: 'auto', flexWrap: 'wrap' }}>
+                  {current.kpis?.map((k) => (
+                    <span
+                      key={k.label}
+                      className="sf-mp-kpi"
+                      style={k.tone ? { borderColor: `${TONE_COLOR[k.tone]}55`, color: TONE_COLOR[k.tone] } : undefined}
+                    >
+                      <span style={{ opacity: 0.78 }}>{k.label}:</span> <b>{k.value}</b>
+                    </span>
+                  ))}
+                  <button
+                    type="button"
+                    className="sf-btn"
+                    style={{ padding: '4px 9px', fontSize: 11 }}
+                    onClick={copyCurrentLink}
+                    title={`Copy direct link to ${current.label} (?${queryParam}=${current.id})`}
+                  >
+                    {copiedLink ? 'Link Copied ✓' : 'Copy View Link'}
+                  </button>
+                </div>
               </div>
-              {p.render()}
-            </section>
-          ))}
-        </div>
-      ) : (
-        current && (
-          <motion.section
-            key={current.id}
-            id={`${baseId}-panel-${current.id}`}
-            role="tabpanel"
-            aria-labelledby={`${baseId}-tab-${current.id}`}
-            initial={reduced ? false : { opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: reduced ? 0 : 0.22, ease: [0.22, 1, 0.36, 1] }}
-            className={printAll && !showAll ? 'sf-no-print' : undefined}
-          >
-            {current.summary && (
-              <div className="sf-mp-context-bar">
-                <span className="sf-mp-num">
-                  Page {activeIdx + 1} of {pages.length}
-                </span>
-                <span>{current.summary}</span>
-              </div>
-            )}
-            {current.render()}
-          </motion.section>
-        )
-      )}
 
-      {/* Previous / Next Sub-Page Stepper Footer */}
-      {!showAll && pages.length > 1 && (
-        <nav aria-label="Sub-page stepper" className="sf-mp-pager sf-no-print">
-          <button
-            type="button"
-            className="sf-btn"
-            style={{ fontSize: 12, padding: '6px 12px' }}
-            disabled={activeIdx === 0}
-            onClick={() => activeIdx > 0 && selectPage(pages[activeIdx - 1].id)}
-          >
-            ← {activeIdx > 0 ? pages[activeIdx - 1].label : 'Start'}
-          </button>
-          <span style={{ fontSize: 11.5, color: '#64748b', fontFamily: 'var(--font-mono), monospace' }}>
-            {activeIdx + 1} / {pages.length}
-          </span>
-          <button
-            type="button"
-            className="sf-btn sf-btn-accent"
-            style={{ fontSize: 12, padding: '6px 12px' }}
-            disabled={activeIdx >= pages.length - 1}
-            onClick={() => activeIdx < pages.length - 1 && selectPage(pages[activeIdx + 1].id)}
-          >
-            {activeIdx < pages.length - 1 ? pages[activeIdx + 1].label : 'End'} →
-          </button>
-        </nav>
-      )}
+              <RenderBoundary
+                label={`subpage-${current.id}`}
+                fallback={
+                  <div className="sf-glass" style={{ borderRadius: 12, padding: 16, color: '#fda4af', fontSize: 13 }}>
+                    Sub-page &ldquo;{current.label}&rdquo; hit an unexpected error. Switch to another sub-page above or reload the view.
+                  </div>
+                }
+              >
+                {current.render()}
+              </RenderBoundary>
+            </motion.section>
+          )
+        )}
+
+        {/* Previous / Next Sub-Page Stepper Footer */}
+        {!showAll && pages.length > 1 && (
+          <nav aria-label="Sub-page stepper" className="sf-mp-pager sf-no-print">
+            <button
+              type="button"
+              className="sf-btn"
+              style={{ fontSize: 12, padding: '6px 12px' }}
+              disabled={activeIdx === 0}
+              onClick={() => activeIdx > 0 && selectPage(pages[activeIdx - 1].id)}
+            >
+              ← {activeIdx > 0 ? pages[activeIdx - 1].label : 'Start'}
+            </button>
+            <span style={{ fontSize: 11.5, color: '#64748b', fontFamily: 'var(--font-mono), monospace' }}>
+              {activeIdx + 1} / {pages.length} · Home / End / ← →
+            </span>
+            <button
+              type="button"
+              className="sf-btn sf-btn-accent"
+              style={{ fontSize: 12, padding: '6px 12px' }}
+              disabled={activeIdx >= pages.length - 1}
+              onClick={() => activeIdx < pages.length - 1 && selectPage(pages[activeIdx + 1].id)}
+            >
+              {activeIdx < pages.length - 1 ? pages[activeIdx + 1].label : 'End'} →
+            </button>
+          </nav>
+        )}
+      </div>
 
       {/* Print-All Mirror for A4 PDF exports when in Single-Page mode */}
       {printAll && !showAll && (
