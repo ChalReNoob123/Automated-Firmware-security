@@ -64,7 +64,17 @@ app.use(
     // caught this gap: "Failed to fetch" on the role change). Every method a
     // route implements must appear here or its preflight dies silently.
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'x-attestation-id', 'x-request-id', 'x-sf-proxy'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-attestation-id', 'x-request-id', 'x-sf-proxy', 'x-lb-affinity'],
+    exposedHeaders: [
+      'x-lb-node',
+      'x-lb-strategy',
+      'x-lb-active-nodes',
+      'x-lb-pool',
+      'x-lb-edge-node',
+      'x-lb-edge-strategy',
+      'x-lb-edge-active-nodes',
+      'x-lb-pools',
+    ],
     credentials: true, // refresh cookie flows on same-site origins (ports ignored)
   })
 );

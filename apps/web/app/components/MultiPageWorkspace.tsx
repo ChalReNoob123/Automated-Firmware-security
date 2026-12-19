@@ -1,5 +1,6 @@
 'use client';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { motion } from 'framer-motion';
 import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { sfxSelect } from '../audio/sfx';
@@ -34,7 +35,7 @@ const TONE_COLOR: Record<WorkspaceSubPageTone, string> = {
   neutral: '#64748b',
 };
 
-export default function MultiPageWorkspace({
+function MultiPageWorkspace({
   pages,
   defaultPage,
   activePage,
@@ -72,8 +73,33 @@ export default function MultiPageWorkspace({
   const [layout, setLayout] = useState<'topbar' | 'sidebar'>(defaultLayout);
   const [filterText, setFilterText] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
+  // The print-all mirror duplicates every page's React tree. Mount it ONLY while
+  // the browser is actually printing/exporting PDF instead of keeping a hidden
+  // always-rendered copy alive alongside the active page.
+  const [printing, setPrinting] = useState(false);
 
   const pageIdsKey = useMemo(() => pages.map((p) => p.id).join('|'), [pages]);
+
+  useEffect(() => {
+    if (!printAll) return;
+    const mq = typeof window.matchMedia === 'function' ? window.matchMedia('print') : null;
+    const enterPrint = () => {
+      flushSync(() => setPrinting(true));
+    };
+    const leavePrint = () => setPrinting(false);
+    const onMediaChange = (e: MediaQueryListEvent) => {
+      if (e.matches) enterPrint();
+      else leavePrint();
+    };
+    window.addEventListener('beforeprint', enterPrint);
+    window.addEventListener('afterprint', leavePrint);
+    mq?.addEventListener?.('change', onMediaChange);
+    return () => {
+      window.removeEventListener('beforeprint', enterPrint);
+      window.removeEventListener('afterprint', leavePrint);
+      mq?.removeEventListener?.('change', onMediaChange);
+    };
+  }, [printAll]);
 
   // Restore saved layout preference client-side without touching SSR markup
   useEffect(() => {
@@ -411,10 +437,9 @@ export default function MultiPageWorkspace({
               id={`${baseId}-panel-${current.id}`}
               role="tabpanel"
               aria-labelledby={`${baseId}-tab-${current.id}`}
-              initial={reduced ? false : { opacity: 0, y: 12, scale: 0.992, rotateX: 2.2 }}
-              animate={{ opacity: 1, y: 0, scale: 1, rotateX: 0 }}
-              transition={{ duration: reduced ? 0 : 0.28, ease: [0.22, 1, 0.36, 1] }}
-              style={{ transformPerspective: 1200 }}
+              initial={reduced ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: reduced ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
               className={printAll && !showAll ? 'sf-no-print' : undefined}
             >
               <div className="sf-mp-context-bar sf-no-print">
@@ -504,12 +529,17 @@ export default function MultiPageWorkspace({
         )}
       </div>
 
-      {/* Print-All Mirror for A4 PDF exports when in Single-Page mode */}
-      {printAll && !showAll && (
+      {/* Print-All Mirror for A4 PDF exports — mounted only during print media */}
+      {printAll && printing && !showAll && (
         <div className="sf-print-all-pages" aria-hidden="true">
           {pages.map((p) => (
             <div key={`print-${p.id}`} className="sf-print-section">
-              {p.render()}
+              <RenderBoundary
+                label={`print-subpage-${p.id}`}
+                fallback={<div className="sf-glass" style={{ padding: 14 }}>Section &ldquo;{p.label}&rdquo; unavailable in print export.</div>}
+              >
+                {p.render()}
+              </RenderBoundary>
             </div>
           ))}
         </div>
@@ -517,3 +547,5 @@ export default function MultiPageWorkspace({
     </div>
   );
 }
+
+export default memo(MultiPageWorkspace);

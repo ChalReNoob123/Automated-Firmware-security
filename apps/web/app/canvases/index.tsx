@@ -22,7 +22,9 @@ export function RadarCanvas() {
 }
 
 export function ReportsCanvas() {
-  return <PageCanvas theme="reports-ledger" opacity={0.52} />;
+  // Reports is a dense export workspace: paint the ledger backdrop once and keep
+  // the main thread + GPU fully available for tables, filters, and print preview.
+  return <PageCanvas theme="reports-ledger" opacity={0.42} mode="static" />;
 }
 
 export function AttacksCanvas() {

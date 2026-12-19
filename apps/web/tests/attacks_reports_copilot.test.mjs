@@ -19,8 +19,8 @@ const webAppDir = path.resolve(__dirname, '../app');
 
 const readAppFile = (rel) => fs.readFileSync(path.join(webAppDir, rel), 'utf8');
 
-test('SCENARIOS contains 36 comprehensive safe internal fixture scenarios including zero-day primitives', () => {
-  assert.equal(SCENARIOS.length, 36);
+test('SCENARIOS contains 48 comprehensive safe internal fixture scenarios including zero-day primitives', () => {
+  assert.equal(SCENARIOS.length, 48);
   const ids = SCENARIOS.map((s) => s.id);
   for (const requiredId of [
     'mirai-telnet',
@@ -59,11 +59,42 @@ test('SCENARIOS contains 36 comprehensive safe internal fixture scenarios includ
     'canfd-uds-seedkey-bypass',
     'container-runc-proc-escape',
     'ota-bsdiff-int-overflow',
+    'zigbee-touchlink-key-leak',
+    'zwave-s0-downgrade',
+    'lorawan-join-replay',
+    'modbus-write-coil-takeover',
+    'profinet-dcp-topology-spoof',
+    'onvif-rtsp-auth-bypass',
+    'iec61850-goose-spoof',
+    'ble-mesh-provisioning-oob',
+    'tr069-cwmp-auth-bypass',
+    'ipp-cups-browsed-rce',
+    'hl7-fhir-mllp-injection',
+    'coap-blockwise-amplification',
   ]) {
     assert.ok(ids.includes(requiredId), `Missing scenario ${requiredId}`);
   }
   const criticalCount = SCENARIOS.filter((s) => s.severity === 'critical').length;
   assert.ok(criticalCount >= 27, `Expected >= 27 critical scenarios, found ${criticalCount}`);
+
+  // Distinct device targets must not collapse onto identical class-level identifiers.
+  assert.equal(new Set(ids).size, SCENARIOS.length, 'Scenario IDs must be unique');
+  assert.equal(new Set(SCENARIOS.map((s) => s.cvePrecedent)).size, SCENARIOS.length, 'CVE precedents must be unique');
+  assert.equal(new Set(SCENARIOS.map((s) => s.cwe)).size, SCENARIOS.length, 'CWE IDs must be unique');
+  const syntheticToolNames = /\b(?:probe-fixture|gatt-sim|mqtt-sim|ota-sim|egress-sim|tlv-sim|ipc-sim|uart-sim|http-sim|prng-sim|upnp-sim|fmt-sim|rpc-sim|toctou-sim|dma-sim|uboot-sim|kfuzz-sim|eapol-sim|fault-sim|smc-sim|bpf-sim|dhcp-sim|xml-sim|nvram-sim|smm-sim|swd-sim|matter-sim|npu-sim|opcua-sim|rpmb-sim|pcie-sim|mpu-sim|tls-sim|uds-sim|oci-sim|bspatch-sim)\b/;
+  for (const sc of SCENARIOS) {
+    for (const frame of sc.terminalFrames) {
+      if (frame.kind === 'cmd') {
+        assert.match(frame.text, /^(?:analyst@forge-lab:~\$ )?[A-Za-z0-9][A-Za-z0-9._-]*\s/, `Command frame on ${sc.id} should invoke a real tool: ${frame.text}`);
+        assert.ok(!syntheticToolNames.test(frame.text), `Synthetic helper leaked in ${sc.id}: ${frame.text}`);
+      }
+    }
+    for (const step of sc.steps) {
+      if (step.kind === 'input') {
+        assert.ok(!syntheticToolNames.test(step.input), `Synthetic helper leaked in step of ${sc.id}: ${step.input}`);
+      }
+    }
+  }
 
   for (const sc of SCENARIOS) {
     assert.match(sc.cwe, /^CWE-\d+$/, `Invalid CWE on ${sc.id}`);

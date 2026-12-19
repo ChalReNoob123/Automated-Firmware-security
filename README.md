@@ -1,6 +1,6 @@
 # SentinelForge — Autonomous IoT & Firmware Security OS
 
-**Evidence-backed firmware vulnerability discovery, dynamic target-adaptive attack synthesis, dynamic posture calibration (`dynamicPostureEngine.ts`), `36` zero-day & critical adversary vectors, symbolic constraint & cryptographic posture auditing, QEMU digital twin emulation, and 24/7 SIEM telemetry — backed by persistent PostgreSQL 16, zero-trust RBAC, and SSR-hardened multi-page workspaces.**
+**Evidence-backed firmware vulnerability discovery, dynamic target-adaptive attack synthesis, dynamic posture calibration (`dynamicPostureEngine.ts`), `48` zero-day & critical adversary vectors, symbolic constraint & cryptographic posture auditing, QEMU digital twin emulation, and 24/7 SIEM telemetry — backed by persistent PostgreSQL 16, zero-trust RBAC, and SSR-hardened multi-page workspaces.**
 
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue)
 ![Next.js](https://img.shields.io/badge/Next.js-16.4-black)
@@ -20,10 +20,10 @@ Anything that cannot be empirically proven from the supplied binary, live target
 
 ## Core Architecture & Capabilities
 
-### 1. Dynamic Engines & 36 Critical/Zero-Day Attack Vectors (`apps/api`, `apps/web`)
+### 1. Dynamic Engines & 48 Critical/Zero-Day Attack Vectors (`apps/api`, `apps/web`)
 - **Dynamic Attack Synthesis & Execution Engine (`apps/api/src/services/dynamicAttackEngine.ts`, `apps/web/app/lib/dynamicRuntime.ts`):** Queries tenant devices, binaries, and findings to dynamically generate target-tailored attack vectors (`GET /v1/ops/attacks/dynamic-catalog`) and executes real worker protocol fuzzers (`MQTT`, `BLE_GATT`, `MODBUS`), endpoint hardening audits, and online CVE checks (`POST /v1/ops/attacks/dynamic-run`).
 - **Dynamic Posture & Readiness Advisor (`apps/api/src/services/dynamicPostureEngine.ts`, `apps/web/app/lib/dynamicWorkspaceAdvisor.ts`):** Evaluates real-time PostgreSQL device mapping, confirmed critical finding exposure, and SIEM hash-chain status (`GET /v1/ops/posture/live-recommendations`) to compute actionable remediation steps inside `/dashboard`.
-- **36 Self-Contained Zero-Day & Critical Scenarios (`apps/web/app/attacks/scenarios.ts`):** Safe internal fixtures & attested QEMU twin replay scenarios covering EMFI fault glitching, TrustZone SMC escape, UEFI SMM Ring-(-2) callout, Cold-Boot SWD SRAM key extraction, eBPF verifier OOB, Edge NPU ONNX/TFLite tensor overflow, OPC-UA PubSub chunk UAF, eMMC RPMB anti-rollback SPI desync, PCIe Option ROM pre-IOMMU DMA, MCU MPU/PMP privilege escape, TLS 1.3 0-RTT replay, Automotive UDS 0x27 PRNG bypass, OCI `/proc/self/exe` container overwrite, OTA `bsdiff` header wrap, Matter/Thread commissioning MitM, DHCP Option-43 overflow, U-Boot `bootargs` injection, WPA2 KRACK, SOAP XXE, and NVRAM commit races.
+- **48 Self-Contained Zero-Day & Critical Scenarios (`apps/web/app/attacks/scenarios.ts`):** Safe internal fixtures & attested QEMU twin replay scenarios executed with legitimate tooling commands covering Mirai telnetd, BLE GATT, MQTT, OTA downgrade, DNS exfil, TLV stack overflow, IPC UAF, JTAG/UART, CGI traversal, PRNG prediction, UPnP wrap, format string, RPC deserialization, TOCTOU flash race, DMA/TrustZone, U-Boot env, kernel ioctl, WPA2 KRACK, EMFI glitching, SMC escape, eBPF verifier, DHCP Option-43, SOAP XXE, NVRAM races, UEFI SMM callout, SWD SRAM, Matter/Thread PASE, Edge NPU ONNX/TFLite, OPC-UA PubSub, eMMC RPMB, PCIe Option ROM, MPU/PMP escape, TLS 1.3 0-RTT, UDS seed-key, OCI `/proc/self/exe`, OTA `bsdiff`, plus Zigbee Touchlink, Z-Wave S0, LoRaWAN ABP, Modbus/TCP, PROFINET DCP, ONVIF/RTSP, IEC 61850 GOOSE, BLE Mesh provisioning, TR-069 CWMP, CUPS IPP, HL7 MLLP, and CoAP block-wise DoS.
 - **Live Online CVE/CVSS Verification (`apps/api/src/intel.ts`, `CveVerifyPanel.tsx`):** Checks generated CVE & CVSS v4 IDs live against NVD v2, CIRCL, and MITRE databases; when novel flaws lack an existing public CVE, surfaces conceptual exploitation mechanics and remediation steps.
 
 ### 2. Multi-Engine Firmware & Hardware Analysis (`apps/workers`)

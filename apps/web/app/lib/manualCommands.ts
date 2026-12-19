@@ -35,7 +35,7 @@ export const MODULE_GUIDES: Record<string, ModuleGuideSpec> = {
     title: 'Safe Terminal Attack Simulator & Playbooks',
     headline: 'Deterministic IoT & Firmware Exploit Playbooks',
     description:
-      'Execute 24 non-destructive adversary & zero-day scenarios against internal fixture targets or your attested QEMU digital twin. Every scenario documents its wire/memory trigger, register/guard signature, CWE/CVE precedent, and verified defensive fix.',
+      'Execute 48 non-destructive adversary & zero-day scenarios against internal fixture targets or your attested QEMU digital twin. Every scenario documents its wire/memory trigger, register/guard signature, CWE/CVE precedent, and verified defensive fix.',
     primaryHref: '/attacks',
     primaryLabel: 'Open Attack Terminal',
     guideHref: '/attacks/playbooks',

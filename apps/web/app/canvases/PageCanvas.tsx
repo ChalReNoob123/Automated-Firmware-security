@@ -71,7 +71,16 @@ function getCachedGlowStamp(cA: string, cB?: string): HTMLCanvasElement {
 
 // High-performance 2D Canvas atmospheric backdrop with cached glow stamps,
 // quality-adaptive 120fps delta-time (dt) physics, IntersectionObserver, and visibilitychange pausing.
-export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasTheme; opacity?: number }) {
+export default function PageCanvas({
+  theme,
+  opacity = 0.58,
+  mode = 'animated',
+}: {
+  theme: CanvasTheme;
+  opacity?: number;
+  /** "static" paints one frame (plus resize repaints) with zero rAF/pointer listeners. */
+  mode?: 'animated' | 'static';
+}) {
   const ref = useRef<HTMLCanvasElement>(null);
   const quality = useQuality();
 
@@ -321,9 +330,16 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
       }
     };
 
-    if (reduced) {
-      draw(0, 1);
-      return () => ro.disconnect();
+    if (reduced || mode === 'static') {
+      ro.disconnect();
+      const paintOnce = () => {
+        resize();
+        draw(0, 1);
+      };
+      paintOnce();
+      const staticRo = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(paintOnce) : null;
+      staticRo?.observe(canvas);
+      return () => staticRo?.disconnect();
     }
 
     let raf = 0;
@@ -400,7 +416,7 @@ export default function PageCanvas({ theme, opacity = 0.58 }: { theme: CanvasThe
       ro.disconnect();
       window.removeEventListener('pointermove', onPointer);
     };
-  }, [theme, quality.tier, quality.bakeDpr]);
+  }, [theme, quality.tier, quality.bakeDpr, mode]);
 
   return (
     <canvas

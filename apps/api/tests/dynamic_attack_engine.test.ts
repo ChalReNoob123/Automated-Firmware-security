@@ -8,6 +8,7 @@ import request from 'supertest';
 import { app } from '../src/app.js';
 import { buildDynamicAttackCatalog, executeDynamicAttackRun } from '../src/services/dynamicAttackEngine.js';
 import { computeDynamicPosture } from '../src/services/dynamicPostureEngine.js';
+import { createDevice, createOrg } from '../src/store.js';
 
 describe('Dynamic Attack Engine, Posture Advisor & Ops Routes', () => {
   it('synthesizes and executes live dynamic attack vectors from backend worker modules', async () => {
@@ -29,6 +30,41 @@ describe('Dynamic Attack Engine, Posture Advisor & Ops Routes', () => {
     const posture = await computeDynamicPosture('test-org-dyn');
     expect(posture.readinessScore).toBeGreaterThanOrEqual(15);
     expect(posture.recommendations.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('derives distinct CVE, CWE, and CVSS identities for different IoT devices in one org', async () => {
+    const org = await createOrg(`dyn-identity-${Date.now()}`);
+    const ble = await createDevice({ orgId: org.id, name: 'Living-Room BLE Thermostat', transport: 'ble', fingerprint: 'aa:01' });
+    const wifi = await createDevice({ orgId: org.id, name: 'Utility Wi-Fi Energy Meter', transport: 'wifi', fingerprint: 'bb:02' });
+    const swd = await createDevice({ orgId: org.id, name: 'Pump SWD Controller', transport: 'swd', fingerprint: 'cc:03' });
+
+    const catalog = await buildDynamicAttackCatalog(org.id);
+    const deviceVectors = catalog.vectors.filter((v) => v.source === 'dynamic-device');
+    expect(deviceVectors).toHaveLength(3);
+
+    const forDevice = (id: string) => deviceVectors.find((v) => v.targetId === id)!;
+    const vBle = forDevice(ble.id);
+    const vWifi = forDevice(wifi.id);
+    const vSwd = forDevice(swd.id);
+
+    // Wireless targets still get target-specific identities despite sharing a class family.
+    expect(vBle.cvePrecedent).not.toBe(vWifi.cvePrecedent);
+    expect(vBle.cwe).not.toBe(vWifi.cwe);
+    expect(vBle.cvss).not.toBe(vWifi.cvss);
+
+    // Every target in the org has a globally distinct CVE/CWE/CVSS triple.
+    for (const key of ['cvePrecedent', 'cwe', 'cvss'] as const) {
+      const values = deviceVectors.map((v) => v[key]);
+      expect(new Set(values).size).toBe(deviceVectors.length);
+    }
+    expect(vSwd.cvss).toBeGreaterThanOrEqual(9.0);
+
+    // Running the same catalog again is deterministic for the same inventory.
+    const again = await buildDynamicAttackCatalog(org.id);
+    const againVectors = again.vectors.filter((v) => v.source === 'dynamic-device');
+    expect(againVectors.map((v) => [v.targetId, v.cvePrecedent, v.cwe, v.cvss])).toEqual(
+      deviceVectors.map((v) => [v.targetId, v.cvePrecedent, v.cwe, v.cvss]),
+    );
   });
 
   it('requires authentication for dynamic attack and posture advisor endpoints', async () => {
