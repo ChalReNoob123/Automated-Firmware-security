@@ -9,6 +9,7 @@ import { DecodeText, SplitWords } from './motionText';
 import { useStory } from './storyStore';
 import { sfxImpact } from './audio/sfx';
 import { API_URL } from './lib/auth';
+import { useStorySceneAllowed } from './lib/preloaderGate';
 import { useQuality } from './quality';
 
 // Lusion-style pinned storytelling: one tall scroll section (480vh) whose inner
@@ -154,6 +155,7 @@ export default function StoryStage() {
   const ref = useRef<HTMLDivElement>(null);
   const reduced = useSafeReducedMotion();
   const hydrated = useHydrated();
+  const sceneAllowed = useStorySceneAllowed();
   const p = useMotionValue(0);
   const [active, setActive] = useState(0);
   const stats = useStats();
@@ -234,7 +236,7 @@ export default function StoryStage() {
   return (
     <section ref={ref} style={{ height: '480vh', position: 'relative' }} aria-label="SentinelForge story">
       <div style={{ position: 'sticky', top: 0, height: '100vh', overflow: 'hidden', background: '#020617' }}>
-        {hydrated && !reduced && <StoryScene />}
+        {hydrated && !reduced && sceneAllowed && <StoryScene />}
         <div className="sf-hero-vignette" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} />
         {/* round 28: anamorphic letterbox bars — the story plays inside a frame */}
         <div className="sf-cinebar top" aria-hidden />

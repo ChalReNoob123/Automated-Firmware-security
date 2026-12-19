@@ -1,8 +1,9 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { sfxBlip } from './audio/sfx';
 import { BrandMark } from './components/BrandLogo';
+import { preloaderGate } from './lib/preloaderGate';
 
 // Lusion-style preloader: fullscreen calibration overlay with a live counter,
 // cycling boot status and a scan sweep, shown ONCE per browser session (full
@@ -22,16 +23,24 @@ export default function Preloader() {
   const [show, setShow] = useState(false);
   const [n, setN] = useState(0);
   const [s, setS] = useState(0);
+  const releaseTimer = useRef(0);
 
   useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     try {
       if (sessionStorage.getItem('sf_preloaded')) return;
       sessionStorage.setItem('sf_preloaded', '1');
-      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-      setShow(true);
     } catch {
-      setShow(true);
+      /* storage blocked: show the intro as before */
     }
+    // Keep the WebGL story scene off the main thread until the calibration
+    // overlay has finished sliding away, so its opening stays fluid.
+    preloaderGate.hold();
+    setShow(true);
+    return () => {
+      window.clearTimeout(releaseTimer.current);
+      preloaderGate.release();
+    };
   }, []);
 
   useEffect(() => {
@@ -53,7 +62,11 @@ export default function Preloader() {
         setS(STATUS.length - 1);
         sfxBlip(340, 980, 0.2, 0.024);
         hideTimer = window.setTimeout(() => {
-          if (alive) setShow(false);
+          if (!alive) return;
+          setShow(false);
+          // Safety release: never leave the landing scene gated if the exit
+          // animation is skipped or interrupted.
+          releaseTimer.current = window.setTimeout(() => preloaderGate.release(), 900);
         }, 200);
       }
     }, 60);
@@ -65,7 +78,12 @@ export default function Preloader() {
   }, [show]);
 
   return (
-    <AnimatePresence>
+    <AnimatePresence
+      onExitComplete={() => {
+        window.clearTimeout(releaseTimer.current);
+        preloaderGate.release();
+      }}
+    >
       {show && (
         <motion.div
           className="sf-preloader"

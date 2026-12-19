@@ -933,6 +933,7 @@ function Arcs() {
   useEffect(() => () => geom.dispose(), [geom]);
   const cursor = useRef(0);
   const cooldown = useRef(0.4);
+  const lit = useRef(false);
   useFrame((state, d) => {
     const p = useStory.getState().p;
     const a2 = seg(p, 0.26, 0.48);
@@ -945,7 +946,10 @@ function Arcs() {
 
     // regenerate one slot when the cooldown allows — faster crackling when hot
     cooldown.current -= d;
+    let regenerated = false;
     if (energy > 0.05 && cooldown.current <= 0) {
+      regenerated = true;
+      lit.current = true;
       cooldown.current = 0.16 - energy * 0.1;
       const slot = cursor.current;
       cursor.current = (cursor.current + 1) % ARC_SLOTS;
@@ -994,15 +998,26 @@ function Arcs() {
       }
     }
 
-    // global per-frame decay — every bolt cools toward darkness
-    const decay = Math.pow(0.06, d); // ~exponential fade, frame-rate independent
-    for (let i = 0; i < col.length; i += 3) {
-      col[i] *= decay;
-      col[i + 1] *= decay;
-      col[i + 2] *= decay;
+    // Skip buffer work entirely while every bolt has faded out; otherwise
+    // cool all live bolts toward darkness frame-rate independently.
+    if (lit.current) {
+      const decay = Math.pow(0.06, d);
+      let peak = 0;
+      for (let i = 0; i < col.length; i += 3) {
+        col[i] *= decay;
+        col[i + 1] *= decay;
+        col[i + 2] *= decay;
+        if (col[i] > peak) peak = col[i];
+        if (col[i + 1] > peak) peak = col[i + 1];
+        if (col[i + 2] > peak) peak = col[i + 2];
+      }
+      if (!regenerated && peak < 0.003) {
+        col.fill(0);
+        lit.current = false;
+      }
+      if (regenerated) geom.attributes.position.needsUpdate = true;
+      geom.attributes.color.needsUpdate = true;
     }
-    geom.attributes.position.needsUpdate = true;
-    geom.attributes.color.needsUpdate = true;
   });
   return (
     <lineSegments geometry={geom}>
@@ -1152,11 +1167,16 @@ export default function StoryScene() {
   }, []);
 
   return (
-    <div ref={hostRef} style={{ position: 'absolute', inset: 0 }} data-cursor="drag">
+    <div ref={hostRef} className="sf-story-scene" style={{ position: 'absolute', inset: 0 }} data-cursor="drag">
       <RenderBoundary label="StoryScene">
         <Canvas
           frameloop={active ? 'always' : 'demand'}
           dpr={q.dpr}
+          // Layout-pixel measurement: getBoundingClientRect reflects CSS
+          // transforms on ancestors, which previously baked a shrunken size
+          // into the canvas (leaving an empty strip on the right) when a
+          // page-enter animation was mid-flight during mount.
+          resize={{ offsetSize: true }}
           camera={{ position: [0, 1.4, 12.5], fov: 55 }}
           gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}
           style={{ position: 'absolute', inset: 0 }}
