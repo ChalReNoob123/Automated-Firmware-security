@@ -194,10 +194,14 @@ const ApiDot = memo(function ApiDot({ compact = false }: { compact?: boolean }) 
   const [up, setUp] = useState<boolean | null>(null);
   useEffect(() => {
     let live = true;
+    let inFlight = false;
+    let timer = 0;
+
     const ping = async () => {
-      if (document.visibilityState !== 'visible') return;
+      if (!live || inFlight || document.visibilityState !== 'visible') return;
+      inFlight = true;
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = ctrl ? window.setTimeout(() => ctrl.abort(), 4500) : 0;
+      const abortTimer = ctrl ? window.setTimeout(() => ctrl.abort(), 4500) : 0;
       try {
         let r = await fetch('/api/proxy/health', ctrl ? { signal: ctrl.signal } : undefined);
         if (!r.ok && r.status === 404) {
@@ -207,25 +211,47 @@ const ApiDot = memo(function ApiDot({ compact = false }: { compact?: boolean }) 
       } catch {
         if (live) setUp(false);
       } finally {
-        if (timer) window.clearTimeout(timer);
+        inFlight = false;
+        if (abortTimer) window.clearTimeout(abortTimer);
       }
     };
-    void ping();
-    const t = setInterval(ping, 20000);
+
+    // Only hold a timer while the tab is visible — hidden tabs cost zero wakeups.
+    const startPolling = () => {
+      if (timer) window.clearInterval(timer);
+      timer = 0;
+      if (document.visibilityState !== 'visible') return;
+      void ping();
+      timer = window.setInterval(ping, 20_000);
+    };
+
+    startPolling();
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        startPolling();
+      } else if (timer) {
+        window.clearInterval(timer);
+        timer = 0;
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
     return () => {
       live = false;
-      clearInterval(t);
+      if (timer) window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
     };
   }, []);
-  const color = up === null ? '#64748b' : up ? '#34d399' : '#f43f5e';
+
+  const state = up === null ? 'checking' : up ? 'online' : 'offline';
   const label = up === null ? 'API Checking' : up ? 'API Online' : 'API Offline';
   return (
-    <span className="sf-api-pill" title={label}>
-      <span
-        className={`sf-api-dot${up ? ' live' : ''}`}
-        style={{ width: 7, height: 7, borderRadius: '50%', background: color, boxShadow: `0 0 8px ${color}`, flexShrink: 0 }}
-      />
-      {!compact && <span style={{ color: up === false ? '#fda4af' : '#cbd5e1' }}>{label}</span>}
+    <span
+      className={`sf-api-pill sf-api-pill--${state}${compact ? ' sf-api-pill--compact' : ''}`}
+      title={label}
+    >
+      <span className={`sf-api-dot${up ? ' live' : ''}`} aria-hidden="true" />
+      {!compact && <span className="sf-api-label">{label}</span>}
+      {compact && <span className="sf-sr-only">{label}</span>}
     </span>
   );
 });
@@ -234,6 +260,7 @@ const Clock = memo(function Clock({ compact = false }: { compact?: boolean }) {
   const [label, setLabel] = useState('');
   const [title, setTitle] = useState('Local time');
   useEffect(() => {
+    if (compact) return;
     const timeFmt = new Intl.DateTimeFormat(undefined, {
       hour: '2-digit',
       minute: '2-digit',
@@ -244,7 +271,10 @@ const Clock = memo(function Clock({ compact = false }: { compact?: boolean }) {
     const tzPart = zoneFmt.formatToParts(new Date()).find((p) => p.type === 'timeZoneName')?.value;
     const tz = (tzPart ?? zoneFmt.resolvedOptions().timeZone ?? 'LOCAL').replace(/^GMT\+5:30$/i, 'IST');
     let lastMinute = -1;
-    const fmt = () => {
+    let timer = 0;
+    const tick = () => {
+      window.clearTimeout(timer);
+      timer = 0;
       if (document.visibilityState !== 'visible') return;
       const now = new Date();
       setLabel(`${timeFmt.format(now)} ${tz}`);
@@ -253,11 +283,21 @@ const Clock = memo(function Clock({ compact = false }: { compact?: boolean }) {
         lastMinute = minuteKey;
         setTitle(now.toLocaleString());
       }
+      // Wall-clock aligned self-scheduling tick: no drift, no wakeups while hidden/collapsed.
+      timer = window.setTimeout(tick, 1000 - (now.getTime() % 1000) + 16);
     };
-    fmt();
-    const iv = setInterval(fmt, 1000);
-    return () => clearInterval(iv);
-  }, []);
+    const onVis = () => {
+      window.clearTimeout(timer);
+      timer = 0;
+      if (document.visibilityState === 'visible') tick();
+    };
+    tick();
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [compact]);
   if (compact) return null;
   return (
     <span className="sf-clock" title={title}>
@@ -285,9 +325,12 @@ const LiveOpsPill = memo(function LiveOpsPill({
       return;
     }
     let live = true;
+    let inFlight = false;
+    let timer = 0;
 
     const pollOps = async () => {
-      if (!live || document.visibilityState !== 'visible') return;
+      if (!live || inFlight || document.visibilityState !== 'visible') return;
+      inFlight = true;
       try {
         const [lbRes, scanRes] = await Promise.all([
           apiFetch('/v1/ops/load-balancer/status'),
@@ -314,50 +357,85 @@ const LiveOpsPill = memo(function LiveOpsPill({
         }
       } catch {
         /* non-fatal status telemetry */
+      } finally {
+        inFlight = false;
       }
     };
 
-    void pollOps();
-    const iv = window.setInterval(pollOps, 30_000);
+    // Pause the 30s /v1/ops/* poll completely while hidden; resume instantly on return.
+    const startPolling = () => {
+      if (timer) window.clearInterval(timer);
+      timer = 0;
+      if (document.visibilityState !== 'visible') return;
+      void pollOps();
+      timer = window.setInterval(pollOps, 30_000);
+    };
+
+    startPolling();
     const onVis = () => {
-      if (document.visibilityState === 'visible') void pollOps();
+      if (document.visibilityState === 'visible') {
+        startPolling();
+      } else if (timer) {
+        window.clearInterval(timer);
+        timer = 0;
+      }
     };
     document.addEventListener('visibilitychange', onVis);
     return () => {
       live = false;
-      window.clearInterval(iv);
+      if (timer) window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVis);
     };
   }, [signedIn]);
 
-  if (!signedIn || compact || !ops) return null;
+  if (!signedIn || !ops) return null;
 
   const isWarn = ops.scanStatus === 'vulnerable' || (ops.totalNodes > 0 && ops.healthyNodes < ops.totalNodes);
-  const dotColor = isWarn ? '#fbbf24' : '#34d399';
-  const lbText = ops.totalNodes > 0 ? `LB ${ops.healthyNodes}/${ops.totalNodes}` : 'LB READY';
-  const scanText = ops.scanScore !== null ? `SCAN ${ops.scanScore}%` : ops.scanStatus?.toUpperCase() ?? '24/7 ON';
+  const lbValue = ops.totalNodes > 0 ? `${ops.healthyNodes}/${ops.totalNodes}` : 'Ready';
+  const scanValue = ops.scanScore !== null ? `${ops.scanScore}%` : (ops.scanStatus ?? '24/7');
+  const lbText = `LB ${lbValue}`;
+  const scanText = `Scan ${scanValue}`;
+  const score = ops.scanScore !== null ? Math.max(0, Math.min(100, ops.scanScore)) : null;
+  const title = `Load balancer ${lbValue} · ${scanText} — open SIEM & Watchdog`;
+  const ariaLabel = `System readiness: ${lbText}, ${scanText}`;
+
+  if (compact) {
+    return (
+      <a
+        href="/telemetry"
+        className={`sf-live-ops-pill sf-live-ops-pill--mini${isWarn ? ' is-warn' : ''}`}
+        title={title}
+        aria-label={ariaLabel}
+      >
+        <span className="sf-live-ops-beacon" aria-hidden="true" />
+      </a>
+    );
+  }
 
   return (
     <a
       href="/telemetry"
-      className="sf-live-ops-pill"
-      title="Load Balancer & 24/7 Self-Scanner status — open SIEM & Watchdog"
-      aria-label={`System readiness: ${lbText}, ${scanText}`}
+      className={`sf-live-ops-pill${isWarn ? ' is-warn' : ''}`}
+      title={title}
+      aria-label={ariaLabel}
     >
-      <span
-        style={{
-          width: 6,
-          height: 6,
-          borderRadius: '50%',
-          background: dotColor,
-          boxShadow: `0 0 8px ${dotColor}`,
-          flexShrink: 0,
-        }}
-        aria-hidden="true"
-      />
-      <span>{lbText}</span>
-      <span aria-hidden="true" style={{ opacity: 0.45 }}>·</span>
-      <span style={{ color: isWarn ? '#fde68a' : '#6ee7b7' }}>{scanText}</span>
+      <span className="sf-live-ops-row">
+        <span className="sf-live-ops-beacon" aria-hidden="true" />
+        <span className="sf-live-ops-metric">
+          <span className="sf-live-ops-key">LB</span>
+          <strong>{lbValue}</strong>
+        </span>
+        <span className="sf-live-ops-sep" aria-hidden="true" />
+        <span className="sf-live-ops-metric">
+          <span className="sf-live-ops-key">Scan</span>
+          <strong>{scanValue}</strong>
+        </span>
+      </span>
+      {score !== null && (
+        <span className="sf-live-ops-meter" aria-hidden="true">
+          <i style={{ width: `${score}%` }} />
+        </span>
+      )}
     </a>
   );
 });
@@ -372,27 +450,41 @@ const OperatorStatus = memo(function OperatorStatus({
   compact?: boolean;
 }) {
   if (!me) return null;
+  const badge = me.username.slice(0, 2).toUpperCase();
+  const roleLabel = me.role.trim() || 'Operator';
   if (compact) {
     return (
-      <a href="/account" className="sf-user-chip sf-user-chip-compact" title={`${me.username} (${me.role})`}>
-        {me.username.slice(0, 2).toUpperCase()}
+      <a
+        href="/account"
+        className="sf-user-chip sf-user-chip-compact"
+        title={`${me.username} · ${roleLabel}`}
+        aria-label={`Account: ${me.username} (${roleLabel})`}
+      >
+        {badge}
       </a>
     );
   }
   return (
     <div className="sf-session-card">
-      <a href="/account" className="sf-nav-avatar" title={`${me.username} (${me.role})`}>
-        {me.username.slice(0, 2).toUpperCase()}
+      <a
+        href="/account"
+        className="sf-nav-avatar"
+        title={`${me.username} · ${roleLabel}`}
+        aria-label={`Account: ${me.username}`}
+      >
+        {badge}
       </a>
       <div className="sf-session-meta">
-        <a href="/account" className="sf-user-chip" title={me.username} style={{ textDecoration: 'none' }}>
+        <a href="/account" className="sf-user-chip" title={me.username}>
           {me.username}
         </a>
-        <span className="sf-role-tag">{me.role.toUpperCase()}</span>
+        <span className="sf-role-tag" title={`Workspace role: ${roleLabel}`}>{roleLabel}</span>
       </div>
       <button
         type="button"
         className="sf-signout-btn"
+        aria-label="Sign out"
+        title="Sign out"
         onClick={async () => {
           triggerHaptic('tap');
           await logoutEverywhere();
@@ -400,7 +492,21 @@ const OperatorStatus = memo(function OperatorStatus({
           location.href = '/login';
         }}
       >
-        Sign out
+        <svg
+          width="15"
+          height="15"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+          <polyline points="16 17 21 12 16 7" />
+          <line x1="21" y1="12" x2="9" y2="12" />
+        </svg>
       </button>
     </div>
   );
@@ -461,9 +567,19 @@ export default function Nav() {
   }, [path]);
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 8);
-    onScroll();
+    let last = window.scrollY > 8;
+    if (last) setScrolled(true);
+    const onScroll = () => {
+      const next = window.scrollY > 8;
+      if (next === last) return;
+      last = next;
+      setScrolled(next);
+    };
     window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
     try {
       const saved = localStorage.getItem('sf_nav_collapsed') === '1';
       if (saved) {
@@ -505,7 +621,6 @@ export default function Nav() {
     window.addEventListener('keydown', onKey);
     window.addEventListener('sf:open-help', onOpenHelp);
     return () => {
-      window.removeEventListener('scroll', onScroll);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('sf:open-help', onOpenHelp);
     };
@@ -531,30 +646,48 @@ export default function Nav() {
   const closePerf = useCallback(() => setPerfOpen(false), []);
   const closeHelp = useCallback(() => setHelpOpen(false), []);
   const closeMenu = useCallback(() => setMenu(false), []);
+  const clearMe = useCallback(() => setMe(null), []);
 
   useEffect(() => {
     const el = linksRef.current;
     if (!el) return;
     let cachedLink: HTMLElement | null = null;
     let cachedRect: DOMRect | null = null;
+    let pendingLink: HTMLElement | null = null;
+    let px = 0;
+    let py = 0;
+    let raf = 0;
     const invalidate = () => {
       cachedLink = null;
       cachedRect = null;
     };
-    const move = (e: PointerEvent) => {
-      const link = (e.target as Element | null)?.closest?.('.sf-nav-link') as HTMLElement | null;
+    const flush = () => {
+      raf = 0;
+      const link = pendingLink;
+      pendingLink = null;
       if (!link) return;
       if (link !== cachedLink || !cachedRect) {
         cachedLink = link;
         cachedRect = link.getBoundingClientRect();
       }
-      link.style.setProperty('--nx', `${e.clientX - cachedRect.left}px`);
-      link.style.setProperty('--ny', `${e.clientY - cachedRect.top}px`);
+      link.style.setProperty('--nx', `${px - cachedRect.left}px`);
+      link.style.setProperty('--ny', `${py - cachedRect.top}px`);
+    };
+    const move = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
+      const link = (e.target as Element | null)?.closest?.('.sf-nav-link') as HTMLElement | null;
+      if (!link) return;
+      pendingLink = link;
+      px = e.clientX;
+      py = e.clientY;
+      // Coalesce to at most one CSS-variable write pair per animation frame.
+      if (!raf) raf = requestAnimationFrame(flush);
     };
     el.addEventListener('pointermove', move, { passive: true });
     el.addEventListener('scroll', invalidate, { passive: true });
     window.addEventListener('resize', invalidate, { passive: true });
     return () => {
+      if (raf) cancelAnimationFrame(raf);
       el.removeEventListener('pointermove', move);
       el.removeEventListener('scroll', invalidate);
       window.removeEventListener('resize', invalidate);
@@ -705,17 +838,22 @@ export default function Nav() {
           )}
         </nav>
 
-        {/* Bottom Telemetry Dock */}
+        {/* Bottom workspace dock: status readout, utility tools, audio/haptics, operator */}
         <div className="sf-nav-dock">
-          <div className={collapsed ? 'sf-dock-telemetry-split compact' : 'sf-dock-telemetry-split'}>
-            <ApiDot compact={collapsed} />
-            <Clock compact={collapsed} />
+          <div className="sf-dock-status">
+            <div className="sf-dock-status-row">
+              <ApiDot compact={collapsed} />
+              <Clock compact={collapsed} />
+            </div>
+            <LiveOpsPill signedIn={signedIn} compact={collapsed} />
           </div>
 
-          <LiveOpsPill signedIn={signedIn} compact={collapsed} />
-
-          {/* Clean single-row utility controls without decorative icon clutter */}
-          <div className={collapsed ? 'sf-dock-tools sf-dock-tools-clean compact' : 'sf-dock-tools sf-dock-tools-clean'}>
+          {/* One shared segmented row for workspace tools (icon + clear text label) */}
+          <div
+            className={collapsed ? 'sf-dock-tools sf-dock-tools-clean compact' : 'sf-dock-tools sf-dock-tools-clean'}
+            role="group"
+            aria-label="Workspace tools"
+          >
             <button
               type="button"
               className={`sf-dock-tool-btn${helpOpen ? ' active' : ''}`}
@@ -727,53 +865,73 @@ export default function Nav() {
                 setHelpOpen((v) => !v);
               }}
             >
-              <span>{collapsed ? '?' : 'Help'}</span>
+              <svg className="sf-dock-tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M9.6 9.3a2.5 2.5 0 1 1 3.5 2.3c-.8.4-1.1.9-1.1 1.7" />
+                <line x1="12" y1="16.6" x2="12.01" y2="16.6" />
+              </svg>
+              {!collapsed && <span className="sf-dock-tool-label">Help</span>}
             </button>
-            {!collapsed && (
-              <button
-                type="button"
-                className={`sf-dock-tool-btn${perfOpen ? ' active' : ''}`}
-                aria-label="Toggle 120 FPS and Memory telemetry HUD"
-                aria-expanded={perfOpen}
-                title="Frame & Memory Telemetry"
-                onClick={() => {
-                  triggerHaptic('tap');
-                  setPerfOpen((v) => !v);
-                }}
-              >
-                <span>Perf</span>
-              </button>
-            )}
-            {!collapsed && (
-              <button
-                type="button"
-                className="sf-dock-tool-btn"
-                aria-label="Open workspace index"
-                aria-expanded={menu}
-                title={`All ${TOTAL_MODULES} workspace modules`}
-                onClick={() => {
-                  triggerHaptic('select');
-                  setMenu(true);
-                }}
-              >
-                <span>Index</span>
-              </button>
-            )}
-          </div>
-
-          {!collapsed && (
             <button
               type="button"
-              className="sf-dock-quiet-haptic"
-              aria-label="AUDIO + HAPTIC ACTIVE"
-              title="Tactile haptics and confirmation audio enabled — click to test impulse"
-              onClick={() => triggerHaptic('select')}
+              className={`sf-dock-tool-btn${perfOpen ? ' active' : ''}`}
+              aria-label="Toggle 120 FPS and Memory telemetry HUD"
+              aria-expanded={perfOpen}
+              title="Frame & Memory Telemetry"
+              onClick={() => {
+                triggerHaptic('tap');
+                setPerfOpen((v) => !v);
+              }}
             >
-              <span>Audio &amp; Haptics</span>
-              <span className="sf-dock-audio-state">On</span>
+              <svg className="sf-dock-tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <polyline points="3 12 7 12 10 5 14 19 17 12 21 12" />
+              </svg>
+              {!collapsed && <span className="sf-dock-tool-label">Perf</span>}
             </button>
-          )}
-          <OperatorStatus me={me} onSignedOut={() => setMe(null)} compact={collapsed} />
+            <button
+              type="button"
+              className={`sf-dock-tool-btn${menu ? ' active' : ''}`}
+              aria-label="Open workspace index"
+              aria-expanded={menu}
+              title={`All ${TOTAL_MODULES} workspace modules`}
+              onClick={() => {
+                triggerHaptic('select');
+                setMenu(true);
+              }}
+            >
+              <svg className="sf-dock-tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7" rx="1.6" />
+                <rect x="14" y="3" width="7" height="7" rx="1.6" />
+                <rect x="3" y="14" width="7" height="7" rx="1.6" />
+                <rect x="14" y="14" width="7" height="7" rx="1.6" />
+              </svg>
+              {!collapsed && <span className="sf-dock-tool-label">Index</span>}
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className="sf-dock-quiet-haptic"
+            aria-label="AUDIO + HAPTIC ACTIVE"
+            title="Audio and haptic feedback on — click to play a test cue"
+            onClick={() => triggerHaptic('select')}
+          >
+            <span className="sf-dock-quiet-icon" aria-hidden="true">
+              <span className="sf-eq">
+                <i />
+                <i />
+                <i />
+              </span>
+            </span>
+            {!collapsed && (
+              <>
+                <span className="sf-dock-quiet-label">Audio &amp; haptics</span>
+                <span className="sf-dock-audio-state">On</span>
+              </>
+            )}
+          </button>
+
+          <OperatorStatus me={me} onSignedOut={clearMe} compact={collapsed} />
         </div>
       </aside>
       <PerfHud open={perfOpen} onClose={closePerf} />
