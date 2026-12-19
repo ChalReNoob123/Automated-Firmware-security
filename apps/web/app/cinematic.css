@@ -1455,6 +1455,14 @@ html.sf-cursor-on * { cursor: none !important; }
   z-index: 5;
 }
 
+/* the WebGL stage mounts once the opening preloader has cleared; a short
+   opacity-only fade hides renderer warmup without adding a transform layer */
+.sf-story-scene { animation: sf-scene-in 0.5s ease-out 0.06s backwards; }
+@keyframes sf-scene-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 /* act rail + scroll cue */
 .sf-story-rail {
   position: absolute;
@@ -1642,19 +1650,19 @@ html {
   background: linear-gradient(180deg, rgba(34, 211, 238, 0.6), rgba(168, 85, 247, 0.6));
 }
 
-/* page-enter choreography: every full page load lands with a soft rise */
+/* page-enter choreography: every full page load lands with a soft fade.
+   Opacity-only on purpose: the previous perspective/rotateX/translateZ rise on
+   the whole page wrapper (two nested wrappers on `/`) kept a 3D transform
+   layer alive over the 480vh story, distorted ResizeObserver's initial canvas
+   measurements (causing the right-edge blank strip) and made the opening
+   stutter while WebGL compiled. `backwards` drops the animation styles once
+   the fade settles instead of holding a compositor layer forever. */
 @media (prefers-reduced-motion: no-preference) {
-  .sf-page, .sf-fade-in { animation: sf-page-in 0.65s cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .sf-page, .sf-fade-in { animation: sf-page-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 }
 @keyframes sf-page-in {
-  from {
-    opacity: 0;
-    transform: perspective(1500px) translate3d(0, 18px, -32px) rotateX(2deg) scale(0.99);
-  }
-  to {
-    opacity: 1;
-    transform: perspective(1500px) translate3d(0, 0, 0) rotateX(0deg) scale(1);
-  }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 /* ---------------- round-9: depth + ambient-dynamics layer ---------------- */

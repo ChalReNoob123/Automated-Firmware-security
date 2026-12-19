@@ -293,8 +293,9 @@ export default function PostFX({
   const vel = useRef(0);
   const target = useRef(0);
   const lastP = useRef(0);
-  // rolling frame-time window for adaptive resolution
-  const perf = useRef({ frames: 0, acc: 0 });
+  // rolling frame-time window for adaptive resolution (warmup skips boot
+  // shader-compile spikes, 24-frame windows react in ~0.4 s at 60 fps)
+  const perf = useRef({ frames: 0, acc: 0, warmup: 0, good: 0 });
 
   useEffect(() => {
     let lx = 0;
@@ -488,21 +489,39 @@ export default function PostFX({
     gl.setRenderTarget(null);
     gl.render(passes.grade.renderScene, passes.grade.cam);
 
-    // adaptive resolution: a 72-frame rolling average decides at ~2.6 s
-    // intervals. Falling over 21 ms (≈48 fps) sheds 10% of the raster; holding
-    // under 11.5 ms (≈87 fps) with headroom earns 6% back. Hysteresis is wide
-    // on purpose — a single GC hitch must never trigger a resize cascade.
+    // adaptive resolution: short warmup (compilation hitch) then 24-frame
+    // averages. A sustained slower tempo sheds raster quickly (16% when under
+    // ~33 fps, 8% under ~44 fps) with a 0.55x floor, while recovery to native
+    // only happens after three calm windows (~1.2 s) so a single GC/compile
+    // hiccup can never cause an up/down resize cascade.
     const pf = perf.current;
+    if (pf.warmup < 8) {
+      pf.warmup += 1;
+      return;
+    }
     pf.frames += 1;
     pf.acc += Math.min(64, delta * 1000);
-    if (pf.frames >= 72) {
+    if (pf.frames >= 24) {
       const avg = pf.acc / pf.frames;
       pf.frames = 0;
       pf.acc = 0;
       const curScale = resScaleRef.current;
       let nextScale = curScale;
-      if (avg > 21 && curScale > 0.62) nextScale = Math.max(0.62, Math.round((curScale - 0.1) * 100) / 100);
-      else if (avg < 11.5 && curScale < 1) nextScale = Math.min(1, Math.round((curScale + 0.06) * 100) / 100);
+      if (avg > 30 && curScale > 0.55) {
+        nextScale = Math.max(0.55, Math.round((curScale - 0.16) * 100) / 100);
+        pf.good = 0;
+      } else if (avg > 22.5 && curScale > 0.55) {
+        nextScale = Math.max(0.55, Math.round((curScale - 0.08) * 100) / 100);
+        pf.good = 0;
+      } else if (avg < 12.5 && curScale < 1) {
+        pf.good += 1;
+        if (pf.good >= 3) {
+          nextScale = Math.min(1, Math.round((curScale + 0.05) * 100) / 100);
+          pf.good = 0;
+        }
+      } else {
+        pf.good = 0;
+      }
       if (nextScale !== curScale) {
         resScaleRef.current = nextScale;
         const nw = Math.max(2, Math.round(size.width * dpr * nextScale));

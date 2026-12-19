@@ -308,3 +308,45 @@ test('MultiPageWorkspace partitions dense workspaces into URL-synced accessible 
   assert.match(bannerSrc, /sf-process-engines/);
   assert.match(bannerSrc, /sf-process-summary/);
 });
+
+test('Opening sequence: transform-free page fade, transform-proof canvas sizing, preloader-gated WebGL boot, and fast adaptive resolution', () => {
+  const css = readAppFile('cinematic.css');
+  const pageIn = css.slice(css.indexOf('@keyframes sf-page-in'));
+  const pageInBlock = pageIn.slice(0, pageIn.indexOf('}', pageIn.indexOf('to {')) + 1);
+  assert.match(css, /\.sf-page, \.sf-fade-in \{ animation: sf-page-in [^}]+ backwards; \}/);
+  assert.doesNotMatch(pageInBlock, /perspective|rotateX|translateZ|scale\(/);
+  assert.match(pageInBlock, /from \{ opacity: 0; \}/);
+  assert.match(pageInBlock, /to \{ opacity: 1; \}/);
+
+  // Landing page must not nest a second fade wrapper inside template.tsx's fade.
+  assert.doesNotMatch(readAppFile('page.tsx'), /className="sf-fade-in"/);
+  assert.match(readAppFile('template.tsx'), /className="sf-fade-in"/);
+
+  // R3F's default getBoundingClientRect measurement is skewed by ancestor CSS
+  // transforms; offsetSize measures true layout pixels so the canvas always
+  // spans the full host (no blank strip on the right edge).
+  const storyScene = readAppFile('StoryScene.tsx');
+  assert.match(storyScene, /resize=\{\{ offsetSize: true \}\}/);
+  assert.match(storyScene, /className="sf-story-scene"/);
+  assert.match(storyScene, /if \(lit\.current\)/);
+  assert.match(css, /@keyframes sf-scene-in\s*\{\s*from \{ opacity: 0; \}\s*to \{ opacity: 1; \}\s*\}/);
+
+  // Heavy WebGL boot waits for the once-per-session preloader exit; repeat
+  // visits and reduced-motion open the gate immediately.
+  const gate = readAppFile('lib/preloaderGate.ts');
+  assert.match(gate, /useSyncExternalStore/);
+  assert.match(gate, /hold\(\)/);
+  assert.match(gate, /release\(\)/);
+  const preloader = readAppFile('Preloader.tsx');
+  assert.match(preloader, /preloaderGate\.hold\(\)/);
+  assert.match(preloader, /onExitComplete/);
+  assert.match(preloader, /preloaderGate\.release\(\)/);
+  const storyStage = readAppFile('StoryStage.tsx');
+  assert.match(storyStage, /useStorySceneAllowed\(\)/);
+  assert.match(storyStage, /hydrated && !reduced && sceneAllowed && <StoryScene \/>/);
+
+  const postFx = readAppFile('post/PostFX.tsx');
+  assert.match(postFx, /pf\.frames >= 24/);
+  assert.match(postFx, /warmup/);
+  assert.match(postFx, /0\.55/);
+});
