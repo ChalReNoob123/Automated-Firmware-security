@@ -376,17 +376,35 @@ export async function verifyCveOnline(
 
 export async function verifyCveBatch(
   cveIds: string[],
-  opts?: { fetchFn?: typeof fetch; bypassVitestGuard?: boolean },
+  opts?: { fetchFn?: typeof fetch; bypassVitestGuard?: boolean; timeoutMs?: number },
 ): Promise<Map<string, CveInternetCheck>> {
   const unique = [...new Set(cveIds.map((c) => c.trim().toUpperCase()).filter((c) => CVE_ID_RE.test(c)))].slice(0, 5);
   const out = new Map<string, CveInternetCheck>();
   const hasTestSeam = Boolean(opts?.fetchFn || testFetchOverride || opts?.bypassVitestGuard);
   if ((process.env.VITEST && !hasTestSeam) || unique.length === 0) return out;
-  const results = await Promise.allSettled(unique.map((id) => verifyCveOnline(id, opts)));
-  results.forEach((res, i) => {
-    if (res.status === 'fulfilled') out.set(unique[i], res.value);
+  const work = Promise.allSettled(unique.map((id) => verifyCveOnline(id, opts))).then((results) => {
+    results.forEach((res, i) => {
+      if (res.status === 'fulfilled') out.set(unique[i], res.value);
+    });
+    return out;
   });
-  return out;
+  const budget = opts?.timeoutMs;
+  if (!budget || budget <= 0) return work;
+  // Bounded wait: slow upstream registries must never stall the caller (e.g.
+  // /v1/ops/reports/dossier on Vercel's serverless/proxy time budget). The
+  // abandoned lookups continue in the background and warm the CVE LRU cache.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<Map<string, CveInternetCheck>>((resolve) => {
+        timer = setTimeout(() => resolve(new Map()), budget);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 // Poll NVD for CVEs modified since `since` (ISO). NVD mandates BOTH bounds with

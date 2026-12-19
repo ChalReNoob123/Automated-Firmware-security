@@ -736,7 +736,10 @@ router.get('/reports/dossier', requireAuth, async (req, res) => {
     for (const c of evt.cvesConfirmed) registerCve(c, { testId: evt.id });
   }
 
-  const dossierLive = await verifyCveBatch(Array.from(cveIndex.keys()));
+  const dossierLive =
+    cveIndex.size > 0
+      ? await verifyCveBatch(Array.from(cveIndex.keys()), { timeoutMs: 2500 }).catch(() => new Map())
+      : new Map();
   const confirmedCves = [...cveIndex.values()]
     .map((c) => {
       const live = dossierLive.get(c.cveId);

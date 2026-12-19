@@ -9,13 +9,16 @@ import { signAccess } from '../src/auth.js';
 import { getSiemEvents } from '../src/db.js';
 import { createOrg } from '../src/store.js';
 import {
+  LB_STRATEGIES,
   dispatch,
+  getLoadBalancerPoolStatus,
   getLoadBalancerStatus,
   loadBalancerMiddleware,
   resetLoadBalancer,
   selectNode,
   setLoadBalancerStrategy,
   setNodeHealth,
+  setNodeWeight,
 } from '../src/services/loadBalancer.js';
 import {
   getSelfScanStatus,
@@ -222,6 +225,77 @@ describe('Application-level Load Balancer', () => {
     expect(status.nodes[0].consecutiveFailures).toBe(0);
     expect(status.nodes[0].status).toBe('healthy');
   });
+
+  it('exposes layered edge/primary/worker pools with independent strategies, health, and weights', async () => {
+    resetLoadBalancer({ nodeCount: 3, edgeNodeCount: 2, workerNodeCount: 2, circuitCooldownMs: 60 });
+    const status = getLoadBalancerStatus();
+    expect(status.pool).toBe('primary');
+    expect(status.balancers).toHaveLength(3);
+    expect(status.balancers.map((b) => b.id)).toEqual(['edge', 'primary', 'worker']);
+    expect(status.layers.edge.tier).toBe('edge');
+    expect(status.layers.edge.nodes.map((n) => n.id)).toEqual(['edge-node-1', 'edge-node-2']);
+    expect(status.layers.edge.strategy).toBe('power-of-two-choices');
+    expect(status.layers.worker.nodes.map((n) => n.id)).toEqual(['worker-node-1', 'worker-node-2']);
+    expect(status.layers.worker.strategy).toBe('round-robin');
+    expect(LB_STRATEGIES).toEqual([
+      'round-robin',
+      'least-connections',
+      'weighted-response-time',
+      'power-of-two-choices',
+      'weighted-round-robin',
+      'ip-hash',
+    ]);
+
+    // Independent strategy selection per pool
+    setLoadBalancerStrategy('ip-hash', { poolId: 'edge' });
+    setLoadBalancerStrategy('weighted-round-robin', { poolId: 'worker' });
+    expect(getLoadBalancerPoolStatus('edge').strategy).toBe('ip-hash');
+    expect(getLoadBalancerPoolStatus('primary').strategy).toBe('least-connections');
+    expect(getLoadBalancerPoolStatus('worker').strategy).toBe('weighted-round-robin');
+
+    // ip-hash affinity: same key always lands on the same edge node; multiple keys spread
+    setNodeHealth('edge-node-2', false, 'edge');
+    expect(selectNode(undefined, 'client-alpha', 'edge').id).toBe('edge-node-1');
+    setNodeHealth('edge-node-2', true, 'edge');
+    const affinityHits = new Map<string, Set<string>>();
+    for (const key of ['10.0.0.1', '10.0.0.2', '10.0.0.3', '10.0.0.4', '10.0.0.5', '10.0.0.6', '10.0.0.7', '10.0.0.8']) {
+      const chosen = new Set<string>();
+      for (let i = 0; i < 5; i++) chosen.add(selectNode(undefined, key, 'edge').id);
+      expect(chosen.size).toBe(1);
+      affinityHits.set(key, chosen);
+    }
+    expect(new Set([...affinityHits.values()].map((s) => [...s][0])).size).toBeGreaterThanOrEqual(2);
+
+    // Weighted round-robin honours smooth weights for the worker pool
+    setNodeWeight('worker-node-1', 3, 'worker');
+    setNodeWeight('worker-node-2', 1, 'worker');
+    const weightHits: Record<string, number> = { 'worker-node-1': 0, 'worker-node-2': 0 };
+    for (let i = 0; i < 8; i++) {
+      const id = await dispatch((node) => node.id, { poolId: 'worker' });
+      weightHits[id] += 1;
+    }
+    expect(weightHits['worker-node-1']).toBe(6);
+    expect(weightHits['worker-node-2']).toBe(2);
+    expect(setNodeWeight('missing-node', 2)).toBeNull();
+  });
+
+  it('balances HTTP traffic through edge + primary layers and emits layered headers', async () => {
+    resetLoadBalancer({ nodeCount: 3, edgeNodeCount: 2 });
+    setLoadBalancerStrategy('power-of-two-choices', { poolId: 'primary' });
+    const res = await request(app).get('/v1/modules');
+    expect(res.status).toBe(200);
+    expect(res.headers['x-lb-pool']).toBe('primary');
+    expect(res.headers['x-lb-pools']).toBe('3');
+    expect(res.headers['x-lb-node']).toMatch(/^lb-node-\d+$/);
+    expect(res.headers['x-lb-edge-node']).toMatch(/^edge-node-\d+$/);
+    expect(res.headers['x-lb-edge-strategy']).toBe('power-of-two-choices');
+    expect(res.headers['x-lb-edge-active-nodes']).toBe('2');
+    const status = getLoadBalancerStatus();
+    expect(status.layers.edge.totalRequests).toBeGreaterThanOrEqual(1);
+    expect(status.layers.primary.totalRequests).toBeGreaterThanOrEqual(1);
+    expect(status.activeConnections).toBe(0);
+    expect(status.layers.edge.activeConnections).toBe(0);
+  });
 });
 
 describe('24/7 Security Self-Scanner', () => {
@@ -411,6 +485,47 @@ describe('/v1/ops/* InfraOps RBAC & Zod Validation Routes', () => {
     expect(cfgRes.status).toBe(200);
     expect(cfgRes.body.strategy).toBe('round-robin');
     expect(cfgRes.body.nodes.find((n: { id: string }) => n.id === 'lb-node-2')?.status).toBe('open-circuit');
+
+    // Layered pool configuration: edge strategy + worker node weight + validation
+    expect(
+      (
+        await request(app)
+          .post('/v1/ops/load-balancer/config')
+          .set('Authorization', analyst)
+          .send({ strategy: 'ip-hash', poolId: 'edge' })
+      ).status
+    ).toBe(200);
+    const edgeCfg = await request(app)
+      .post('/v1/ops/load-balancer/config')
+      .set('Authorization', analyst)
+      .send({ poolId: 'worker', nodeWeight: { nodeId: 'worker-node-1', weight: 4 } });
+    expect(edgeCfg.status).toBe(200);
+    expect(edgeCfg.body.layers.edge.strategy).toBe('ip-hash');
+    expect(edgeCfg.body.layers.worker.nodes.find((n: { id: string }) => n.id === 'worker-node-1')?.weight).toBe(4);
+    expect(
+      (
+        await request(app)
+          .post('/v1/ops/load-balancer/config')
+          .set('Authorization', analyst)
+          .send({ strategy: 'weighted-round-robin', poolId: 'unknown-pool' })
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await request(app)
+          .post('/v1/ops/load-balancer/config')
+          .set('Authorization', analyst)
+          .send({ nodeWeight: { nodeId: 'lb-node-1', weight: 0 } })
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await request(app)
+          .post('/v1/ops/load-balancer/config')
+          .set('Authorization', analyst)
+          .send({ poolId: 'edge', nodeHealth: { nodeId: 'edge-node-999', healthy: false } })
+      ).status
+    ).toBe(404);
 
     const scanRes = await request(app)
       .post('/v1/ops/self-scan/run')
