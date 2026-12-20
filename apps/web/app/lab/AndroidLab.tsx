@@ -38,6 +38,13 @@ import {
   type DeviceKind,
 } from './deviceClassifier';
 import DeviceBenchModel from './DeviceBenchModel';
+import {
+  classifyProbedDevice,
+  enumerateBrowserDevices,
+  mergeProbedDevices,
+  probeSourceLabel,
+  requestBrowserDevices,
+} from './deviceProbe';
 
 // Device-class bench specs (boot lines, logcat events, app grid, presets)
 // come from DEVICE_KIND_META so the bench matches whatever is actually
@@ -107,6 +114,8 @@ type HostConnectedDevice = {
   busKind?: 'usb' | 'wireless';
   transport?: 'usb' | 'wifi' | 'ble';
   signal?: string | null;
+  usbClass?: number | null;
+  source?: string | null;
 };
 
 type BehaviorOp = {
@@ -211,18 +220,46 @@ export default function AndroidLab() {
   // the primary host device, else the registered org device's class, else the
   // manually picked bench profile's class.
   const [hostBridged, setHostBridged] = useState<HostConnectedDevice | null>(null);
+  const [probeBusy, setProbeBusy] = useState(false);
+  const scanBrowserBuses = useCallback(async (requestAccess: boolean) => {
+    setProbeBusy(true);
+    try {
+      const probed = requestAccess ? await requestBrowserDevices() : await enumerateBrowserDevices();
+      if (probed.length) {
+        setHostDevices((prev) => mergeProbedDevices(prev, probed));
+        setHostSource((prev) => (prev ? `${prev} + browser probe` : 'browser probe'));
+      }
+    } catch {
+      // Browser hardware API denied or unavailable; host probe remains authoritative.
+    } finally {
+      setProbeBusy(false);
+    }
+  }, []);
   const deviceKind: DeviceKind = useMemo(() => {
-    if (hostBridged) return classifyHostDevice(hostBridged);
+    if (hostBridged) return hostBridged.source?.startsWith('web') ? classifyProbedDevice(hostBridged as Parameters<typeof classifyProbedDevice>[0]) : classifyHostDevice(hostBridged);
     const primaryHost = pickPrimaryHostDevice(hostDevices);
-    if (primaryHost && !deviceId) return classifyHostDevice(primaryHost);
+    if (primaryHost && !deviceId) {
+      return primaryHost.source?.startsWith('web')
+        ? classifyProbedDevice(primaryHost as Parameters<typeof classifyProbedDevice>[0])
+        : classifyHostDevice(primaryHost);
+    }
     if (selectedDevice) return classifyDeviceItem(selectedDevice);
     return profile.kind ?? 'unknown';
   }, [hostBridged, hostDevices, deviceId, selectedDevice, profile.kind]);
   const kindMeta = DEVICE_KIND_META[deviceKind];
   const hostIdentity = useMemo(() => {
     const hd = hostBridged ?? (deviceId ? null : pickPrimaryHostDevice(hostDevices));
-    return hd ? { vid: hd.vid ?? null, pid: hd.pid ?? null, manufacturer: hd.manufacturer ?? null, serial: hd.serial ?? null } : null;
-  }, [hostBridged, hostDevices, deviceId]);
+    return hd
+      ? {
+          name: hd.name,
+          vid: hd.vid ?? null,
+          pid: hd.pid ?? null,
+          manufacturer: hd.manufacturer ?? null,
+          serial: hd.serial ?? null,
+          source: hd.source ? probeSourceLabel(hd.source) : hostSource || 'host probe',
+        }
+      : null;
+  }, [hostBridged, hostDevices, deviceId, hostSource]);
 
   const loadWorkspace = useCallback(async () => {
     const tok = await getAccess();
@@ -248,10 +285,19 @@ export default function AndroidLab() {
       setFirmwares(list);
       setFirmwareId((cur) => cur || list[0]?.id || '');
     }
+    let serverHosts: HostConnectedDevice[] = [];
     if (hostRes && hostRes.ok) {
       const hj = (await hostRes.json()) as { devices?: HostConnectedDevice[]; source?: string };
-      setHostDevices(Array.isArray(hj.devices) ? hj.devices : []);
+      serverHosts = Array.isArray(hj.devices) ? hj.devices : [];
+      setHostDevices(serverHosts);
       setHostSource(hj.source ?? '');
+    }
+    // Passive browser hardware enumeration (already-granted WebUSB/HID/Serial/BLE
+    // devices only — never prompts during workspace load).
+    const probed = await enumerateBrowserDevices().catch(() => []);
+    if (probed.length) {
+      setHostDevices(mergeProbedDevices(serverHosts, probed));
+      setHostSource((prev) => (prev ? `${prev} + browser probe` : 'browser probe'));
     }
 
     const lastTwin = localStorage.getItem('sf_last_session');
@@ -1014,8 +1060,25 @@ export default function AndroidLab() {
                           LIVE HOST USB &amp; WIRELESS LINKS ({hostDevices.length})
                         </span>
                         {hostSource && <Badge tone="violet">{hostSource}</Badge>}
-                        <button className="sf-btn" style={{ marginLeft: 'auto', padding: '3px 9px', fontSize: 11 }} onClick={() => void loadWorkspace()}>
-                          ⟳ Scan Buses
+                        <button
+                          className="sf-btn"
+                          disabled={probeBusy}
+                          style={{ marginLeft: 'auto', padding: '3px 9px', fontSize: 11 }}
+                          onClick={() => {
+                            void loadWorkspace();
+                            void scanBrowserBuses(false);
+                          }}
+                        >
+                          {probeBusy ? 'Scanning…' : '⟳ Scan Buses'}
+                        </button>
+                        <button
+                          className="sf-btn sf-btn-accent"
+                          disabled={probeBusy}
+                          style={{ padding: '3px 9px', fontSize: 11 }}
+                          title="Ask the browser for already-granted WebUSB / WebHID / Web Serial / Web Bluetooth devices"
+                          onClick={() => void scanBrowserBuses(true)}
+                        >
+                          Pair Browser HW
                         </button>
                       </div>
                       {hostDevices.length === 0 ? (
@@ -1024,7 +1087,9 @@ export default function AndroidLab() {
                         <div style={{ display: 'grid', gap: 7, maxHeight: 205, overflowY: 'auto' }}>
                           {hostDevices.map((hd) => {
                             const isWireless = hd.busKind === 'wireless' || WIRELESS_SET.has(hd.transport ?? '');
-                            const hdKind = classifyHostDevice(hd);
+                            const hdKind = hd.source?.startsWith('web')
+                              ? classifyProbedDevice(hd as Parameters<typeof classifyProbedDevice>[0])
+                              : classifyHostDevice(hd);
                             const hdMeta = DEVICE_KIND_META[hdKind];
                             return (
                               <div
@@ -1041,6 +1106,7 @@ export default function AndroidLab() {
                                   <b style={{ color: '#f8fafc', fontSize: 12.5 }}>{hd.name}</b>
                                   <Badge tone={isWireless ? 'violet' : 'cyan'}>{(hd.transport ?? (isWireless ? 'wifi' : 'usb')).toUpperCase()}</Badge>
                                   <Badge tone="green">{hdMeta.classLabel}</Badge>
+                                  {hd.source && <Badge tone="violet">{probeSourceLabel(hd.source)}</Badge>}
                                   {hd.vid && hd.pid && (
                                     <span style={{ fontSize: 10, color: '#64748b', fontFamily: 'var(--font-mono), monospace' }}>
                                       {hd.vid}:{hd.pid}
@@ -1246,10 +1312,11 @@ export default function AndroidLab() {
                           <DeviceBenchModel
                             meta={kindMeta}
                             power={power}
-                            label={selectedDevice?.name ?? hostBridged?.name ?? profile.name}
+                            label={selectedDevice?.name ?? hostBridged?.name ?? hostIdentity?.name ?? profile.name}
                             transportLabel={(selectedDevice?.transport ?? hostBridged?.transport ?? 'usb').toUpperCase()}
                             statusLabel={twin ? `TWIN ${twin.status.toUpperCase()}` : selectedFirmware ? `FW v${selectedFirmware.version}` : 'BENCH'}
                             reduced={reduced}
+                            identity={hostIdentity}
                           />
                         </div>
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, padding: '10px 16px 16px' }}>

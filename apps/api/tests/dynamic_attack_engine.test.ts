@@ -32,13 +32,14 @@ describe('Dynamic Attack Engine, Posture Advisor & Ops Routes', () => {
     expect(posture.recommendations.length).toBeGreaterThanOrEqual(1);
   });
 
-  it('derives distinct CVE, CWE, and CVSS identities for different IoT devices in one org', async () => {
+  it('derives deterministic, real class precedents per IoT device without synthesizing CVEs', async () => {
     const org = await createOrg(`dyn-identity-${Date.now()}`);
     const ble = await createDevice({ orgId: org.id, name: 'Living-Room BLE Thermostat', transport: 'ble', fingerprint: 'aa:01' });
     const wifi = await createDevice({ orgId: org.id, name: 'Utility Wi-Fi Energy Meter', transport: 'wifi', fingerprint: 'bb:02' });
     const swd = await createDevice({ orgId: org.id, name: 'Pump SWD Controller', transport: 'swd', fingerprint: 'cc:03' });
 
     const catalog = await buildDynamicAttackCatalog(org.id);
+    expect(catalog.methodology).toMatch(/no synthesized CVE/i);
     const deviceVectors = catalog.vectors.filter((v) => v.source === 'dynamic-device');
     expect(deviceVectors).toHaveLength(3);
 
@@ -47,17 +48,37 @@ describe('Dynamic Attack Engine, Posture Advisor & Ops Routes', () => {
     const vWifi = forDevice(wifi.id);
     const vSwd = forDevice(swd.id);
 
-    // Wireless targets still get target-specific identities despite sharing a class family.
-    expect(vBle.cvePrecedent).not.toBe(vWifi.cvePrecedent);
-    expect(vBle.cwe).not.toBe(vWifi.cwe);
-    expect(vBle.cvss).not.toBe(vWifi.cvss);
-
-    // Every target in the org has a globally distinct CVE/CWE/CVSS triple.
-    for (const key of ['cvePrecedent', 'cwe', 'cvss'] as const) {
-      const values = deviceVectors.map((v) => v[key]);
-      expect(new Set(values).size).toBe(deviceVectors.length);
+    // Every target gets its own vector id, and every vector is labeled as a
+    // class-level estimate citing a real public precedent CWE/CVE.
+    expect(new Set(deviceVectors.map((v) => v.id)).size).toBe(deviceVectors.length);
+    const realPrecedents = new Set([
+      'CVE-2019-16336',
+      'CVE-2019-13103',
+      'CVE-2021-34432',
+      'CVE-2020-11896',
+      'CVE-2021-31571',
+      'CVE-2021-31572',
+      'CVE-2021-31920',
+      'CVE-2022-3602',
+      'CVE-2018-1002105',
+      'CVE-2020-12844',
+      'CVE-2022-27943',
+    ]);
+    for (const v of deviceVectors) {
+      expect(v.cvssBasis).toBe('class-estimate');
+      expect(v.cwe).toMatch(/^CWE-\d+$/);
+      expect(realPrecedents.has(v.cvePrecedent)).toBe(true);
+      expect(v.zeroDayClass).toBe(false);
+      expect(v.rationale).toMatch(/not proof this target is vulnerable/i);
+      expect(v.cvss).toBeGreaterThanOrEqual(7);
+      expect(v.cvss).toBeLessThanOrEqual(9.2);
     }
-    expect(vSwd.cvss).toBeGreaterThanOrEqual(9.0);
+
+    // Transport classes select their own real CWE families.
+    expect(['CWE-287', 'CWE-290', 'CWE-294', 'CWE-323', 'CWE-330', 'CWE-345']).toContain(vBle.cwe);
+    expect(['CWE-287', 'CWE-290', 'CWE-294', 'CWE-323', 'CWE-330', 'CWE-345']).toContain(vWifi.cwe);
+    expect(['CWE-1258', 'CWE-306', 'CWE-200', 'CWE-226', 'CWE-693']).toContain(vSwd.cwe);
+    expect(vSwd.cvss).toBeGreaterThanOrEqual(7.5);
 
     // Running the same catalog again is deterministic for the same inventory.
     const again = await buildDynamicAttackCatalog(org.id);
@@ -65,6 +86,18 @@ describe('Dynamic Attack Engine, Posture Advisor & Ops Routes', () => {
     expect(againVectors.map((v) => [v.targetId, v.cvePrecedent, v.cwe, v.cvss])).toEqual(
       deviceVectors.map((v) => [v.targetId, v.cvePrecedent, v.cwe, v.cvss]),
     );
+  });
+
+  it('reports dynamic execution as evidence-based and never claims a fabricated zero-day', async () => {
+    const run = await executeDynamicAttackRun('test-org-dyn-offline', { protocol: 'ble' });
+    expect(run.results.length).toBeGreaterThanOrEqual(1);
+    for (const r of run.results) {
+      expect(r.cvssBasis).toBe('class-estimate');
+      expect(r.cveVerification[0].confirmedZeroDay).toBe(false);
+      expect(r.empiricalSteps.some((s) => s.includes('basis=class-estimate'))).toBe(true);
+      expect(r.empiricalSteps.some((s) => s.includes('[endpoint-audit]') && s.includes('failedChecks='))).toBe(true);
+      expect(r.empiricalSteps.some((s) => s.includes('[protocol-fuzz]'))).toBe(true);
+    }
   });
 
   it('requires authentication for dynamic attack and posture advisor endpoints', async () => {

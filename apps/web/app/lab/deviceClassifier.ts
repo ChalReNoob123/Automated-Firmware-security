@@ -37,6 +37,24 @@ export type HostDeviceHint = {
   manufacturer?: string | null;
   transport?: string | null;
   busKind?: string | null;
+  /** USB-IF base class code (e.g. 0x03 HID, 0x08 mass storage) when known. */
+  usbClass?: number | null;
+};
+
+// USB-IF base class code fallback, used when the friendly name is generic
+// (browser WebUSB/WebHID/Web Serial probes expose no Windows friendly name).
+const USB_CLASS_HINTS: Record<number, DeviceKind> = {
+  0x01: 'audio',
+  0x02: 'serial',
+  0x03: 'keyboard',
+  0x06: 'camera',
+  0x07: 'storage',
+  0x08: 'storage',
+  0x09: 'hub',
+  0x0a: 'serial',
+  0x0e: 'camera',
+  0x10: 'audio',
+  0xe0: 'ble-device',
 };
 
 /** How the bench draws this device class. */
@@ -172,6 +190,10 @@ export function classifyHostDevice(dev: HostDeviceHint): DeviceKind {
   const vid = (dev.vid ?? '').toLowerCase();
   const vidKind = VID_HINTS[vid];
   if (vidKind) return vidKind;
+  if (typeof dev.usbClass === 'number') {
+    const byClass = USB_CLASS_HINTS[dev.usbClass];
+    if (byClass) return byClass;
+  }
   if (dev.busKind === 'wireless' || dev.transport === 'wifi') return 'wifi-adapter';
   if (dev.transport === 'ble') return 'ble-device';
   return 'unknown';

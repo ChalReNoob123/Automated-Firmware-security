@@ -3,7 +3,17 @@
 // owned by Modules 5–7; see pipeline.ts handoff.
 export { PIPELINE_ORDER, runPipeline, getRun, type RunState, type RunMetrics, type PipelineStage, type StageStatus } from './pipeline.js';
 export { acquire, type FirmwareRecord } from './stages/acquisition.js';
-export { detectContainers, planUnpack, executeNativeUnpack, type ContainerHit, type UnpackPlan, type NativeUnpackResult } from './stages/unpack.js';
+export {
+  detectContainers,
+  planUnpack,
+  probeFilesystem,
+  executeNativeUnpack,
+  type ContainerKind,
+  type ContainerHit,
+  type FilesystemProbe,
+  type UnpackPlan,
+  type NativeUnpackResult,
+} from './stages/unpack.js';
 export { scanSecrets, scanSinks, describeStaticProcess, scanStaticWithProcess, DANGEROUS_SINKS, YARA_PACKS, type StaticScanResult } from './stages/static.js';
 export { buildSbom, buildVex, inferComponents, enrichSbomFromStrings, type SbomComponent, type CycloneDxSbom, type VexStatement } from './stages/sbom.js';
 export { verifyRootOfTrust, verifyChain, checkRollback, probeDebugInterfaces, classifyKeyStorage, mapPsa, type RoTReport, type RoTEvidence } from './stages/rootOfTrust.js';
@@ -30,7 +40,7 @@ export {
   type Backend,
   type Execution,
 } from './stages/emulator.js';
-export { qemuAvailable, qemuOptIn, canLaunch, bootTimeoutMs, launchImage, type LaunchResult } from './stages/qemu.js';
+export { QEMU_ARCHS, qemuAvailable, qemuOptIn, canLaunch, bootTimeoutMs, launchImage, qemuBinaryFor, type Arch, type LaunchResult } from './stages/qemu.js';
 export { analyzeBinaryIntelligence, type BinaryIntelProfile } from './stages/binaryIntel.js';
 export {
   verifySymbolicConstraints,
@@ -44,6 +54,13 @@ export {
   type ProcessMetadata,
   type ZeroDayHeuristicReport,
 } from './stages/zeroDayHeuristic.js';
+export {
+  assessZeroDayEvidence,
+  type EvidenceGrade,
+  type ZeroDayAssessmentCandidate,
+  type SuppressedSignal,
+  type ZeroDayAssessmentReport,
+} from './stages/zeroDayAssessment.js';
 export { auditFirmwareCrypto, type CryptoSeverity, type CryptoFinding, type CryptoAuditReport } from './stages/cryptoAudit.js';
 export { auditKernelAndServices, type KernelFinding, type KernelAuditReport } from './stages/kernelAudit.js';
 export { parseCallGraph, traceTaint, callersOf, inferCallGraphFromStrings, TAINT_SOURCES, TAINT_SINKS, SANITIZERS, type TaintPath, type CallGraph } from './stages/taint.js';

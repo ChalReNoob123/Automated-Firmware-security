@@ -11,6 +11,7 @@ import { buildSbom, buildVex, enrichSbomFromStrings, type Stage4Result } from '.
 import { analyzeBinaryIntelligence, type BinaryIntelProfile } from './stages/binaryIntel.js';
 import { verifySymbolicConstraints, type SymbolicAnalysisResult } from './stages/symbolic.js';
 import { analyzeZeroDayHeuristics, type ProcessMetadata, type ZeroDayHeuristicReport } from './stages/zeroDayHeuristic.js';
+import { assessZeroDayEvidence, type ZeroDayAssessmentReport } from './stages/zeroDayAssessment.js';
 import { auditFirmwareCrypto, type CryptoAuditReport } from './stages/cryptoAudit.js';
 import { auditKernelAndServices, type KernelAuditReport } from './stages/kernelAudit.js';
 import { verifyRootOfTrust, type RoTEvidence, type RoTReport } from './stages/rootOfTrust.js';
@@ -75,6 +76,7 @@ export type RunState = {
     crypto?: CryptoAuditReport;
     kernel?: KernelAuditReport;
     zeroDayHeuristics?: ZeroDayHeuristicReport;
+    zeroDayAssessment?: ZeroDayAssessmentReport;
     processTrace?: ProcessMetadata[];
     binary?: {
       elf?: ElfInfo | { valid: false; reason: string };
@@ -186,8 +188,19 @@ export async function runPipeline(
 
   // unpack computes the layout once; sbom reuses it instead of re-planning the
   // same bytes (the duplicate planUnpack call was pure wasted work). Resume
-  // runs that skip unpack recompute it exactly as before.
+  // runs that skip unpack recompute it exactly as before. Printable strings
+  // are likewise extracted once and shared by static, sbom, binary-intel,
+  // symbolic, crypto, kernel and zero-day stages.
   let plan: ReturnType<typeof planUnpack> | null = null;
+  let cachedText: string | null = null;
+  const textOf = (): string => {
+    if (cachedText === null) cachedText = opts.textForStatic ?? extractStrings(raw);
+    return cachedText;
+  };
+  const planOf = (): ReturnType<typeof planUnpack> => {
+    if (!plan) plan = planUnpack(raw);
+    return plan;
+  };
 
   try {
     // acquisition
@@ -224,7 +237,7 @@ export async function runPipeline(
           // Round 33: an uploaded image has no text sidecar, so the static stage
           // carves printable strings out of the real bytes. Previously the
           // fallback was '' — a real firmware image produced zero findings.
-          const text = opts.textForStatic ?? extractStrings(raw);
+          const text = textOf();
           metrics.staticTextBytes = text.length;
           if (text) {
             metrics.jobsDispatched++;
@@ -242,8 +255,8 @@ export async function runPipeline(
       );
       tier1.push(
         runStage('sbom', () => {
-          const hits = (plan ?? planUnpack(raw)).hits;
-          const text = opts.textForStatic ?? extractStrings(raw);
+          const hits = planOf().hits;
+          const text = textOf();
           const sbom = buildSbom(firmware, enrichSbomFromStrings(text, hits));
           const vex = buildVex([]);
           state.artifacts.sbom = sbom;
@@ -269,8 +282,8 @@ export async function runPipeline(
     } else {
       // resume directly into sbom (resumeFrom = 'sbom' re-runs it)
       await runStage('sbom', () => {
-        const hits = (plan ?? planUnpack(raw)).hits;
-        const text = opts.textForStatic ?? extractStrings(raw);
+        const hits = planOf().hits;
+        const text = textOf();
         const sbom = buildSbom(firmware, enrichSbomFromStrings(text, hits));
         const vex = buildVex([]);
         state.artifacts.sbom = sbom;
@@ -359,7 +372,7 @@ export async function runPipeline(
       });
     }
 
-    const intelText = opts.textForStatic ?? extractStrings(raw);
+    const intelText = textOf();
     state.artifacts.intel = analyzeBinaryIntelligence({
       text: intelText,
       elf: state.artifacts.binary?.elf,
@@ -378,6 +391,17 @@ export async function runPipeline(
     state.artifacts.crypto = auditFirmwareCrypto(intelText);
     state.artifacts.kernel = auditKernelAndServices(intelText);
     state.artifacts.zeroDayHeuristics = analyzeZeroDayHeuristics({ text: intelText, binary: raw });
+    state.artifacts.zeroDayAssessment = assessZeroDayEvidence({
+      heuristics: state.artifacts.zeroDayHeuristics,
+      symbolic: state.artifacts.symbolic,
+      taintPaths: state.taintPaths,
+      fuzzCrashes: state.fuzz?.crashes ?? [],
+      protocolFindings: state.protocolFindings.length,
+      hardening: state.artifacts.binary?.hardening ?? null,
+      entropy: state.artifacts.binary?.entropy,
+      crypto: state.artifacts.crypto,
+      kernel: state.artifacts.kernel,
+    });
 
     const trace: ProcessMetadata[] = [
       {
@@ -406,6 +430,7 @@ export async function runPipeline(
     if (state.artifacts.intel?.process) trace.push(state.artifacts.intel.process);
     if (state.artifacts.symbolic?.process) trace.push(state.artifacts.symbolic.process);
     if (state.artifacts.zeroDayHeuristics?.process) trace.push(state.artifacts.zeroDayHeuristics.process);
+    if (state.artifacts.zeroDayAssessment?.process) trace.push(state.artifacts.zeroDayAssessment.process);
     state.artifacts.processTrace = trace;
 
     // hand-off (Module 7+ owns graph/report — pipeline just sequences them per spec §5)

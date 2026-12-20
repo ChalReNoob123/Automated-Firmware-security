@@ -80,9 +80,12 @@ router.delete('/:id', requireAuth, requirePerm('triage:write'), async (req, res)
   res.json({ success: true });
 });
 
-// POST /v1/findings/demo — seeds a representative queue for previews and UI dev.
-// Same validation as real creates; clearly labeled sample rows.
+// POST /v1/findings/demo — seeds sample queue rows for previews and UI dev.
+// Same validation as real creates; disabled in production.
 router.post('/demo', requireAuth, requirePerm('triage:write'), async (req, res) => {
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEMO_ROUTES !== '1') {
+    return res.status(404).json({ error: 'demo route is disabled in production' });
+  }
   const u = (req as unknown as Authed).user;
   const samples: (Omit<NewFinding, 'orgId'> & { confidence: 'Confirmed' | 'Likely' | 'Unconfirmed' })[] = [
     { title: 'Tainted input reaches strcpy via recv → parse_query', emb3d: 'EMB3D: memory-unsafe input handling', cvss: 9.1, epss: 0.72, ssvc: 'Act', confidence: 'Confirmed', engines: ['taint', 'fuzz', 'static'], why: 'taint path recv → parse_query → strcpy; fuzzer crash at strcpy; static sink present' },

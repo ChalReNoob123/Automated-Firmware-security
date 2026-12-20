@@ -149,6 +149,7 @@ async function executeQueuedDemo(org: string, run: QueuedRun) {
         ...(state.artifacts.crypto ? { crypto: state.artifacts.crypto } : {}),
         ...(state.artifacts.kernel ? { kernel: state.artifacts.kernel } : {}),
         ...(state.artifacts.zeroDayHeuristics ? { zeroDayHeuristics: state.artifacts.zeroDayHeuristics } : {}),
+        ...(state.artifacts.zeroDayAssessment ? { zeroDayAssessment: state.artifacts.zeroDayAssessment } : {}),
         ...(state.artifacts.processTrace ? { processTrace: state.artifacts.processTrace } : {}),
         sha256: state.firmware.sha256,
       },
@@ -251,6 +252,16 @@ async function executeQueuedUpload(org: string, run: QueuedRun, data: Uint8Array
         ...(state.artifacts.crypto ? { crypto: state.artifacts.crypto } : {}),
         ...(state.artifacts.kernel ? { kernel: state.artifacts.kernel } : {}),
         ...(state.artifacts.zeroDayHeuristics ? { zeroDayHeuristics: state.artifacts.zeroDayHeuristics } : {}),
+        ...(state.artifacts.zeroDayAssessment
+          ? {
+              zeroDayAssessment: {
+                candidates: state.artifacts.zeroDayAssessment.candidates.slice(0, 24),
+                suppressed: state.artifacts.zeroDayAssessment.suppressed.slice(0, 12),
+                summary: state.artifacts.zeroDayAssessment.summary,
+                process: state.artifacts.zeroDayAssessment.process,
+              },
+            }
+          : {}),
         ...(state.artifacts.processTrace ? { processTrace: state.artifacts.processTrace } : {}),
         executiveSummary: calibrateFirmwareThreatSummary({
           consensus: state.consensus,
@@ -287,6 +298,9 @@ router.post('/runs', requireAuth, requirePerm('scan:run'), requireAttestation, a
   const runId = randomUUID();
 
   if (p.data.profile === 'demo') {
+    if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEMO_ROUTES !== '1') {
+      return res.status(404).json({ error: 'demo profile is disabled in production - upload a firmware image instead' });
+    }
     const run: QueuedRun = {
       runId,
       firmwareId: p.data.firmwareId ?? 'demo-hub',

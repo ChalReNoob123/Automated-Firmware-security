@@ -1,0 +1,10 @@
+{
+  "name": "@sentinelforge/e2e",
+  "description": "SentinelForge automated end-to-end suite: boots the built API and Next.js web server and exercises the full analyst workflow.",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}

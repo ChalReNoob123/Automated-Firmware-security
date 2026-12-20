@@ -79,12 +79,22 @@ export type TwinSession = {
 export type BootSession = TwinSession;
 export type EmulatorConfig = { arch: Arch; memoryMb: number; kernelArgs?: string };
 
-const ARCH_BY_MACHINE: Record<number, string> = { 3: 'x86', 62: 'x86_64', 40: 'arm', 183: 'aarch64', 8: 'mips', 243: 'riscv64' };
+// ELF e_machine -> QEMU system arch. MIPS/PowerPC/RISC-V need class+endian
+// disambiguation, handled below, so only unambiguous machines live here.
+const ARCH_BY_MACHINE: Record<number, string> = { 3: 'x86', 62: 'x86_64', 40: 'arm', 183: 'aarch64' };
 
-const archForElf = (elf: { machineCode: number; endian: string }): string | null => {
-  const base = ARCH_BY_MACHINE[elf.machineCode];
-  if (!base) return null;
-  return base === 'mips' && elf.endian === 'little' ? 'mipsel' : base;
+const archForElf = (elf: { machineCode: number; endian: string; bits?: number; isa?: string }): string | null => {
+  const machine = elf.machineCode;
+  const le = elf.endian === 'little';
+  const is64 = elf.bits === 64 || /\b64\b/.test(elf.isa ?? '');
+  if (machine === 8) return is64 ? (le ? 'mips64el' : 'mips64') : le ? 'mipsel' : 'mips';
+  if (machine === 20 || machine === 21) {
+    if (is64) return le ? 'ppc64le' : 'ppc64';
+    return 'ppc';
+  }
+  if (machine === 243) return is64 ? 'riscv64' : 'riscv32';
+  if (machine === 40) return is64 ? 'aarch64' : 'arm';
+  return ARCH_BY_MACHINE[machine] ?? null;
 };
 
 // Real strings from the image, preferring version/build-looking lines. Purely

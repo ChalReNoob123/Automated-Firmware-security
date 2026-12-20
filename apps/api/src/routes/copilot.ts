@@ -48,6 +48,11 @@ const router = Router();
 
 const DEMO_GRAPH = ['recv -> parse_query', 'parse_query -> strcpy', 'recv -> handle_cmd', 'handle_cmd -> system'].join('\n');
 
+// Demo fixtures (canned graph, canned CVE rows) are only allowed outside
+// production unless an operator explicitly opts in. Production Copilot output
+// must be grounded in the caller's real firmware/probe input.
+const demoDataEnabled = () => process.env.NODE_ENV !== 'production' || process.env.ALLOW_DEMO_ROUTES === '1';
+
 type Citation = { server: string; tool: string };
 type PlaybookId =
   | 'full-device-sweep'
@@ -480,7 +485,7 @@ async function answer(message: string, orgId: string): Promise<Answer> {
         reply: `Autonomous playbook "${pb}" is ready to inspect binary hardening, trace taint chains, run zero-day heuristics & self-scans, verify CVEs on NVD/MITRE/CIRCL, and log reports. Trigger it directly from the Playbook Engine.`,
         citations: [
           { server: 'fuzz-orchestrator-mcp', tool: 'campaign_run' },
-          { server: 'graph-query-mcp', tool: 'demo_graph' },
+          ...(demoDataEnabled() ? [{ server: 'graph-query-mcp', tool: 'demo_graph' }] : []),
         ],
         suggestedPlaybook: pb,
       };
@@ -534,6 +539,12 @@ async function answer(message: string, orgId: string): Promise<Answer> {
       );
     }
     case 'taint': {
+      if (!demoDataEnabled()) {
+        return {
+          reply: 'Taint tracing needs real target input. Upload firmware in /intake or run a Copilot playbook with a firmwareId/probeText; demo graphs are disabled in production.',
+          citations: [],
+        };
+      }
       const t = await tool('symbolic-exec-mcp', 'trace_taint', { graphText: DEMO_GRAPH });
       if (!t.ok) return { reply: `Taint analysis failed: ${t.error}.`, citations: [] };
       const paths = t.output as { source: string; sink: string; path: string[]; sanitized: boolean }[];
@@ -541,6 +552,12 @@ async function answer(message: string, orgId: string): Promise<Answer> {
       return speak('taint-analysis', `${paths.length} source→sink chain(s):\n${lines}`, [{ server: 'symbolic-exec-mcp', tool: 'trace_taint' }]);
     }
     case 'graph': {
+      if (!demoDataEnabled()) {
+        return {
+          reply: 'No attack graph is attached to this chat prompt. Build one from real taint evidence via /v1/graph/build or upload firmware in /intake and run a hunt playbook.',
+          citations: [],
+        };
+      }
       const t = await tool('graph-query-mcp', 'demo_graph', {});
       if (!t.ok) return { reply: `Attack-graph query failed: ${t.error}.`, citations: [] };
       const o = t.output as { paths: { nodes: string[]; risk: number; hops: number }[] };
@@ -709,7 +726,7 @@ router.post('/automate', requireAuth, async (req, res) => {
       }
       if (p.data.firmwareInput?.trim()) textChunks.push(p.data.firmwareInput.trim());
       if (p.data.probeText?.trim()) textChunks.push(p.data.probeText.trim());
-      const rawText = textChunks.join('\n').trim() || DEMO_GRAPH;
+      const rawText = textChunks.join('\n').trim() || (demoDataEnabled() ? DEMO_GRAPH : '');
 
       const zdReport = analyzeZeroDayHeuristics({ text: rawText, binary: fwLoaded?.data });
       const sinks = scanSinks(rawText);
@@ -938,11 +955,14 @@ router.post('/automate', requireAuth, async (req, res) => {
         });
       }
 
+      const useDemoGraph = demoDataEnabled();
       const [graphRes, taintRes] = await Promise.all([
-        tool('graph-query-mcp', 'demo_graph', {}),
+        useDemoGraph
+          ? tool('graph-query-mcp', 'demo_graph', {})
+          : tool('graph-query-mcp', 'attack_paths', { taintPaths: taintPaths.filter((t) => !t.sanitized) }),
         tool('symbolic-exec-mcp', 'trace_taint', { graphText: rawText.slice(0, 8192) }),
       ]);
-      if (graphRes.ok) citations.push({ server: 'graph-query-mcp', tool: 'demo_graph' });
+      if (graphRes.ok) citations.push({ server: 'graph-query-mcp', tool: useDemoGraph ? 'demo_graph' : 'attack_paths' });
       if (taintRes.ok) citations.push({ server: 'symbolic-exec-mcp', tool: 'trace_taint' });
 
       const vulnCount = issues.filter((i) => i.classification === 'vulnerability').length;
@@ -1107,7 +1127,7 @@ router.post('/automate', requireAuth, async (req, res) => {
       const probeText = p.data.probeText?.trim().slice(0, 16384) ?? '';
       const rawText = fwLoaded
         ? extractStrings(fwLoaded.data) + '\n' + Buffer.from(fwLoaded.data.slice(0, 131_072)).toString('latin1') + '\n' + probeText
-        : probeText || DEMO_GRAPH;
+        : probeText || (demoDataEnabled() ? DEMO_GRAPH : '');
       const taintPaths = traceTaint(inferCallGraphFromStrings(rawText));
       const sym = verifySymbolicConstraints(rawText, taintPaths);
       const crypto = auditFirmwareCrypto(rawText);
@@ -1179,9 +1199,16 @@ router.post('/automate', requireAuth, async (req, res) => {
     }
 
     if (playbook === 'full-device-sweep' || playbook === 'zero-day-deep-hunt' || playbook === 'triage-and-verify') {
+      const demoGraph = demoDataEnabled();
+      const realGraphText = fwLoaded
+        ? extractStrings(fwLoaded.data)
+        : (p.data.probeText?.trim().slice(0, 8192) ?? '');
+      const graphText = demoGraph ? DEMO_GRAPH : realGraphText;
       const [graphRes, taintRes, siemChain, wd] = await Promise.all([
-        tool('graph-query-mcp', 'demo_graph', {}),
-        tool('symbolic-exec-mcp', 'trace_taint', { graphText: DEMO_GRAPH }),
+        demoGraph ? tool('graph-query-mcp', 'demo_graph', {}) : Promise.resolve({ ok: false as const }),
+        graphText
+          ? tool('symbolic-exec-mcp', 'trace_taint', { graphText: graphText.slice(0, 8192) })
+          : Promise.resolve({ ok: false as const }),
         verifyAuditChainAsync(),
         runWatchdogCheck({ notify: false }),
       ]);

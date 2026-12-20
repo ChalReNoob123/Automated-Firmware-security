@@ -42,8 +42,12 @@ router.post('/ingest-nvd', requireAuth, (req, res) => {
   }
 });
 
-// GET /v1/radar/demo — canned feed + verdicts against the demo SBOM (public sample).
+// GET /v1/radar/demo — canned feed for local previews only. Disabled in
+// production unless explicitly enabled.
 router.get('/demo', (_req, res) => {
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEMO_ROUTES !== '1') {
+    return res.status(404).json({ error: 'demo route is disabled in production' });
+  }
   const sbom = [
     { name: 'httpd', version: '1.9', purl: 'pkg:generic/httpd@1.9' },
     { name: 'tls-mini', version: '1.4.2' },

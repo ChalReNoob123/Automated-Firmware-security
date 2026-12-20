@@ -32,13 +32,41 @@ const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   compress: true,
+  productionBrowserSourceMaps: false,
+  // Tree-shake barrel-heavy client libraries so route bundles only pay for the
+  // symbols they actually import (the app imports three/framer-motion widely).
+  experimental: {
+    optimizePackageImports: ['framer-motion', 'three', '@react-three/fiber', '@react-three/drei'],
+  },
+  images: {
+    formats: ['image/avif', 'image/webp'],
+    minimumCacheTTL: 60 * 60 * 24 * 30,
+  },
+  compiler:
+    process.env.NODE_ENV === 'production'
+      ? {
+          // Keep actionable errors/warnings, strip debug chatter from client bundles.
+          removeConsole: { exclude: ['error', 'warn'] },
+        }
+      : undefined,
   async headers() {
     return [
+      // Content-hashed Next build assets are safe to cache for a year (Vercel's
+      // edge CDN already serves them; explicit immutable headers avoid repeat
+      // conditional requests on every navigation).
+      {
+        source: '/_next/static/:path*',
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
+      },
       {
         source: '/devices/:path*',
         headers: [
           { key: 'Cache-Control', value: 'public, max-age=86400, stale-while-revalidate=604800' },
         ],
+      },
+      {
+        source: '/icon.svg',
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=604800, stale-while-revalidate=86400' }],
       },
       {
         source: '/:path*',

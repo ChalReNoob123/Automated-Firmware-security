@@ -41,6 +41,8 @@
     "check:deps": "node apps/web/scripts/check-deps.js",
     "build:workspaces": "npm --prefix apps/workers run build && npm --prefix packages/graph-service run build && npm --prefix packages/mcp-servers run build && npm --prefix apps/api run build && npm --prefix apps/web run build",
     "test:workspaces": "npm --prefix apps/web run test && npm --prefix apps/workers run test && npm --prefix packages/graph-service run test && npm --prefix packages/mcp-servers run test && npm --prefix apps/api run test",
+    "test:e2e": "node --test apps/e2e/tests/*.test.mjs",
+    "test:e2e:full": "npm run build:workspaces && npm run test:e2e",
     "audit:prod": "npm audit --workspaces --omit=dev --audit-level=high",
     "typecheck": "node node_modules/typescript/bin/tsc --noEmit",
     "test": "vitest run",

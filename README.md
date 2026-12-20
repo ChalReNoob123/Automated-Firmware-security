@@ -93,7 +93,7 @@ npm --prefix apps/web run dev     # Next.js console (default :3005)
 
 ## Verification & Test Suites
 
-All 5 workspaces plus live PostgreSQL integration checks pass (`242` total automated tests):
+All workspaces plus live PostgreSQL and automated E2E checks pass:
 
 ```powershell
 npm run typecheck
@@ -101,12 +101,22 @@ npm --prefix apps/web run typecheck
 $env:DATABASE_URL=""; npm run test:workspaces
 Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue; npm --prefix apps/api run test -- tests/postgres.test.ts
 npm run audit:prod
+
+# Automated end-to-end (boots the built API + Next server on ephemeral ports):
+npm run test:e2e:full   # builds workspaces, then runs apps/e2e
+npm run test:e2e        # runs against an existing production build
 ```
+
+The E2E suite (`apps/e2e/tests/e2e.test.mjs`) exercises health/modules, signup → login → TOTP,
+device registration + attestation, firmware upload, pipeline run metrics, production demo-route
+gating, dynamic attack catalog/execution, Copilot production demo-graph gating, Device Lab host
+probing, and built web pages/static caching headers.
 
 ---
 
 ## Additional Documentation
 
+- [Nine-Part Expert Plan & Verification Matrix](./docs/EXPERT_PLAN.md)
 - [Security Architecture & Threat Model](./SECURITY.md)
 - [Live Deployment Guide (Vercel + PostgreSQL)](./DEPLOY_LIVE.md)
 - [Database Schema & Migrations](./packages/db/README.md)

@@ -87,7 +87,9 @@ const auditEmu = (req: Request, event: string) =>
 const createSchema = z.object({
   // arch is optional when an image is supplied — the ELF header is the better
   // source of truth, and it is what the session records.
-  arch: z.enum(['arm', 'aarch64', 'mips', 'mipsel', 'x86', 'x86_64', 'riscv64']).optional(),
+  arch: z
+    .enum(['arm', 'aarch64', 'mips', 'mipsel', 'mips64', 'mips64el', 'ppc', 'ppc64', 'ppc64le', 'riscv32', 'riscv64', 'x86', 'x86_64'])
+    .optional(),
   memoryMb: z.number().int().min(64).max(8192).default(256),
   kernelArgs: z.string().max(512).optional(),
   firmwareId: z.string().min(1).max(64).optional(),

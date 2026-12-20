@@ -33,8 +33,12 @@ router.get('/latest', requireAuth, (req, res) => {
   res.json({ graph: entry.graph, paths: entry.paths });
 });
 
-// GET /v1/graph/demo — aggregate sample (no auth; non-sensitive canned evidence for first paint)
+// GET /v1/graph/demo — sample aggregate for local previews only. Disabled in
+// production unless explicitly enabled (production must serve real tenant data).
 router.get('/demo', (_req, res) => {
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEMO_ROUTES !== '1') {
+    return res.status(404).json({ error: 'demo route is disabled in production' });
+  }
   res.json(demoSample());
 });
 

@@ -18,23 +18,47 @@ type Props = {
   transportLabel: string;
   statusLabel: string;
   reduced: boolean;
+  /** Real detected identity of the attached hardware (never synthesized). */
+  identity?: {
+    name?: string | null;
+    vid?: string | null;
+    pid?: string | null;
+    manufacturer?: string | null;
+    serial?: string | null;
+    source?: string | null;
+  } | null;
 };
 
-function DeviceBenchModelInner({ meta, power, label, transportLabel, statusLabel, reduced }: Props) {
+function DeviceBenchModelInner({ meta, power, label, transportLabel, statusLabel, reduced, identity }: Props) {
   const c = meta.accent;
   const live = power === 'on';
   const boot = power === 'booting';
   const W = 320;
-  const H = 200;
+  const H = 228;
   const body = '#0b1120';
   const bodyEdge = '#1e293b';
   const led = live ? c : '#1f2937';
 
+  const idBits: string[] = [];
+  if (identity?.vid && identity?.pid) idBits.push(`${identity.vid}:${identity.pid}`);
+  if (identity?.manufacturer) idBits.push(identity.manufacturer);
+  if (identity?.serial) idBits.push(`SN ${identity.serial}`);
+  if (identity?.source) idBits.push(identity.source.toUpperCase());
+  const identityLine = idBits.join(' · ');
+
   const shell = (children: ReactNode, extra?: ReactNode) => (
-    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${label} bench model`} style={{ width: '100%', height: 'auto', display: 'block' }}>
+    <svg
+      viewBox={`0 0 ${W} ${H}`}
+      role="img"
+      aria-label={`${label} bench model`}
+      data-model-shape={meta.model}
+      data-extruded="true"
+      style={{ width: '100%', height: 'auto', display: 'block' }}
+    >
       <defs>
         <linearGradient id={`sf-bm-body-${meta.kind}`} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="#111c31" />
+          <stop offset="55%" stopColor="#0d1629" />
           <stop offset="100%" stopColor={body} />
         </linearGradient>
         <radialGradient id={`sf-bm-lens-${meta.kind}`} cx="0.5" cy="0.5" r="0.5">
@@ -42,21 +66,85 @@ function DeviceBenchModelInner({ meta, power, label, transportLabel, statusLabel
           <stop offset="70%" stopColor="#060b16" />
           <stop offset="100%" stopColor={bodyEdge} />
         </radialGradient>
+        <linearGradient id={`sf-bm-floor-${meta.kind}`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor={c} stopOpacity="0.28" />
+          <stop offset="55%" stopColor="#0b1222" stopOpacity="0.85" />
+          <stop offset="100%" stopColor="#05080f" stopOpacity="0.95" />
+        </linearGradient>
+        <linearGradient id={`sf-bm-edge-${meta.kind}`} x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stopColor={c} stopOpacity="0.9" />
+          <stop offset="100%" stopColor={c} stopOpacity="0.15" />
+        </linearGradient>
+        <linearGradient id={`sf-bm-sheen-${meta.kind}`} x1="0" y1="0" x2="0.7" y2="1">
+          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.16" />
+          <stop offset="45%" stopColor="#ffffff" stopOpacity="0.02" />
+          <stop offset="100%" stopColor="#000000" stopOpacity="0.25" />
+        </linearGradient>
+        <pattern id={`sf-bm-grid-${meta.kind}`} width="18" height="18" patternUnits="userSpaceOnUse" patternTransform="skewX(-32) scale(1 0.55)">
+          <path d="M18 0H0V18" fill="none" stroke={c} strokeOpacity="0.16" strokeWidth="1" />
+        </pattern>
+        <filter id={`sf-bm-depth-${meta.kind}`} x="-12%" y="-12%" width="130%" height="135%">
+          <feOffset in="SourceAlpha" dx="5" dy="8" result="off" />
+          <feFlood floodColor="#000000" floodOpacity="0.6" result="dark" />
+          <feComposite in="dark" in2="off" operator="in" result="shade" />
+          <feColorMatrix in="off" type="matrix" values="0 0 0 0 0.04  0 0 0 0 0.08  0 0 0 0 0.14  0 0 0 0.75 0" result="wall" />
+          <feMerge>
+            <feMergeNode in="wall" />
+            <feMergeNode in="shade" />
+            <feMergeNode in="SourceGraphic" />
+          </feMerge>
+        </filter>
+        <filter id={`sf-bm-glow-${meta.kind}`} x="-40%" y="-40%" width="180%" height="180%">
+          <feGaussianBlur stdDeviation="4" result="blur" />
+          <feMerge>
+            <feMergeNode in="blur" />
+            <feMergeNode in="SourceGraphic" />
+          </feMerge>
+        </filter>
       </defs>
-      {children}
+
+      {/* Isometric display plinth: gives every model a real 3D ground plane. */}
+      <g aria-hidden="true">
+        <polygon points="160,150 304,190 160,226 16,190" fill={`url(#sf-bm-floor-${meta.kind})`} stroke={`url(#sf-bm-edge-${meta.kind})`} strokeWidth="1.1" />
+        <polygon points="160,150 304,190 160,226 16,190" fill={`url(#sf-bm-grid-${meta.kind})`} opacity={live ? 0.9 : 0.45} />
+        <polyline points="16,190 16,198 160,234 304,198 304,190" fill="none" stroke={bodyEdge} strokeWidth="2" opacity="0.7" />
+        <ellipse cx="160" cy="198" rx={live ? 104 : 84} ry="16" fill={c} opacity={live ? 0.16 : 0.06} filter={`url(#sf-bm-glow-${meta.kind})`} />
+      </g>
+
+      {/* Extruded, subtly tilted device body rendered through the depth filter. */}
+      <g transform="translate(160 108) scale(1.03 0.92) translate(-160 -100)" filter={`url(#sf-bm-depth-${meta.kind})`}>
+        {children}
+        {/* Top-left sheen sells the extruded chassis surface. */}
+        <polygon points="24,42 296,42 296,60 60,60" fill={`url(#sf-bm-sheen-${meta.kind})`} opacity="0.5" pointerEvents="none" />
+      </g>
       {extra}
+
+      {/* Real identity overlay header. */}
+      <g>
+        <rect x="8" y="6" width={W - 16} height={identityLine ? 27 : 18} rx="5" fill="#040812" opacity="0.82" stroke={bodyEdge} strokeWidth="0.7" />
+        <circle cx="18" cy={identityLine ? 14 : 15} r="2.6" fill={live ? c : boot ? '#f59e0b' : '#334155'} />
+        <text x="26" y={identityLine ? 16 : 18} fill="#e2e8f0" fontSize="8.6" fontFamily="ui-monospace, monospace" letterSpacing="0.8">
+          {label.slice(0, 34).toUpperCase()}
+        </text>
+        {identityLine && (
+          <text x="26" y="27" fill="#94a3b8" fontSize="7.4" fontFamily="ui-monospace, monospace">
+            {identityLine.slice(0, 54)}
+          </text>
+        )}
+      </g>
+
       {live && !reduced && (
         <rect x="0" y="0" width={W} height="2" fill={c} opacity="0.55" className="sf-bench-scanline" />
       )}
-      <g transform={`translate(${W - 46} ${H - 26})`}>
+      <g transform={`translate(${W - 46} ${H - 20})`}>
         <rect x="0" y="0" width="8" height="8" rx="2" fill={live ? c : '#1f2937'} opacity={live ? 0.95 : 0.6} />
         <rect x="12" y="0" width="8" height="8" rx="2" fill={boot ? '#f59e0b' : live ? '#34d399' : '#1f2937'} opacity={live || boot ? 0.9 : 0.6} />
         <rect x="24" y="0" width="8" height="8" rx="2" fill={boot ? c : '#1f2937'} className={boot && !reduced ? 'sf-bench-led-blink' : undefined} />
       </g>
-      <text x="12" y={H - 14} fill="#64748b" fontSize="9" fontFamily="ui-monospace, monospace" letterSpacing="1.5">
+      <text x="12" y={H - 10} fill="#64748b" fontSize="9" fontFamily="ui-monospace, monospace" letterSpacing="1.5">
         {transportLabel}
       </text>
-      <text x={W - 12} y={H - 24} textAnchor="end" fill={live ? c : '#475569'} fontSize="9.5" fontFamily="ui-monospace, monospace" fontWeight="700">
+      <text x={W - 12} y={H - 18} textAnchor="end" fill={live ? c : '#475569'} fontSize="9.5" fontFamily="ui-monospace, monospace" fontWeight="700">
         {statusLabel}
       </text>
     </svg>

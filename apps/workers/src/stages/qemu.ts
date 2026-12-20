@@ -19,17 +19,39 @@ import { join } from 'node:path';
 //   EMULATOR_QEMU=1              allow real execution
 //   EMULATOR_QEMU_BIN           override the binary (tests / non-standard installs)
 //   EMULATOR_QEMU_TIMEOUT_MS    console capture window (default 8000)
-export type Arch = 'arm' | 'aarch64' | 'mips' | 'mipsel' | 'x86' | 'x86_64' | 'riscv64';
+export type Arch =
+  | 'arm'
+  | 'aarch64'
+  | 'mips'
+  | 'mipsel'
+  | 'mips64'
+  | 'mips64el'
+  | 'ppc'
+  | 'ppc64'
+  | 'ppc64le'
+  | 'riscv32'
+  | 'riscv64'
+  | 'x86'
+  | 'x86_64';
 
 const QEMU_BIN: Record<Arch, string> = {
   arm: 'qemu-system-arm',
   aarch64: 'qemu-system-aarch64',
   mips: 'qemu-system-mips',
   mipsel: 'qemu-system-mipsel',
+  mips64: 'qemu-system-mips64',
+  mips64el: 'qemu-system-mips64el',
+  ppc: 'qemu-system-ppc',
+  ppc64: 'qemu-system-ppc64',
+  ppc64le: 'qemu-system-ppc64le',
+  riscv32: 'qemu-system-riscv32',
+  riscv64: 'qemu-system-riscv64',
   x86: 'qemu-system-i386',
   x86_64: 'qemu-system-x86_64',
-  riscv64: 'qemu-system-riscv64',
 };
+
+/** All architectures the QEMU substrate knows how to route to a system emulator. */
+export const QEMU_ARCHS = Object.keys(QEMU_BIN) as Arch[];
 
 const MAX_LINES = 200;
 const MAX_BYTES = 32 * 1024;

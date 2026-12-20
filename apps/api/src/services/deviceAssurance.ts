@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import {
-  demoAdvisories,
   enrichSbomFromStrings,
   matchSbom,
   type ContainerHit,
@@ -44,11 +43,10 @@ export type DeviceTestEvent = {
   createdAt: string;
 };
 
-// Built-in embedded NVD N-day rules paired with demoAdvisories() so real
-// package banners extracted from uploaded firmware binaries trigger direct
-// SBOM CVE confirmations even offline.
+// Built-in embedded NVD N-day rules (real public advisories only) so package
+// banners extracted from uploaded firmware binaries trigger direct SBOM CVE
+// confirmations even offline. Demo advisories stay confined to gated demo routes.
 const EMBEDDED_SBOM_ADVISORIES: CveAdvisory[] = [
-  ...demoAdvisories(),
   {
     id: 'CVE-2023-0286',
     published: '2023-02-07T00:00:00Z',

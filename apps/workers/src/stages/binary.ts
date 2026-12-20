@@ -13,16 +13,27 @@ export type ElfInfo = {
   bits: 32 | 64;
   endian: 'little' | 'big';
   machine: string;
+  /** Concrete ISA variant derived from class/endianness (e.g. MIPS32, MIPS64, PowerPC64, RISC-V 64). */
+  isa: string;
   machineCode: number;
   entry: string; // hex
   phCount: number;
   shCount: number;
   exeType: string;
+  /** True for big-endian PowerPC/MIPS/ARM variants (useful for QEMU/endianness routing). */
+  bigEndian: boolean;
 };
 
+// Broad embedded/SoC coverage: ARM/AArch64, MIPS, PowerPC, RISC-V, Xtensa (ESP32),
+// ARC, AVR, MSP430, OpenRISC, SuperH, MicroBlaze, LoongArch, plus conventional hosts.
 const MACHINES: Record<number, string> = {
-  2: 'SPARC', 3: 'x86', 8: 'MIPS', 20: 'PowerPC', 21: 'PowerPC64', 22: 'S390', 40: 'ARM',
-  41: 'Alpha', 50: 'IA-64', 62: 'x86-64', 183: 'AArch64', 188: 'AMDGPU', 243: 'RISC-V', 253: 'C-SKY',
+  2: 'SPARC', 3: 'x86', 4: 'Motorola 68000', 8: 'MIPS', 15: 'PA-RISC', 18: 'SPARC32+',
+  20: 'PowerPC', 21: 'PowerPC64', 22: 'S390', 40: 'ARM', 41: 'Alpha', 42: 'SuperH',
+  43: 'SPARCv9', 50: 'IA-64', 62: 'x86-64', 76: 'C6000', 83: 'AVR', 88: 'M32R',
+  92: 'OpenRISC', 93: 'ARC', 94: 'Xtensa', 105: 'MSP430', 106: 'Blackfin', 113: 'Altera Nios II',
+  128: 'Renesas M32C', 140: 'TMS320C6000', 164: 'Qualcomm Hexagon', 167: 'LoongArch (old)',
+  183: 'AArch64', 188: 'AMDGPU', 189: 'Xilinx MicroBlaze', 195: 'ARCv2', 243: 'RISC-V',
+  247: 'Linux BPF', 252: 'C-SKY', 253: 'C-SKY', 258: 'LoongArch', 259: 'LoongArch',
 };
 const TYPES: Record<number, string> = { 0: 'NONE', 1: 'REL', 2: 'EXEC', 3: 'DYN', 4: 'CORE' };
 
@@ -84,16 +95,29 @@ export function parseElf(buf: Uint8Array): ElfInfo | { valid: false; reason: str
   const is64 = cls === 2;
   const minLen = is64 ? 64 : 52;
   if (buf.length < minLen) return { valid: false, reason: 'truncated header' };
+  const machine = MACHINES[machineCode] ?? `unknown(${machineCode})`;
+  const endian: 'little' | 'big' = le ? 'little' : 'big';
+  let isa = machine;
+  if (machineCode === 8) isa = is64 ? 'MIPS64' : 'MIPS32';
+  else if (machineCode === 20 || machineCode === 21) isa = is64 ? 'PowerPC64' : 'PowerPC32';
+  else if (machineCode === 243) isa = is64 ? 'RISC-V 64' : 'RISC-V 32';
+  else if (machineCode === 40) isa = is64 ? 'AArch64' : 'ARM32';
+  else if (machineCode === 183) isa = 'AArch64';
+  else if (machineCode === 3) isa = 'x86';
+  else if (machineCode === 62) isa = 'x86-64';
+  else if (machineCode === 94) isa = 'Xtensa (ESP32-class)';
   return {
     valid: true,
     bits: is64 ? 64 : 32,
-    endian: le ? 'little' : 'big',
-    machine: MACHINES[machineCode] ?? `unknown(${machineCode})`,
+    endian,
+    machine,
+    isa,
     machineCode,
     entry: '0x' + (is64 ? u64(24).toString(16) : u32(24).toString(16)),
     phCount: u16(is64 ? 56 : 44),
     shCount: u16(is64 ? 60 : 48),
     exeType: TYPES[u16(16)] ?? `unknown(${u16(16)})`,
+    bigEndian: !le,
   };
 }
 
@@ -226,12 +250,16 @@ export function analyzeEntropy(buf: Uint8Array, windowBytes = 4096, maxRegions =
   const step = Math.min(Math.max(256, Math.trunc(windowBytes)), 65536);
   const regionCap = Math.min(Math.max(1, Math.trunc(maxRegions)), 256);
 
+  // One reusable histogram per call instead of allocating 256*4 bytes per
+  // window: a multi-thousand-window scan no longer churns megabytes of
+  // short-lived typed arrays through the GC.
+  const counts = new Uint32Array(256);
   const calc = (slice: Uint8Array) => {
     if (!(slice instanceof Uint8Array)) return 0;
     const len = Math.min(Math.max(0, Math.trunc(slice.byteLength)), MAX_ENTROPY_WINDOW_BYTES);
     if (len === 0) return 0;
-    const counts = new Uint32Array(256);
-    for (let i = 0; i < MAX_ENTROPY_WINDOW_BYTES && i < len; i++) counts[slice[i]]++;
+    counts.fill(0);
+    for (let i = 0; i < len; i++) counts[slice[i]]++;
     let h = 0;
     for (let b = 0; b < 256; b++) {
       const c = counts[b];
