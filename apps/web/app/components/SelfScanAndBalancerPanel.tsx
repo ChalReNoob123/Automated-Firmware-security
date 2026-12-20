@@ -267,6 +267,50 @@ export default function SelfScanAndBalancerPanel() {
     }
   };
 
+  const restoreOpenCircuits = async (pool: LbPoolStatus) => {
+    const tripped = pool.nodes.filter((n) => n.status === 'open-circuit');
+    if (tripped.length === 0) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      let latest: LbStatusResponse | null = null;
+      for (const n of tripped) {
+        const r = await apiFetch('/v1/ops/load-balancer/config', {
+          method: 'POST',
+          body: JSON.stringify({ poolId: pool.id, nodeHealth: { nodeId: n.id, healthy: true, poolId: pool.id } }),
+        });
+        if (!r.ok) throw new Error(`Failed restoring ${n.id} (HTTP ${r.status})`);
+        latest = (await r.json()) as LbStatusResponse;
+      }
+      if (!aliveRef.current) return;
+      if (latest) setLb(latest);
+      setNotice(`Restored ${tripped.length} open-circuit node(s) in ${pool.label ?? pool.id}.`);
+    } catch (e) {
+      if (aliveRef.current) setError((e as Error).message);
+    } finally {
+      if (aliveRef.current) setBusy(false);
+    }
+  };
+
+  const exportOpsReport = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      loadBalancer: lb,
+      selfScanner: scanStatus,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'sentinelforge-ops-snapshot.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setNotice('Exported Load Balancer & Self-Scanner snapshot JSON.');
+  };
+
   if (signedIn === false) {
     return (
       <Card style={{ marginTop: 0 }}>
@@ -328,12 +372,20 @@ export default function SelfScanAndBalancerPanel() {
             <h2 style={{ margin: 0, fontSize: 13, letterSpacing: 1.8, color: '#22d3ee' }}>
               APPLICATION LOAD BALANCER <span style={{ color: '#64748b', fontWeight: 500 }}>· {balancers.length} LAYERS</span>
             </h2>
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
               <button type="button" className="sf-btn" style={{ fontSize: 11, padding: '4px 10px', minHeight: 28 }} disabled={busy} onClick={() => void loadAll()}>
                 Refresh
               </button>
+              {activePool && activePool.nodes.some((n) => n.status === 'open-circuit') && (
+                <button type="button" className="sf-btn sf-btn-accent" style={{ fontSize: 11, padding: '4px 10px', minHeight: 28 }} disabled={busy} onClick={() => void restoreOpenCircuits(activePool)}>
+                  Heal Circuits
+                </button>
+              )}
               <button type="button" className="sf-btn" style={{ fontSize: 11, padding: '4px 10px', minHeight: 28 }} disabled={busy} onClick={() => void updateLbConfig({ reset: true })}>
                 Reset Pool
+              </button>
+              <button type="button" className="sf-btn" style={{ fontSize: 11, padding: '4px 10px', minHeight: 28 }} disabled={!lb && !scanStatus} onClick={exportOpsReport}>
+                Export (.json)
               </button>
             </div>
           </div>
@@ -544,6 +596,29 @@ export default function SelfScanAndBalancerPanel() {
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
+
+              {scanStatus && scanStatus.history.length > 1 && (
+                <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid rgba(148,163,184,0.14)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, letterSpacing: 1.2, color: '#94a3b8', marginBottom: 6 }}>
+                    <span>SELF-SCAN SCORE HISTORY ({scanStatus.history.length})</span>
+                    <span>{scanStatus.history[scanStatus.history.length - 1]?.score ?? 0} → {lastScan.score}/100</span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 3, height: 22, alignItems: 'flex-end' }}>
+                    {scanStatus.history.slice(0, 16).reverse().map((h) => (
+                      <div
+                        key={h.scanId}
+                        title={`${h.scanId} (${h.trigger}): ${h.score}/100 · ${h.checksPassed}/${h.checksRun} passed`}
+                        style={{
+                          flex: 1,
+                          height: `${Math.max(14, Math.min(100, h.score))}%`,
+                          borderRadius: '2px 2px 0 0',
+                          background: h.score >= 85 ? '#34d399' : h.score >= 60 ? '#fcd34d' : '#fb7185',
+                        }}
+                      />
+                    ))}
+                  </div>
                 </div>
               )}
             </>

@@ -7,6 +7,7 @@ import ProcessBanner from './components/ProcessBanner';
 import ManualCommandPanel from './components/ManualCommandPanel';
 import MultiPageWorkspace from './components/MultiPageWorkspace';
 import { apiFetch, getAccess } from './lib/auth';
+import { buildIntakeMarkdownReport, runLocalBinaryTriage, type BinaryTriageReport } from './lib/binaryTriage';
 
 // Round 33 — firmware intake.
 //
@@ -125,7 +126,21 @@ export default function FirmwareIntake({ embedded = false }: { embedded?: boolea
   const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState('');
   const [err, setErr] = useState('');
+  const [triage, setTriage] = useState<BinaryTriageReport | null>(null);
+  const [triaging, setTriaging] = useState(false);
   const [result, setResult] = useState<{ firmwareId: string; sha256: string; bytes: number; run?: RunDoc } | null>(null);
+
+  const downloadFile = (filename: string, content: string, mime: string) => {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
 
   useEffect(() => {
     void (async () => {
@@ -145,6 +160,7 @@ export default function FirmwareIntake({ embedded = false }: { embedded?: boolea
   const pick = (f: File | null) => {
     setErr('');
     setResult(null);
+    setTriage(null);
     if (!f) {
       setFile(null);
       return;
@@ -154,6 +170,42 @@ export default function FirmwareIntake({ embedded = false }: { embedded?: boolea
     setFile(f);
     // sensible default version from the filename: vendor-1.4.2.bin → vendor-1.4.2
     setVersion((v) => v || f.name.replace(/\.[a-z0-9]{1,8}$/i, '').slice(0, 64));
+    setTriaging(true);
+    void f
+      .arrayBuffer()
+      .then((buf) => runLocalBinaryTriage(f.name, buf))
+      .then((rep) => {
+        setTriage(rep);
+      })
+      .catch(() => {
+        /* local triage is best-effort; upload still proceeds */
+      })
+      .finally(() => setTriaging(false));
+  };
+
+  const exportIntakeJson = () => {
+    const payload = {
+      schema: 'sentinelforge.firmware-intake.report/v1',
+      exportedAt: new Date().toISOString(),
+      fileName: file?.name ?? triage?.fileName ?? 'firmware.bin',
+      version: version || 'unspecified',
+      localTriage: triage,
+      serverResult: result,
+    };
+    downloadFile(`intake-${(version || 'firmware').replace(/[^a-z0-9._-]/gi, '_')}.json`, JSON.stringify(payload, null, 2), 'application/json');
+  };
+
+  const exportIntakeMd = () => {
+    const md = buildIntakeMarkdownReport({
+      fileName: file?.name ?? triage?.fileName ?? 'firmware.bin',
+      version,
+      triage,
+      firmwareId: result?.firmwareId,
+      sha256: result?.sha256,
+      bytes: result?.bytes,
+      run: result?.run,
+    });
+    downloadFile(`intake-${(version || 'firmware').replace(/[^a-z0-9._-]/gi, '_')}.md`, md, 'text/markdown');
   };
 
   const analyse = async () => {
@@ -286,6 +338,73 @@ export default function FirmwareIntake({ embedded = false }: { embedded?: boolea
 
       {err && <p role="alert" style={{ color: '#f87171', fontSize: 13, margin: '12px 0 0' }}>{err}</p>}
 
+      {triaging && (
+        <div role="status" style={{ marginTop: 12, fontSize: 12, color: '#67e8f9', fontFamily: 'ui-monospace, monospace' }}>
+          Running local SHA-256, header magic, entropy-window, and string triage…
+        </div>
+      )}
+
+      {triage && (
+        <div
+          className="sf-glass"
+          onPointerMove={glassGlow}
+          style={{ marginTop: 14, borderRadius: 12, padding: '12px 14px', borderColor: triage.packedSuspected || triage.secretHints.length > 0 ? 'rgba(245,158,11,0.35)' : 'rgba(56,189,248,0.25)' }}
+        >
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
+            <Badge tone="cyan">LOCAL PRE-UPLOAD TRIAGE</Badge>
+            <Badge tone={triage.packedSuspected ? 'amber' : 'green'}>
+              ENTROPY {triage.overallEntropy}/8.0{triage.packedSuspected ? ' · PACKED?' : ''}
+            </Badge>
+            <span style={{ fontSize: 11.5, color: '#94a3b8' }}>
+              {triage.detected.format} ({triage.detected.details}) · {triage.asciiStringCount} strings · {triage.elapsedMs}ms
+            </span>
+            <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button type="button" className="sf-btn" style={{ padding: '3px 9px', fontSize: 11, minHeight: 26 }} onClick={exportIntakeJson}>
+                Export JSON
+              </button>
+              <button type="button" className="sf-btn" style={{ padding: '3px 9px', fontSize: 11, minHeight: 26 }} onClick={exportIntakeMd}>
+                Export Markdown
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 11.5, color: '#cbd5e1', fontFamily: 'ui-monospace, monospace', marginBottom: 8 }}>
+            <span>SHA-256: <Code>{triage.sha256.slice(0, 24)}…</Code></span>
+            <span>MAGIC: <Code>{triage.magicHex.slice(0, 23)}</Code></span>
+            {triage.components.length > 0 && <span>STACK: {triage.components.slice(0, 4).join(', ')}</span>}
+          </div>
+
+          {/* Sliding-window Shannon entropy strip */}
+          <div aria-label="Binary entropy heatmap across file offsets" style={{ display: 'flex', gap: 2, height: 18, alignItems: 'flex-end', marginBottom: 8 }}>
+            {triage.entropyWindows.map((win) => {
+              const pct = Math.max(8, Math.min(100, Math.round((win.entropy / 8) * 100)));
+              const color = win.entropy >= 7.2 ? '#fb7185' : win.entropy >= 6.0 ? '#fcd34d' : win.entropy >= 3.5 ? '#22d3ee' : '#334155';
+              return (
+                <div
+                  key={win.offset}
+                  title={`offset 0x${win.offset.toString(16)} (${win.length}B): ${win.entropy}/8.0`}
+                  style={{ flex: 1, height: `${pct}%`, background: color, borderRadius: '2px 2px 0 0', minWidth: 2 }}
+                />
+              );
+            })}
+          </div>
+
+          {triage.flags.length > 0 && (
+            <div style={{ display: 'grid', gap: 5 }}>
+              {triage.flags.map((fl, i) => (
+                <div key={`${fl.category}-${i}`} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 11.5 }}>
+                  <Badge tone={fl.severity === 'critical' ? 'rose' : fl.severity === 'high' ? 'amber' : fl.severity === 'medium' ? 'violet' : 'gray'}>
+                    {fl.severity.toUpperCase()}
+                  </Badge>
+                  <strong style={{ color: '#e2e8f0' }}>{fl.title}</strong>
+                  <span style={{ color: '#94a3b8' }}>{fl.evidence}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {result && (
         <div className="sf-glass" onPointerMove={glassGlow} style={{ marginTop: 16, borderRadius: 12, padding: '14px 16px' }}>
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center', fontSize: 12, color: '#94a3b8' }}>
@@ -298,6 +417,12 @@ export default function FirmwareIntake({ embedded = false }: { embedded?: boolea
             <a className="sf-btn" href={`/emulator?firmware=${encodeURIComponent(result.firmwareId)}`} style={{ fontSize: 11, padding: '4px 10px' }}>
               Boot twin on this image →
             </a>
+            <button type="button" className="sf-btn" style={{ fontSize: 11, padding: '4px 10px', minHeight: 28 }} onClick={exportIntakeJson}>
+              Export Report (.json)
+            </button>
+            <button type="button" className="sf-btn" style={{ fontSize: 11, padding: '4px 10px', minHeight: 28 }} onClick={exportIntakeMd}>
+              Export Report (.md)
+            </button>
             {run?.artifacts?.elf && (
               <span>
                 ELF{' '}

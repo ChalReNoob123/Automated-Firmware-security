@@ -2,6 +2,7 @@
 import { memo, useEffect, useState } from 'react';
 import { apiCache, canvasBakeCache } from '../lib/cacheMemory';
 import { useFrameTelemetry } from '../lib/useFrameTelemetry';
+import { useRenderEngine } from '../lib/renderEngine';
 
 export type PerfHudProps = {
   open: boolean;
@@ -16,6 +17,7 @@ function formatBytes(bytes: number): string {
 
 export const PerfHud = memo(function PerfHud({ open, onClose }: PerfHudProps) {
   const telemetry = useFrameTelemetry(open);
+  const engine = useRenderEngine();
   const [flushNotice, setFlushNotice] = useState('');
 
   useEffect(() => {
@@ -122,6 +124,37 @@ export const PerfHud = memo(function PerfHud({ open, onClose }: PerfHudProps) {
             </span>
           </div>
         ))}
+      </div>
+
+      <div
+        role="status"
+        aria-label="Adaptive render engine status"
+        style={{
+          marginTop: 8,
+          padding: '7px 10px',
+          borderRadius: 8,
+          border: '1px solid rgba(51,65,85,0.6)',
+          background: 'rgba(2,6,23,0.55)',
+          fontSize: 10.5,
+          fontFamily: 'var(--font-mono), monospace',
+          color: '#cbd5e1',
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: '4px 12px',
+          alignItems: 'center',
+        }}
+      >
+        <span style={{ color: engine.health === 'optimal' ? '#6ee7b7' : engine.health === 'degraded' ? '#fcd34d' : '#fca5a5' }}>
+          {engine.activeBackend.toUpperCase()} · {engine.health.toUpperCase()}
+        </span>
+        <span>FX L{engine.degradeLevel}/3</span>
+        <span>target {engine.targetFrameMs}ms</span>
+        <span>ema {engine.emaFrameMs}ms</span>
+        {engine.softwareRasterizer && <span style={{ color: '#fcd34d' }}>SOFTWARE RASTER</span>}
+        {engine.contextLosses > 0 && <span style={{ color: '#fca5a5' }}>ctx losses {engine.contextLosses}</span>}
+        <span style={{ opacity: 0.7, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>
+          {engine.rendererLabel}
+        </span>
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 8 }}>

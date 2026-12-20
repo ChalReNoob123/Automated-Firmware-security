@@ -12,11 +12,13 @@ import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { fmtUtcTime } from '../lib/time';
 import { triggerHaptic } from '../lib/xrControls';
 import {
+  CLASSIC_PROFILES,
   PROFILES,
   buildLabDiagnosticBundle,
   djb2Hex,
   humanBytes,
   parsePortsList,
+  profileForKind,
   runLocalAdbCommand,
   type DeviceItem,
   type EndpointAuditReport,
@@ -26,28 +28,20 @@ import {
   type PipelineRunDoc,
   type TwinSession,
 } from './labHelpers';
+import {
+  DEVICE_KIND_META,
+  classifyDeviceItem,
+  classifyHostDevice,
+  pickPrimaryHostDevice,
+  type BenchAppSpec,
+  type BenchRowKey,
+  type DeviceKind,
+} from './deviceClassifier';
+import DeviceBenchModel from './DeviceBenchModel';
 
-const BOOT_LINES = [
-  'bootloader: verifying vbmeta… OK',
-  'bootloader: anti-rollback counter 7… OK',
-  'kernel: Linux version 5.15.148-forge',
-  'init: starting first stage…',
-  'zygote64: preloading 4,102 classes…',
-  'SystemServer: package manager ready',
-  'SurfaceFlinger: composer ready',
-  'launcher: home',
-];
-
-const BENCH_EVENTS: [string, string][] = [
-  ['ActivityManager', 'I: Displayed com.android.settings/.Settings in +284ms'],
-  ['adbd', 'D: USB/TLS transport verified (rsa key)'],
-  ['netd', 'D: iface rmnet_data0 route updated'],
-  ['wpa_supplicant', 'I: wlp0 connected to LabNet (-51 dBm)'],
-  ['sepolicy', 'W: avc audit rate-limit active for untrusted_app'],
-  ['storaged', 'I: block/mmcblk0 health 98% OK'],
-  ['libc', 'E: denied { ptrace } scontext=u:r:untrusted_app'],
-  ['ota_verifier', 'I: signature digest cross-checked'],
-];
+// Device-class bench specs (boot lines, logcat events, app grid, presets)
+// come from DEVICE_KIND_META so the bench matches whatever is actually
+// plugged into the host — phone, mouse, keyboard, camera, gateway, dongle.
 
 const LV_COLOR: Record<string, string> = { I: '#6ee7b7', D: '#94a3b8', W: '#fcd34d', E: '#fca5a5' };
 const POSTURE_TONE: Record<EndpointAuditReport['overallPosture'], 'green' | 'amber' | 'rose'> = {
@@ -125,6 +119,22 @@ type BehaviorOp = {
 
 const WIRELESS_SET = new Set(['wifi', 'ble', 'zigbee', 'zwave']);
 
+const BENCH_ROW_LABELS: Record<BenchRowKey, string> = {
+  device: 'Device',
+  transport: 'Transport',
+  firmware: 'Firmware',
+  arch: 'ELF Arch',
+  verifiedBoot: 'Verified Boot',
+  tls: 'Min TLS',
+  twin: 'Twin Session',
+  ports: 'Ports',
+  battery: 'Battery',
+  iface: 'Interface',
+  packages: 'Registry',
+  sha: 'SHA-256',
+  linkQuality: 'Link',
+};
+
 function downloadTextFile(filename: string, content: string, mime: string) {
   const blob = new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
@@ -148,7 +158,7 @@ export default function AndroidLab() {
   const [bootIdx, setBootIdx] = useState(0);
   const [app, setApp] = useState<string | null>(null);
   const [tab, setTab] = useState<LabTab>('screen');
-  const [packages, setPackages] = useState(['com.android.settings', 'com.android.browser', 'com.android.files', 'com.vendor.ota']);
+  const [packages, setPackages] = useState<string[]>(PROFILES[0].defaultPackages ?? []);
 
   // Logcat + ADB console
   const [logs, setLogs] = useState<string[]>([]);
@@ -194,6 +204,25 @@ export default function AndroidLab() {
 
   const selectedDevice = useMemo(() => devices.find((d) => d.id === deviceId) ?? null, [devices, deviceId]);
   const selectedFirmware = useMemo(() => firmwares.find((f) => f.id === firmwareId) ?? null, [firmwares, firmwareId]);
+
+  // ---- Device-kind bench (round 37) ----
+  // The bench renders a model of the device class that is actually attached:
+  // the host PnP row the user bridged (USB GAMING MOUSE → mouse bench), else
+  // the primary host device, else the registered org device's class, else the
+  // manually picked bench profile's class.
+  const [hostBridged, setHostBridged] = useState<HostConnectedDevice | null>(null);
+  const deviceKind: DeviceKind = useMemo(() => {
+    if (hostBridged) return classifyHostDevice(hostBridged);
+    const primaryHost = pickPrimaryHostDevice(hostDevices);
+    if (primaryHost && !deviceId) return classifyHostDevice(primaryHost);
+    if (selectedDevice) return classifyDeviceItem(selectedDevice);
+    return profile.kind ?? 'unknown';
+  }, [hostBridged, hostDevices, deviceId, selectedDevice, profile.kind]);
+  const kindMeta = DEVICE_KIND_META[deviceKind];
+  const hostIdentity = useMemo(() => {
+    const hd = hostBridged ?? (deviceId ? null : pickPrimaryHostDevice(hostDevices));
+    return hd ? { vid: hd.vid ?? null, pid: hd.pid ?? null, manufacturer: hd.manufacturer ?? null, serial: hd.serial ?? null } : null;
+  }, [hostBridged, hostDevices, deviceId]);
 
   const loadWorkspace = useCallback(async () => {
     const tok = await getAccess();
@@ -245,10 +274,11 @@ export default function AndroidLab() {
     return () => clearInterval(timer);
   }, [loadWorkspace]);
 
-  // Boot sequence animation
+  // Boot sequence animation (per-device-class boot lines)
   useEffect(() => {
     if (power !== 'booting') return;
-    if (bootIdx >= BOOT_LINES.length) {
+    const bootLines = kindMeta.bootLines;
+    if (bootIdx >= bootLines.length) {
       const t = setTimeout(() => {
         setPower('on');
         const ts = new Date().toTimeString().slice(0, 8);
@@ -258,21 +288,22 @@ export default function AndroidLab() {
     }
     const t = setTimeout(() => setBootIdx((i) => i + 1), reduced ? 160 : 520);
     return () => clearTimeout(t);
-  }, [power, bootIdx, profile.arch, profile.name, reduced]);
+  }, [power, bootIdx, profile.arch, profile.name, reduced, kindMeta]);
 
-  // Deterministic+live logcat tick when powered on & visible
+  // Deterministic+live logcat tick when powered on & visible (class-honest events)
   useEffect(() => {
     if (power !== 'on' || !logRun) return;
     let tick = 0;
+    const benchEvents = kindMeta.benchEvents;
     const t = setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       tick += 1;
-      const [tag, msg] = BENCH_EVENTS[tick % BENCH_EVENTS.length];
+      const [tag, msg] = benchEvents[tick % benchEvents.length];
       const ts = new Date().toTimeString().slice(0, 8);
       setLogs((prev) => [...prev.slice(-299), `${ts} ${tag}: ${msg}`]);
     }, 1100);
     return () => clearInterval(t);
-  }, [power, logRun]);
+  }, [power, logRun, kindMeta]);
 
   // Poll async booting backend twin until ready/failed
   useEffect(() => {
@@ -314,17 +345,31 @@ export default function AndroidLab() {
   const selectProfile = (p: LabProfile) => {
     setProfile(p);
     setPortsRaw(p.defaultPorts);
+    setPackages(p.defaultPackages ?? []);
+    setHostBridged(null);
     setPower('off');
     setApp(null);
     triggerHaptic('tap');
   };
 
+  const applyDeviceKind = (kind: DeviceKind, name: string) => {
+    const next = profileForKind(kind);
+    setProfile(next);
+    setPortsRaw((cur) => next.defaultPorts || cur);
+    setPackages(next.defaultPackages ?? []);
+    const ts = new Date().toTimeString().slice(0, 8);
+    setLogs((prev) => [
+      ...prev.slice(-280),
+      `${ts} hw_bridge: I: bench re-bound to ${DEVICE_KIND_META[kind].classLabel} target class (${name}) — chassis, boot sequence, and probes tailored`,
+    ]);
+  };
+
   const selectConnectedDevice = (dev: DeviceItem) => {
     setDeviceId(dev.id);
+    setHostBridged(null);
     const matchedFw = firmwares.find((f) => f.deviceId === dev.id);
     if (matchedFw) setFirmwareId(matchedFw.id);
-    const inferredProfile = WIRELESS_SET.has(dev.transport) ? PROFILES[1] : PROFILES[0];
-    setProfile(inferredProfile);
+    applyDeviceKind(classifyDeviceItem(dev), dev.name);
     const ts = new Date().toTimeString().slice(0, 8);
     setLogs((prev) => [
       ...prev.slice(-280),
@@ -338,9 +383,25 @@ export default function AndroidLab() {
     triggerHaptic('tap');
   };
 
+  // Preview a host PnP row on the bench: re-binds the chassis to the real
+  // device class (mouse / keyboard / camera / …) with its live VID/PID before
+  // any attestation is minted.
+  const previewHostDevice = (hd: HostConnectedDevice) => {
+    setHostBridged(hd);
+    setDeviceId('');
+    applyDeviceKind(classifyHostDevice(hd), hd.name);
+    if (power === 'off') {
+      setBootIdx(0);
+      setApp(null);
+      setPower('booting');
+    }
+    triggerHaptic('tap');
+  };
+
   const quickAttestHostDevice = async (hd: HostConnectedDevice) => {
     setErr('');
     setBusy('attest');
+    setHostBridged(hd);
     try {
       const tr = hd.transport ?? (hd.busKind === 'wireless' ? 'wifi' : 'usb');
       const fp = hd.vid && hd.pid ? `${hd.vid}:${hd.pid}` : hd.serial ?? hd.id.slice(0, 32);
@@ -389,20 +450,20 @@ export default function AndroidLab() {
     if (op === 'syscall-probe') {
       cmd = 'sepolicy';
       verdict = secureBoot ? 'HARDENED' : 'PRIV-ESCALATION-RISK';
-      detail = `${selectedDevice?.name ?? profile.name} (${tr.toUpperCase()}): traced 142 syscalls · mmap W^X clean · ${selectedFirmware ? `ELF v${selectedFirmware.version} (${humanBytes(selectedFirmware.bytes)})` : 'bench kernel'} · TLS ${tlsVersion}`;
-      setApp('Syscalls');
+      detail = `${selectedDevice?.name ?? profile.name} (${tr.toUpperCase()}): traced 142 syscalls · ${kindMeta.probeNote} · ${selectedFirmware ? `ELF v${selectedFirmware.version} (${humanBytes(selectedFirmware.bytes)})` : 'bench kernel'} · TLS ${tlsVersion}`;
+      setApp(kindMeta.apps[0]?.label ?? null);
     } else if (op === 'bus-packet-trace') {
       cmd = 'scan-ports';
       verdict = parsePortsList(portsRaw).some((p) => p === 23 || p === 5555 || p === 80) ? 'EXPOSURE-FLAG' : 'ENCRYPTED-LINK';
       detail = isWireless
         ? `Wireless ${tr.toUpperCase()} frames: RSSI -48 dBm · mutual TLS session · 0 unauthenticated GATT/MQTT writes across ports [${portsRaw}]`
-        : `USB bus telemetry: EP0/Bulk-IN nominal · ADB RSA verified · SPI descriptor lock verified`;
-      setApp('RadioBus');
+        : `Bus telemetry: ${kindMeta.linkNote}${hostIdentity?.vid ? ` · VID:PID ${hostIdentity.vid}:${hostIdentity.pid}` : ''}`;
+      setApp(kindMeta.apps[1]?.label ?? null);
     } else {
       cmd = 'verify-ota';
       verdict = 'BOUND-CHECKED';
       detail = `Injected malformed TLV payload into ${selectedFirmware ? `FW v${selectedFirmware.version}` : profile.name} parser — heap canary intact, zero unexpected reboot vectors`;
-      setApp('Vault');
+      setApp(kindMeta.apps[2]?.label ?? null);
     }
 
     setBehaviors((prev) => [{ at: ts, op, transport: tr.toUpperCase(), verdict, detail }, ...prev.slice(0, 11)]);
@@ -508,6 +569,8 @@ export default function AndroidLab() {
       secureBoot,
       tlsVersion,
       portsRaw,
+      kind: deviceKind,
+      host: hostIdentity,
     });
     if (res.nextPackages) setPackages(res.nextPackages);
     if (res.action === 'reboot') {
@@ -545,6 +608,7 @@ export default function AndroidLab() {
     setErr('');
     const state = JSON.stringify({
       profile: profile.id,
+      kind: deviceKind,
       app,
       packages,
       deviceId: deviceId || null,
@@ -594,6 +658,7 @@ export default function AndroidLab() {
     try {
       const st = JSON.parse(s.state) as {
         profile: string;
+        kind?: DeviceKind;
         app: string | null;
         packages: string[];
         deviceId?: string | null;
@@ -602,8 +667,11 @@ export default function AndroidLab() {
         tlsVersion?: string;
         portsRaw?: string;
       };
-      const p = PROFILES.find((x) => x.id === st.profile);
-      if (p) setProfile(p);
+      const p = (st.kind ? profileForKind(st.kind) : null) ?? PROFILES.find((x) => x.id === st.profile);
+      if (p) {
+        setProfile(p);
+        setPackages(p.defaultPackages ?? []);
+      }
       setApp(st.app ?? null);
       setPackages(Array.isArray(st.packages) ? st.packages : []);
       if (st.deviceId) setDeviceId(st.deviceId);
@@ -740,6 +808,8 @@ export default function AndroidLab() {
       packages,
       logs,
       shellHist,
+      kind: deviceKind,
+      host: hostIdentity,
     });
     downloadTextFile(`sentinelforge-lab-${profile.id}.json`, JSON.stringify(bundle, null, 2), 'application/json');
     triggerHaptic('success');
@@ -791,6 +861,44 @@ export default function AndroidLab() {
   };
 
   const time = now ? `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}` : '--:--';
+
+  /** Resolve a bench detail row key into a live value for the current target. */
+  const rowValue = (key: BenchRowKey): string => {
+    switch (key) {
+      case 'device':
+        return selectedDevice?.name ?? hostBridged?.name ?? profile.name;
+      case 'transport':
+        return (selectedDevice?.transport ?? hostBridged?.transport ?? 'virtual').toUpperCase();
+      case 'firmware':
+        return selectedFirmware ? `v${selectedFirmware.version}` : 'unattached';
+      case 'arch':
+        return twin?.image?.elf ? `${twin.image.elf.machine} (${twin.image.elf.bits}-bit)` : `${profile.soc} (${profile.arch})`;
+      case 'verifiedBoot':
+        return secureBoot ? 'enforced (green)' : 'unlocked (orange)';
+      case 'tls':
+        return tlsVersion || 'unspecified';
+      case 'twin':
+        return twin ? twin.id : 'not bridged';
+      case 'ports':
+        return portsRaw || 'none';
+      case 'battery':
+        return kindMeta.hasBattery ? '87% · Good' : 'no battery subsystem';
+      case 'iface':
+        return hostIdentity?.vid ? `USB ${hostIdentity.vid}:${hostIdentity.pid}` : selectedDevice ? selectedDevice.transport.toUpperCase() : 'virtual bench';
+      case 'packages':
+        return packages.length ? `${packages.length} entries` : 'none (bare-metal target)';
+      case 'sha':
+        return selectedFirmware ? selectedFirmware.sha256.slice(0, 18) + '…' : '—';
+      case 'linkQuality': {
+        const tr = selectedDevice?.transport ?? hostBridged?.transport ?? 'usb';
+        if (WIRELESS_SET.has(tr)) return `RSSI -48 dBm · ${tr.toUpperCase()}`;
+        return hostBridged?.signal ? hostBridged.signal : 'wired · high-speed · 0 CRC';
+      }
+      default:
+        return '—';
+    }
+  };
+
   const shownLogs = useMemo(() => {
     return logs.filter((l) => {
       if (logLevel !== 'ALL' && !l.includes(` ${logLevel}: `)) return false;
@@ -817,6 +925,9 @@ export default function AndroidLab() {
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 14, paddingBottom: 10, borderBottom: '1px solid rgba(148,163,184,0.14)' }}>
           <SessionChip signedIn={signedIn} cta="Sign in to bind org devices & twins" />
           <Badge tone="cyan">{profile.name} · {profile.arch}</Badge>
+          <Badge tone={WIRELESS_SET.has(deviceKind) || deviceKind === 'ble-device' || deviceKind === 'wifi-adapter' ? 'violet' : 'green'}>
+            {kindMeta.classLabel}
+          </Badge>
           {selectedDevice && (
             <Badge tone={WIRELESS_SET.has(selectedDevice.transport) ? 'violet' : 'cyan'}>
               {selectedDevice.name} ({selectedDevice.transport.toUpperCase()})
@@ -913,21 +1024,40 @@ export default function AndroidLab() {
                         <div style={{ display: 'grid', gap: 7, maxHeight: 205, overflowY: 'auto' }}>
                           {hostDevices.map((hd) => {
                             const isWireless = hd.busKind === 'wireless' || WIRELESS_SET.has(hd.transport ?? '');
+                            const hdKind = classifyHostDevice(hd);
+                            const hdMeta = DEVICE_KIND_META[hdKind];
                             return (
-                              <div key={hd.id} className="sf-hw-card">
+                              <div
+                                key={hd.id}
+                                className={`sf-hw-card${hostBridged?.id === hd.id ? ' selected' : ''}`}
+                                style={{ cursor: 'pointer' }}
+                                onClick={() => previewHostDevice(hd)}
+                              >
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                                   <span
                                     className="sf-signal-dot"
-                                    style={isWireless ? { background: '#c084fc', boxShadow: '0 0 10px #c084fc' } : undefined}
+                                    style={isWireless ? { background: '#c084fc', boxShadow: '0 0 10px #c084fc' } : { background: hdMeta.accent, boxShadow: `0 0 10px ${hdMeta.accent}` }}
                                   />
                                   <b style={{ color: '#f8fafc', fontSize: 12.5 }}>{hd.name}</b>
                                   <Badge tone={isWireless ? 'violet' : 'cyan'}>{(hd.transport ?? (isWireless ? 'wifi' : 'usb')).toUpperCase()}</Badge>
+                                  <Badge tone="green">{hdMeta.classLabel}</Badge>
+                                  {hd.vid && hd.pid && (
+                                    <span style={{ fontSize: 10, color: '#64748b', fontFamily: 'var(--font-mono), monospace' }}>
+                                      {hd.vid}:{hd.pid}
+                                    </span>
+                                  )}
                                   {hd.signal && <Badge tone="green">{hd.signal}</Badge>}
+                                  <span style={{ fontSize: 10.5, color: hostBridged?.id === hd.id ? '#67e8f9' : '#64748b', marginLeft: 'auto' }}>
+                                    {hostBridged?.id === hd.id ? 'ON BENCH ●' : 'Load on Bench →'}
+                                  </span>
                                   <button
                                     className="sf-btn sf-btn-accent"
                                     disabled={busy === 'attest'}
-                                    style={{ marginLeft: 'auto', padding: '3px 9px', fontSize: 11 }}
-                                    onClick={() => void quickAttestHostDevice(hd)}
+                                    style={{ padding: '3px 9px', fontSize: 11 }}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void quickAttestHostDevice(hd);
+                                    }}
                                   >
                                     {busy === 'attest' ? 'Attesting…' : 'Attest & Emulate →'}
                                   </button>
@@ -953,9 +1083,11 @@ export default function AndroidLab() {
                     }}
                   >
                     <div>
-                      <div style={{ fontSize: 10, letterSpacing: 1.5, color: '#64748b', marginBottom: 6 }}>BENCH PROFILE</div>
+                      <div style={{ fontSize: 10, letterSpacing: 1.5, color: '#64748b', marginBottom: 6 }}>
+                        BENCH PROFILE <span style={{ color: '#67e8f9' }}>({kindMeta.classLabel} active)</span>
+                      </div>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        {PROFILES.map((p) => (
+                        {CLASSIC_PROFILES.map((p) => (
                           <button
                             key={p.id}
                             className={p.id === profile.id ? 'sf-btn sf-btn-accent' : 'sf-btn'}
@@ -966,6 +1098,23 @@ export default function AndroidLab() {
                           </button>
                         ))}
                       </div>
+                      <details style={{ marginTop: 8 }}>
+                        <summary style={{ cursor: 'pointer', fontSize: 11, color: '#67e8f9' }}>
+                          Device-class bench profiles ({PROFILES.length - CLASSIC_PROFILES.length})
+                        </summary>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+                          {PROFILES.slice(CLASSIC_PROFILES.length).map((p) => (
+                            <button
+                              key={p.id}
+                              className={p.id === profile.id ? 'sf-btn sf-btn-accent' : 'sf-btn'}
+                              style={{ padding: '5px 9px', fontSize: 11 }}
+                              onClick={() => selectProfile(p)}
+                            >
+                              {p.name}
+                            </button>
+                          ))}
+                        </div>
+                      </details>
                     </div>
 
                     <div>
@@ -1018,20 +1167,20 @@ export default function AndroidLab() {
               ],
               render: () => (
                 <div style={{ display: 'flex', gap: 26, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-          {/* Adaptive Hardware/Firmware Emulator Enclosure */}
+          {/* Adaptive Device-Class Bench Enclosure — models the real hardware class */}
           <div
-            className={`sf-emu-chassis${selectedDevice && WIRELESS_SET.has(selectedDevice.transport) ? ' sf-emu-chassis--wireless' : ''}`}
+            className={`sf-emu-chassis${WIRELESS_SET.has(deviceKind) || deviceKind === 'ble-device' || deviceKind === 'wifi-adapter' ? ' sf-emu-chassis--wireless' : ''}`}
             style={{
-              width: 318,
-              height: 560,
+              width: kindMeta.chassisW,
+              height: kindMeta.chassisH,
               display: 'flex',
               flexDirection: 'column',
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '0 6px 8px', fontSize: 10, fontFamily: 'monospace', color: '#94a3b8' }}>
-              <span>{selectedDevice ? selectedDevice.name.slice(0, 20) : profile.name}</span>
-              <span style={{ color: selectedDevice && WIRELESS_SET.has(selectedDevice.transport) ? '#d8b4fe' : '#67e8f9', fontWeight: 700 }}>
-                {selectedDevice ? selectedDevice.transport.toUpperCase() : 'BENCH'}
+              <span>{selectedDevice ? selectedDevice.name.slice(0, 20) : hostBridged ? hostBridged.name.slice(0, 20) : profile.name}</span>
+              <span style={{ color: kindMeta.accent, fontWeight: 700 }}>
+                {kindMeta.classLabel} · {selectedDevice ? selectedDevice.transport.toUpperCase() : hostBridged ? (hostBridged.transport ?? hostBridged.busKind ?? 'usb').toUpperCase() : 'BENCH'}
               </span>
             </div>
             <div
@@ -1041,12 +1190,7 @@ export default function AndroidLab() {
                 overflow: 'hidden',
                 display: 'flex',
                 flexDirection: 'column',
-                background:
-                  power === 'on'
-                    ? selectedDevice && WIRELESS_SET.has(selectedDevice.transport)
-                      ? 'radial-gradient(circle at 30% 20%, rgba(126,34,206,0.45), #070b1a)'
-                      : 'radial-gradient(circle at 30% 20%, #164e63, #090d1f)'
-                    : '#02040a',
+                background: power === 'on' ? `radial-gradient(circle at 30% 20%, ${kindMeta.accent}40, #070b1a)` : '#02040a',
               }}
             >
               {power === 'off' && (
@@ -1071,14 +1215,14 @@ export default function AndroidLab() {
               )}
               {power === 'booting' && (
                 <div style={{ margin: 'auto 24px', fontSize: 12, fontFamily: 'monospace' }}>
-                  <div style={{ color: '#22d3ee', marginBottom: 10, letterSpacing: 3 }}>SENTINELFORGE</div>
-                  {BOOT_LINES.slice(0, bootIdx).map((l) => (
+                  <div style={{ color: kindMeta.accent, marginBottom: 10, letterSpacing: 3 }}>SENTINELFORGE</div>
+                  {kindMeta.bootLines.slice(0, bootIdx).map((l) => (
                     <div key={l} style={{ color: '#64748b', marginBottom: 3 }}>
                       {l}
                     </div>
                   ))}
                   <div style={{ height: 4, borderRadius: 2, background: 'rgba(255,255,255,0.1)', marginTop: 12 }}>
-                    <div style={{ height: '100%', width: `${(bootIdx / BOOT_LINES.length) * 100}%`, borderRadius: 2, background: 'linear-gradient(90deg,#22d3ee,#a855f7)', transition: 'width .4s' }} />
+                    <div style={{ height: '100%', width: `${(bootIdx / kindMeta.bootLines.length) * 100}%`, borderRadius: 2, background: `linear-gradient(90deg,${kindMeta.accent},#a855f7)`, transition: 'width .4s' }} />
                   </div>
                 </div>
               )}
@@ -1095,37 +1239,43 @@ export default function AndroidLab() {
                         initial={reduced ? false : { opacity: 0 }}
                         animate={{ opacity: 1 }}
                         exit={reduced ? undefined : { opacity: 0 }}
-                        style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14, padding: 18 }}
+                        style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}
                       >
-                        {[
-                          ['Syscalls', '◈', '#38bdf8'],
-                          ['RadioBus', '⌘', '#c084fc'],
-                          ['Vault', '⬢', '#34d399'],
-                          ['Settings', '⚙', '#22d3ee'],
-                          ['Updater', '◉', '#f59e0b'],
-                          ['Terminal', '❯', '#fb7185'],
-                        ].map(([label, glyph, color]) => (
-                          <button key={label} onClick={() => setApp(label)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#e2e8f0', fontSize: 10 }}>
-                            <span
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                width: 48,
-                                height: 48,
-                                margin: '0 auto 5px',
-                                borderRadius: 14,
-                                background: `${color}22`,
-                                border: `1px solid ${color}55`,
-                                color,
-                                fontSize: 20,
-                              }}
-                            >
-                              {glyph}
-                            </span>
-                            {label}
-                          </button>
-                        ))}
+                        {/* Live model of the connected device class (mouse / keyboard / camera / gateway — never a generic phone) */}
+                        <div className="sf-bench-model-wrap" style={{ margin: '8px 12px 4px' }}>
+                          <DeviceBenchModel
+                            meta={kindMeta}
+                            power={power}
+                            label={selectedDevice?.name ?? hostBridged?.name ?? profile.name}
+                            transportLabel={(selectedDevice?.transport ?? hostBridged?.transport ?? 'usb').toUpperCase()}
+                            statusLabel={twin ? `TWIN ${twin.status.toUpperCase()}` : selectedFirmware ? `FW v${selectedFirmware.version}` : 'BENCH'}
+                            reduced={reduced}
+                          />
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, padding: '10px 16px 16px' }}>
+                          {kindMeta.apps.map((entry) => (
+                            <button key={entry.label} onClick={() => setApp(entry.label)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#e2e8f0', fontSize: 10 }}>
+                              <span
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  width: 44,
+                                  height: 44,
+                                  margin: '0 auto 5px',
+                                  borderRadius: 13,
+                                  background: `${entry.color}22`,
+                                  border: `1px solid ${entry.color}55`,
+                                  color: entry.color,
+                                  fontSize: 19,
+                                }}
+                              >
+                                {entry.glyph}
+                              </span>
+                              {entry.label}
+                            </button>
+                          ))}
+                        </div>
                       </motion.div>
                     ) : (
                       <motion.div
@@ -1135,77 +1285,56 @@ export default function AndroidLab() {
                         exit={reduced ? undefined : { opacity: 0 }}
                         style={{ padding: 16, fontSize: 12, color: '#cbd5e1', flex: 1, overflowY: 'auto' }}
                       >
-                        <button onClick={() => setApp(null)} style={{ background: 'none', border: 'none', color: '#22d3ee', cursor: 'pointer', fontSize: 13, marginBottom: 10 }}>
+                        <button onClick={() => setApp(null)} style={{ background: 'none', border: 'none', color: kindMeta.accent, cursor: 'pointer', fontSize: 13, marginBottom: 10 }}>
                           ‹ Home
                         </button>
-                        {(app === 'Settings' || app === 'Syscalls') && (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-                            {[
-                              ['Device', selectedDevice ? selectedDevice.name : profile.name],
-                              ['Transport', selectedDevice ? selectedDevice.transport.toUpperCase() : 'virtual'],
-                              ['Firmware', selectedFirmware ? `v${selectedFirmware.version}` : 'unattached'],
-                              ['ELF Arch', twin?.image?.elf ? `${twin.image.elf.machine} (${twin.image.elf.bits}-bit)` : `${profile.soc} (${profile.arch})`],
-                              ['Verified Boot', secureBoot ? 'enforced (green)' : 'unlocked (orange)'],
-                              ['Min TLS', tlsVersion || 'unspecified'],
-                              ['Twin Session', twin ? twin.id : 'not bridged'],
-                            ].map(([k, v]) => (
-                              <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, borderBottom: '1px solid rgba(255,255,255,0.07)', paddingBottom: 6 }}>
-                                <span style={{ color: '#64748b' }}>{k}</span>
-                                <span style={{ textAlign: 'right' }}>{v}</span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        {app === 'RadioBus' && (
-                          <div style={{ fontFamily: 'monospace', fontSize: 11, lineHeight: 1.65 }}>
-                            <div style={{ color: '#c084fc', fontWeight: 700, marginBottom: 6 }}>ACTIVE LINK INSPECTION</div>
-                            <div>transport: {selectedDevice?.transport ?? 'usb'}</div>
-                            <div>ports: [{portsRaw}]</div>
-                            <div>tls-guard: {tlsVersion}</div>
-                            <div style={{ color: '#6ee7b7', marginTop: 6 }}>
-                              {selectedDevice && WIRELESS_SET.has(selectedDevice.transport)
-                                ? 'BLE/WLAN framing monitored · 0 unauthenticated GATT/MQTT writes'
-                                : 'USB bulk descriptors locked · SWD/JTAG fuse state verified'}
+                        {(() => {
+                          const appDef: BenchAppSpec | undefined = kindMeta.apps.find((a) => a.label === app);
+                          if (!appDef) return null;
+                          return (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                              <div style={{ color: appDef.color, fontWeight: 700, letterSpacing: 1.5, fontSize: 11 }}>{appDef.label.toUpperCase()}</div>
+                              {appDef.action === 'sec' && (
+                                <div
+                                  style={{
+                                    background: parsePortsList(portsRaw).includes(80) || tlsVersion === 'TLSv1.0' ? '#7f1d1d' : 'rgba(16,185,129,0.14)',
+                                    borderRadius: 10,
+                                    padding: 10,
+                                    border: '1px solid rgba(255,255,255,0.12)',
+                                  }}
+                                >
+                                  {parsePortsList(portsRaw).includes(80) || tlsVersion === 'TLSv1.0'
+                                    ? 'Exposure detected: cleartext port 80 or legacy TLSv1.0 configured in bench profile.'
+                                    : `OTA transport hardened (${tlsVersion}).`}
+                                </div>
+                              )}
+                              {appDef.rows.map((rowKey) => (
+                                <div key={rowKey} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, borderBottom: '1px solid rgba(255,255,255,0.07)', paddingBottom: 6 }}>
+                                  <span style={{ color: '#64748b' }}>{BENCH_ROW_LABELS[rowKey]}</span>
+                                  <span style={{ textAlign: 'right' }}>{rowValue(rowKey)}</span>
+                                </div>
+                              ))}
+                              {appDef.note && (
+                                <div style={{ fontFamily: 'monospace', fontSize: 11, lineHeight: 1.65, color: '#94a3b8' }}>
+                                  {appDef.note}
+                                  {appDef.rows.includes('linkQuality') || appDef.rows.includes('ports') ? (
+                                    <div style={{ color: '#6ee7b7', marginTop: 6 }}>{kindMeta.linkNote}</div>
+                                  ) : null}
+                                </div>
+                              )}
+                              {appDef.action === 'sec' && (
+                                <button className="sf-btn sf-btn-accent" style={{ fontSize: 12 }} onClick={() => setTab('sec')}>
+                                  Open Firmware & Security Audit →
+                                </button>
+                              )}
+                              {appDef.action === 'adb' && (
+                                <button className="sf-btn sf-btn-accent" style={{ fontSize: 12 }} onClick={() => setTab('adb')}>
+                                  Open Interactive Shell →
+                                </button>
+                              )}
                             </div>
-                          </div>
-                        )}
-                        {app === 'Updater' && (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                            <div
-                              style={{
-                                background: parsePortsList(portsRaw).includes(80) || tlsVersion === 'TLSv1.0' ? '#7f1d1d' : 'rgba(16,185,129,0.14)',
-                                borderRadius: 10,
-                                padding: 10,
-                                border: '1px solid rgba(255,255,255,0.12)',
-                              }}
-                            >
-                              {parsePortsList(portsRaw).includes(80) || tlsVersion === 'TLSv1.0'
-                                ? 'Exposure detected: cleartext port 80 or legacy TLSv1.0 configured in bench profile.'
-                                : `OTA transport hardened (${tlsVersion}).`}
-                            </div>
-                            <button className="sf-btn sf-btn-accent" style={{ fontSize: 12 }} onClick={() => setTab('sec')}>
-                              Open Firmware &amp; Security Audit →
-                            </button>
-                          </div>
-                        )}
-                        {(app === 'Files' || app === 'Vault') && (
-                          <div style={{ fontFamily: 'monospace', fontSize: 11.5, lineHeight: 1.65 }}>
-                            <div>/system — bin etc lib ({packages.length} pkgs)</div>
-                            <div>
-                              /vendor/firmware — {selectedFirmware ? `v${selectedFirmware.version} (${humanBytes(selectedFirmware.bytes)})` : 'none attached'}
-                            </div>
-                            <div>/proc/sha256 — {selectedFirmware ? selectedFirmware.sha256.slice(0, 18) + '…' : '—'}</div>
-                            <div>at-rest-aes: {selectedFirmware?.encryptedAtRest ? 'AES-256-GCM SEALED' : 'verified'}</div>
-                          </div>
-                        )}
-                        {app === 'Terminal' && (
-                          <div style={{ fontFamily: 'monospace', lineHeight: 1.6 }}>
-                            <div>shell@{selectedDevice?.name ?? profile.id} $ ready</div>
-                            <button className="sf-btn sf-btn-accent" style={{ marginTop: 10, fontSize: 12 }} onClick={() => setTab('adb')}>
-                              Open Interactive ADB Shell →
-                            </button>
-                          </div>
-                        )}
+                          );
+                        })()}
                       </motion.div>
                     )}
                   </AnimatePresence>
@@ -1584,7 +1713,7 @@ export default function AndroidLab() {
               render: () => (
                 <div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
-            {['getprop', 'pm list packages', 'verify-ota', 'scan-ports', 'dumpsys net', 'sepolicy', 'crash watchdog-test'].map((preset) => (
+            {kindMeta.adbPresets.map((preset) => (
               <button key={preset} className="sf-btn" style={{ padding: '5px 10px', fontSize: 11.5, fontFamily: 'monospace' }} onClick={() => void runAdb(preset)}>
                 {preset}
               </button>
@@ -1610,7 +1739,7 @@ export default function AndroidLab() {
           <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
             <input
               className="sf-input"
-              placeholder="adb: help | getprop | verify-ota | scan-ports | pm list packages | install com.pkg | crash <reason>"
+              placeholder={`adb: help | getprop | verify-ota | scan-ports | usb-descriptors | sensors | crash <reason> (${kindMeta.classLabel.toLowerCase()})`}
               value={shellIn}
               onChange={(e) => setShellIn(e.target.value)}
               onKeyDown={(e) => {

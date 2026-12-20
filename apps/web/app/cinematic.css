@@ -5736,6 +5736,34 @@ html[data-sf-rail='collapsed'] {
   transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* Device Lab per-class bench model (mouse / keyboard / camera / gateway / …) */
+.sf-bench-model-wrap {
+  border-radius: 14px;
+  padding: 10px 12px 6px;
+  background: rgba(2, 6, 23, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.sf-bench-scanline {
+  animation: sf-bench-scan 2.6s linear infinite;
+}
+
+@keyframes sf-bench-scan {
+  0% { transform: translateY(0); opacity: 0.1; }
+  8% { opacity: 0.75; }
+  92% { opacity: 0.75; }
+  100% { transform: translateY(206px); opacity: 0.05; }
+}
+
+.sf-bench-led-blink {
+  animation: sf-bench-led 0.9s ease-in-out infinite;
+}
+
+@keyframes sf-bench-led {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 1; }
+}
+
 /* Expert Polish: Nav Fluidity, Glass Depth & Micro-Interaction Layer */
 .sf-nav-upgraded .sf-nav-link {
   transition:

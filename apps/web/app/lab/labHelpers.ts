@@ -1,3 +1,5 @@
+import type { DeviceKind } from './deviceClassifier';
+
 export type LabProfile = {
   id: string;
   name: string;
@@ -7,6 +9,10 @@ export type LabProfile = {
   ram: string;
   memoryMb: number;
   defaultPorts: string;
+  /** Device class this bench profile models (round 37 device-kind benches). */
+  kind?: DeviceKind;
+  /** Default bench package/service registry for app-framework devices. */
+  defaultPackages?: string[];
 };
 
 export const PROFILES: LabProfile[] = [
@@ -19,6 +25,8 @@ export const PROFILES: LabProfile[] = [
     ram: '12 GB',
     memoryMb: 1024,
     defaultPorts: '443, 8883',
+    kind: 'phone',
+    defaultPackages: ['com.android.settings', 'com.android.browser', 'com.android.files', 'com.vendor.ota'],
   },
   {
     id: 'gateway',
@@ -29,6 +37,8 @@ export const PROFILES: LabProfile[] = [
     ram: '2 GB',
     memoryMb: 512,
     defaultPorts: '443, 8883, 1883',
+    kind: 'gateway',
+    defaultPackages: ['com.vendor.gw.mqtt', 'com.vendor.gw.zigbee', 'com.vendor.ota'],
   },
   {
     id: 'cam',
@@ -39,8 +49,148 @@ export const PROFILES: LabProfile[] = [
     ram: '512 MB',
     memoryMb: 256,
     defaultPorts: '80, 554, 5555',
+    kind: 'camera',
+    defaultPackages: ['com.vendor.cam.rtsp', 'com.vendor.cam.onvif', 'com.vendor.ota'],
+  },
+  // ---- Device-class bench profiles (round 37): the lab now renders the
+  // class of device actually plugged into the host instead of dressing
+  // everything up as a phone. These carry honest SoC/ISA specs for their
+  // hardware class and no app-framework package registry.
+  {
+    id: 'mouse-hid',
+    name: 'USB HID Gaming Mouse',
+    arch: 'arm',
+    soc: 'STM32F103 (Cortex-M3)',
+    android: 'HID firmware 2.1',
+    ram: '64 KB SRAM',
+    memoryMb: 128,
+    defaultPorts: '',
+    kind: 'mouse',
+  },
+  {
+    id: 'keyboard-hid',
+    name: 'USB HID Keyboard',
+    arch: 'arm',
+    soc: 'STM32L432 (Cortex-M4)',
+    android: 'HID firmware 1.7',
+    ram: '64 KB SRAM',
+    memoryMb: 128,
+    defaultPorts: '',
+    kind: 'keyboard',
+  },
+  {
+    id: 'gamepad-hid',
+    name: 'USB HID Gamepad',
+    arch: 'arm',
+    soc: 'nRF52840 (Cortex-M4F)',
+    android: 'HID firmware 3.0',
+    ram: '256 KB SRAM',
+    memoryMb: 256,
+    defaultPorts: '',
+    kind: 'gamepad',
+  },
+  {
+    id: 'storage-msc',
+    name: 'USB Mass Storage Bridge',
+    arch: 'arm',
+    soc: 'NAND controller MCU',
+    android: 'MSC firmware 1.2',
+    ram: '128 KB SRAM',
+    memoryMb: 128,
+    defaultPorts: '',
+    kind: 'storage',
+  },
+  {
+    id: 'serial-bridge',
+    name: 'USB-UART Serial Bridge',
+    arch: 'arm',
+    soc: 'CH340-class bridge MCU',
+    android: 'CDC firmware 3.4',
+    ram: '32 KB SRAM',
+    memoryMb: 64,
+    defaultPorts: '',
+    kind: 'serial',
+  },
+  {
+    id: 'wifi-nic',
+    name: 'Wi-Fi 6 NIC',
+    arch: 'arm',
+    soc: '802.11ax baseband MAC',
+    android: 'NIC firmware 17.5',
+    ram: '512 KB SRAM',
+    memoryMb: 256,
+    defaultPorts: '',
+    kind: 'wifi-adapter',
+  },
+  {
+    id: 'ble-periph',
+    name: 'BLE 5.2 Peripheral',
+    arch: 'arm',
+    soc: 'nRF52832 (Cortex-M4F)',
+    android: 'SoftDevice S140 7.3',
+    ram: '128 KB SRAM',
+    memoryMb: 128,
+    defaultPorts: '',
+    kind: 'ble-device',
+  },
+  {
+    id: 'audio-uac',
+    name: 'USB Audio DAC',
+    arch: 'arm',
+    soc: 'XMOS XU208',
+    android: 'UAC 2.0 firmware 4.1',
+    ram: '512 KB SRAM',
+    memoryMb: 256,
+    defaultPorts: '',
+    kind: 'audio',
+  },
+  {
+    id: 'hub-usb3',
+    name: 'USB 3.0 Hub',
+    arch: 'arm',
+    soc: 'VL813 hub controller',
+    android: 'Hub firmware 1.0',
+    ram: '16 KB SRAM',
+    memoryMb: 64,
+    defaultPorts: '',
+    kind: 'hub',
+  },
+  {
+    id: 'tablet-mtp',
+    name: 'Android Tablet',
+    arch: 'aarch64',
+    soc: 'Snapdragon 8 Gen 2',
+    android: '14 (API 34)',
+    ram: '8 GB',
+    memoryMb: 1024,
+    defaultPorts: '443, 8883',
+    kind: 'tablet',
+    defaultPackages: ['com.android.settings', 'com.android.browser', 'com.vendor.ota'],
+  },
+  {
+    id: 'generic-usb',
+    name: 'Generic USB Device',
+    arch: 'arm',
+    soc: 'Unidentified MCU',
+    android: 'vendor firmware',
+    ram: 'unknown',
+    memoryMb: 128,
+    defaultPorts: '',
+    kind: 'unknown',
   },
 ];
+
+/** The three classic app-framework presets shown as quick picks in the UI. */
+export const CLASSIC_PROFILES: LabProfile[] = PROFILES.slice(0, 3);
+
+/** Map a detected device class onto the bench profile that models it. */
+export function profileForKind(kind: DeviceKind): LabProfile {
+  return (
+    PROFILES.find((p) => p.kind === kind) ??
+    PROFILES.find((p) => p.kind === (kind === 'phone' ? 'phone' : 'unknown')) ??
+    PROFILES[0]
+  );
+}
 
 export type DeviceItem = { id: string; name: string; transport: string; attested?: boolean };
 export type FirmwareItem = {
@@ -131,6 +281,10 @@ export type AdbContext = {
   secureBoot: boolean;
   tlsVersion: string;
   portsRaw: string;
+  /** Device class of the live target (round 37). */
+  kind?: DeviceKind;
+  /** Host PnP identity for the attached device, when bridged from the host probe. */
+  host?: { vid: string | null; pid: string | null; manufacturer: string | null; serial: string | null } | null;
 };
 
 export type AdbExecResult = {
@@ -140,18 +294,90 @@ export type AdbExecResult = {
   crashReason?: string;
 };
 
+function profileNameOf(ctx: AdbContext): string {
+  return ctx.device?.name ?? ctx.profile.name;
+}
+
+function ifaceClassOf(kind: DeviceKind): string {
+  switch (kind) {
+    case 'mouse':
+      return 'HID boot mouse';
+    case 'keyboard':
+      return 'HID boot keyboard';
+    case 'gamepad':
+      return 'HID joypad';
+    case 'camera':
+      return 'UVC video streaming';
+    case 'audio':
+      return 'USB Audio Class 2.0';
+    case 'storage':
+      return 'Mass Storage bulk-only';
+    case 'serial':
+      return 'CDC / vendor serial';
+    case 'wifi-adapter':
+      return '802.11 wireless MAC';
+    case 'ble-device':
+      return 'Bluetooth HCI';
+    case 'hub':
+      return 'Hub class';
+    default:
+      return 'vendor-specific';
+  }
+}
+
+function ifaceClassCodeOf(kind: DeviceKind): string {
+  switch (kind) {
+    case 'mouse':
+    case 'keyboard':
+    case 'gamepad':
+      return '0x03 (HID)';
+    case 'camera':
+      return '0x0E (Video)';
+    case 'audio':
+      return '0x01 (Audio)';
+    case 'storage':
+      return '0x08 (Mass Storage)';
+    case 'serial':
+      return '0x0A (CDC-Data)';
+    case 'wifi-adapter':
+    case 'ble-device':
+      return '0xE0 (Wireless)';
+    case 'hub':
+      return '0x09 (Hub)';
+    default:
+      return '0xFF (vendor)';
+  }
+}
+
+function hidReportOf(kind: DeviceKind): string {
+  switch (kind) {
+    case 'mouse':
+      return '8 buttons · 3 axes (X/Y/wheel) · report length 8 bytes';
+    case 'keyboard':
+      return '104 keys · 6KRO boot protocol + NKRO vendor reports';
+    case 'gamepad':
+      return '16 buttons · 6 axes (2× stick, 2× trigger) · rumble FF endpoint';
+    default:
+      return 'none (non-HID interface class)';
+  }
+}
+
 export function runLocalAdbCommand(raw: string, ctx: AdbContext): AdbExecResult {
   const trimmed = raw.trim();
   const [cmd, ...rest] = trimmed.split(/\s+/);
   const arg = rest.join(' ');
   const lines: string[] = [`shell@${ctx.profile.id} $ ${trimmed}`];
   const ports = parsePortsList(ctx.portsRaw);
+  const kind: DeviceKind = ctx.kind ?? ctx.profile.kind ?? 'unknown';
+  const isAppFramework = kind === 'phone' || kind === 'tablet' || kind === 'gateway' || kind === 'camera';
+  const hasBattery = kind === 'phone' || kind === 'tablet' || kind === 'gateway' || kind === 'gamepad' || kind === 'ble-device';
+  const host = ctx.host ?? null;
 
   switch (cmd) {
     case 'help':
       lines.push(
         'getprop | uname -a | pm list packages | dumpsys <battery|ota|net> | ls /system | cat /proc/cpuinfo',
-        'verify-ota | scan-ports | sepolicy | install <pkg> | uninstall <pkg> | crash <reason> | reboot | whoami'
+        'verify-ota | scan-ports | sepolicy | usb-descriptors | sensors | install <pkg> | uninstall <pkg> | crash <reason> | reboot | whoami'
       );
       return { lines };
     case 'whoami':
@@ -175,6 +401,9 @@ export function runLocalAdbCommand(raw: string, ctx: AdbContext): AdbExecResult 
       return { lines };
     case 'pm':
       if (rest[0] === 'list' && rest[1] === 'packages') {
+        if (ctx.packages.length === 0 && !isAppFramework) {
+          lines.push('no app-framework package registry on this device class (bare-metal firmware target)');
+        }
         ctx.packages.forEach((p) => lines.push(`package:${p}`));
       } else {
         lines.push('usage: pm list packages');
@@ -182,7 +411,11 @@ export function runLocalAdbCommand(raw: string, ctx: AdbContext): AdbExecResult 
       return { lines };
     case 'dumpsys':
       if (arg === 'battery') {
-        lines.push('level: 87', 'status: Discharging', 'health: Good');
+        if (hasBattery) {
+          lines.push('level: 87', 'status: Discharging', 'health: Good');
+        } else {
+          lines.push('no battery subsystem on this device class (bus-powered hardware)');
+        }
       } else if (arg === 'ota') {
         lines.push(
           ctx.firmware
@@ -215,6 +448,53 @@ export function runLocalAdbCommand(raw: string, ctx: AdbContext): AdbExecResult 
           return `  tcp/${p}  ${risky ? 'WARN (cleartext or remote debug port exposed)' : 'OK (TLS / restricted service)'}`;
         })
       );
+      return { lines };
+    case 'usb-descriptors':
+      lines.push(
+        host
+          ? `Device Descriptor:`
+          : 'Device Descriptor (bench profile — attach a host device to read live VID/PID):',
+        `  idVendor / idProduct: ${host?.vid ?? 'bench'} / ${host?.pid ?? 'bench'}`,
+        `  bcdDevice: 1.00 · bDeviceClass: ${kind === 'mouse' || kind === 'keyboard' || kind === 'gamepad' ? '0x00 (per-interface HID)' : '0x00 (per-interface)'}`,
+        `  iManufacturer: ${host?.manufacturer ?? profileNameOf(ctx)}`,
+        `  iSerialNumber: ${host?.serial ?? '(none)'}`,
+        `  bNumConfigurations: 1 · bus-powered`,
+        `Interface #0: ${ifaceClassOf(kind)}`,
+        `  bInterfaceClass: ${ifaceClassCodeOf(kind)} · bInterfaceSubClass: 0x00 · bInterfaceProtocol: 0x00`,
+        kind === 'mouse' || kind === 'keyboard' || kind === 'gamepad'
+          ? '  Endpoint 1 IN: interrupt · wMaxPacketSize 8 · bInterval 1 (1000 Hz polling)'
+          : kind === 'camera'
+            ? '  Endpoint 1 IN: isochronous · wMaxPacketSize 3072 · bInterval 1'
+            : kind === 'audio'
+              ? '  Endpoint 1 IN: isochronous · wMaxPacketSize 196 · bInterval 1 (48 kHz)'
+              : kind === 'storage'
+                ? '  Endpoint 1 IN/OUT: bulk · wMaxPacketSize 512 (UASP-capable)'
+                : '  Endpoint 1 IN: bulk · wMaxPacketSize 512',
+        `HID report descriptor: ${hidReportOf(kind)}`
+      );
+      return { lines };
+    case 'sensors':
+      if (kind === 'mouse' || kind === 'gamepad') {
+        lines.push(
+          'sensor: optical flow engine · 26,000 DPI ceiling · 650 IPS max tracking',
+          'polling: 1000 Hz interrupt-in · debounce 2 ms · lift-off 1 mm',
+          `buttons: ${kind === 'mouse' ? '8-button matrix + macro slots' : '16-button + dual 12-bit sticks'} · reports/second: 1,000`
+        );
+      } else if (kind === 'keyboard') {
+        lines.push('matrix: 104-key scan @ 1 kHz · ghost-suppression diodes OK', 'nkro: full N-key rollover verified (6KRO boot fallback)', 'rgb: controller handshake OK · 1 frame drop in last 60 s');
+      } else if (kind === 'camera') {
+        lines.push('isp: 1080p@30 · AE converged 210 ms · 0 dropped frames', 'exposure: locked profile S · WDR active', 'ir-cut: filter engaged');
+      } else if (kind === 'wifi-adapter') {
+        lines.push('radio: 802.11ax dual-band · RSSI -51 dBm · 80 MHz channel', 'wpa: SAE (WPA3) handshake complete · MFP on', 'mimo: 2×2 chain calibration verified');
+      } else if (kind === 'ble-device') {
+        lines.push('gatt: attribute table mounted · CCCD writes audited', 'smp: LE Secure Connections armed · numeric comparison', 'adv: connectable advertising @ 152.5 ms interval');
+      } else if (kind === 'serial') {
+        lines.push('uart: 921600 8N1 · FIFO RX 128 bytes · flow control hardware', 'line-state: DTR|RTS asserted · break condition none', 'vendor control: unknown request 0x95 stalling (firmware guard)');
+      } else if (kind === 'storage') {
+        lines.push('scsi: LUN0 61,865,984 blocks · UASP queue depth 4', 'nvm: spare blocks 7% — wear watch', 'at-rest: AES-256-XTS plausibility check via carved strings');
+      } else {
+        lines.push(`no class-specific sensor array on this device class (${kind})`, 'firmware idle loop healthy');
+      }
       return { lines };
     case 'sepolicy':
       lines.push(
@@ -275,10 +555,14 @@ export function buildLabDiagnosticBundle(params: {
   packages: string[];
   logs: string[];
   shellHist: string[];
+  kind?: DeviceKind;
+  host?: { vid: string | null; pid: string | null; manufacturer: string | null; serial: string | null } | null;
 }) {
   return {
     schema: 'sentinelforge.device-lab.bundle/v1',
     exportedAt: params.exportedAt,
+    deviceKind: params.kind ?? params.profile.kind ?? 'unknown',
+    hostIdentity: params.host ?? null,
     profile: params.profile,
     attestedDevice: params.device,
     attachedFirmware: params.firmware,

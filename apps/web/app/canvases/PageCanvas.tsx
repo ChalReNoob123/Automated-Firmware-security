@@ -2,6 +2,7 @@
 import { useEffect, useRef } from 'react';
 import { useQuality } from '../quality';
 import { canvasBakeCache } from '../lib/cacheMemory';
+import { recordEngineFrameSample, getRenderEngineSnapshot } from '../lib/renderEngine';
 
 export type CanvasTheme =
   | 'login-vault'
@@ -153,6 +154,10 @@ export default function PageCanvas({
 
       ctx.clearRect(0, 0, w, h);
 
+      // Adaptive multi-engine degrade: shed the most expensive layers first when
+      // the render coordinator reports sustained frame-budget pressure.
+      const engineLevel = getRenderEngineSnapshot().degradeLevel;
+
       const r1 = Math.max(w, h) * 0.72;
       ctx.drawImage(stamp1, w * (0.28 + (px - 0.5) * 0.14) - r1, h * (0.28 + (py - 0.5) * 0.14) - r1, r1 * 2, r1 * 2);
 
@@ -187,7 +192,7 @@ export default function PageCanvas({
             ctx.moveTo(ax, ay);
             ctx.lineTo(bx, by);
             ctx.stroke();
-            if (!reduced && (i + j) % 7 === 0) {
+            if (!reduced && engineLevel < 3 && (i + j) % 7 === 0) {
               const p = (t * 0.38 + (i * 0.17 + j * 0.23)) % 1;
               ctx.globalAlpha = 0.72;
               ctx.fillStyle = cfg.c2;
@@ -284,7 +289,7 @@ export default function PageCanvas({
       }
 
       // Isometric 3D Wireframe Polyhedron (perspective Euler projection synced to mouse tilt & 120Hz tick)
-      if (!reduced && (quality.tier === 'ultra' || quality.tier === 'high' || quality.tier === 'standard')) {
+      if (!reduced && engineLevel < 2 && (quality.tier === 'ultra' || quality.tier === 'high' || quality.tier === 'standard')) {
         const ax = (t * 0.34) + (py - 0.5) * 1.1;
         const ay = (t * 0.46) + (px - 0.5) * 1.3;
         const cosX = Math.cos(ax), sinX = Math.sin(ax);
@@ -373,7 +378,9 @@ export default function PageCanvas({
           lastDraw = ms;
           const d0 = performance.now();
           draw(ms, dtFactor);
-          slowDrawBudget = performance.now() - d0 > 12;
+          const drawCostMs = performance.now() - d0;
+          recordEngineFrameSample(drawCostMs);
+          slowDrawBudget = drawCostMs > 12;
         }
       }
       raf = requestAnimationFrame(tick);

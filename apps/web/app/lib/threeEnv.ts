@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { reportWebGLContextLoss, reportWebGLContextRestore } from './renderEngine';
 
 /**
  * Probes WebGL2 / WebGL1 extensions safely before allocating render targets,
@@ -63,7 +64,15 @@ export function RoomEnvRig({ intensity = 0.62 }: { intensity?: number }) {
     const target = pmrem.fromScene(room, 0.04);
     scene.environment = target.texture;
     scene.environmentIntensity = intensity;
-    const detachLoss = attachContextLossRecovery(gl);
+    const detachLoss = attachContextLossRecovery(
+      gl,
+      () => {
+        reportWebGLContextLoss();
+      },
+      () => {
+        reportWebGLContextRestore();
+      },
+    );
 
     return () => {
       detachLoss();

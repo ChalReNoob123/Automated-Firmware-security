@@ -1,7 +1,8 @@
 'use client';
 import { useState } from 'react';
 import { MODULE_GUIDES, type CommandEntry } from '../lib/manualCommands';
-import { sfxSelect } from '../audio/sfx';
+import { RUNNABLE_COMMANDS, runLiveCommand, type CommandRunResult } from '../lib/runnableCommands';
+import { sfxComplete, sfxDeny, sfxSelect } from '../audio/sfx';
 import { triggerHaptic } from '../lib/xrControls';
 
 export default function ManualCommandPanel({
@@ -17,6 +18,9 @@ export default function ManualCommandPanel({
   const commands = commandsOverride ?? guide?.commands ?? [];
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [open, setOpen] = useState(!compact);
+  const [runningId, setRunningId] = useState<string | null>(null);
+  const [results, setResults] = useState<Record<string, CommandRunResult>>({});
+  const [params, setParams] = useState<Record<string, Record<string, string>>>({});
 
   if (commands.length === 0) return null;
 
@@ -30,6 +34,32 @@ export default function ManualCommandPanel({
     } catch {
       /* clipboard permission denied */
     }
+  };
+
+  const executeCmd = async (cmdId: string) => {
+    const spec = RUNNABLE_COMMANDS[cmdId];
+    if (!spec) return;
+    triggerHaptic('select');
+    sfxSelect();
+    setRunningId(cmdId);
+    const values: Record<string, string> = {};
+    for (const p of spec.params ?? []) {
+      values[p.key] = params[cmdId]?.[p.key] ?? p.defaultValue;
+    }
+    const res = await runLiveCommand(spec, values);
+    setResults((prev) => ({ ...prev, [cmdId]: res }));
+    setRunningId((prev) => (prev === cmdId ? null : prev));
+    if (res.ok) {
+      sfxComplete();
+      triggerHaptic('success');
+    } else {
+      sfxDeny();
+      triggerHaptic('alert');
+    }
+  };
+
+  const setParamValue = (cmdId: string, key: string, value: string) => {
+    setParams((prev) => ({ ...prev, [cmdId]: { ...(prev[cmdId] ?? {}), [key]: value } }));
   };
 
   return (
@@ -75,7 +105,11 @@ export default function ManualCommandPanel({
 
       {open && (
         <div style={{ display: 'grid', gap: 12, marginTop: 14 }}>
-          {commands.map((cmd) => (
+          {commands.map((cmd) => {
+            const spec = RUNNABLE_COMMANDS[cmd.id];
+            const res = results[cmd.id];
+            const isRunning = runningId === cmd.id;
+            return (
             <div
               key={cmd.id}
               style={{
@@ -101,16 +135,58 @@ export default function ManualCommandPanel({
                   {cmd.channel}
                 </span>
                 <strong style={{ fontSize: 13, color: '#f1f5f9' }}>{cmd.label}</strong>
-                <button
-                  type="button"
-                  className="sf-btn"
-                  style={{ marginLeft: 'auto', padding: '4px 10px', fontSize: 11, minHeight: 26 }}
-                  onClick={() => void copyCmd(cmd.id, cmd.command)}
-                >
-                  {copiedId === cmd.id ? 'Copied' : 'Copy Command'}
-                </button>
+                <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  {spec ? (
+                    <button
+                      type="button"
+                      className="sf-btn sf-btn-accent"
+                      disabled={isRunning}
+                      style={{ padding: '4px 10px', fontSize: 11, minHeight: 26 }}
+                      onClick={() => void executeCmd(cmd.id)}
+                    >
+                      {isRunning ? 'Executing…' : 'Run Live'}
+                    </button>
+                  ) : (
+                    <span
+                      style={{
+                        fontSize: 10,
+                        padding: '2px 7px',
+                        borderRadius: 5,
+                        background: 'rgba(148, 163, 184, 0.14)',
+                        color: '#cbd5e1',
+                        fontFamily: 'var(--font-mono), monospace',
+                      }}
+                    >
+                      {cmd.id === 'int-upload' ? 'USE /intake UPLOAD' : 'HOST SHELL ONLY'}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="sf-btn"
+                    style={{ padding: '4px 10px', fontSize: 11, minHeight: 26 }}
+                    onClick={() => void copyCmd(cmd.id, cmd.command)}
+                  >
+                    {copiedId === cmd.id ? 'Copied' : 'Copy Command'}
+                  </button>
+                </div>
               </div>
               <p style={{ margin: '0 0 8px', fontSize: 12.5, color: '#94a3b8', lineHeight: 1.5 }}>{cmd.summary}</p>
+              {spec?.params && spec.params.length > 0 && (
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+                  {spec.params.map((p) => (
+                    <label key={p.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#94a3b8', flex: '1 1 200px' }}>
+                      <span>{p.label}:</span>
+                      <input
+                        className="sf-input"
+                        value={params[cmd.id]?.[p.key] ?? p.defaultValue}
+                        placeholder={p.placeholder}
+                        onChange={(e) => setParamValue(cmd.id, p.key, e.target.value)}
+                        style={{ flex: 1, fontSize: 11.5, padding: '4px 8px', minHeight: 28, fontFamily: 'var(--font-mono), ui-monospace, monospace' }}
+                      />
+                    </label>
+                  ))}
+                </div>
+              )}
               <pre
                 style={{
                   margin: 0,
@@ -127,11 +203,46 @@ export default function ManualCommandPanel({
               >
                 <code>{cmd.command}</code>
               </pre>
+              {res && (
+                <div
+                  role={res.ok ? 'status' : 'alert'}
+                  style={{
+                    marginTop: 8,
+                    padding: '9px 11px',
+                    borderRadius: 8,
+                    background: res.ok ? 'rgba(6, 78, 59, 0.25)' : 'rgba(127, 29, 29, 0.25)',
+                    border: `1px solid ${res.ok ? 'rgba(52, 211, 153, 0.4)' : 'rgba(248, 113, 113, 0.4)'}`,
+                  }}
+                >
+                  <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 11, fontFamily: 'var(--font-mono), monospace', marginBottom: 5 }}>
+                    <strong style={{ color: res.ok ? '#6ee7b7' : '#fca5a5' }}>
+                      {res.ok ? 'LIVE OK' : 'FAILED'}{res.status !== null ? ` · HTTP ${res.status}` : ''}
+                    </strong>
+                    <span style={{ color: '#cbd5e1' }}>{res.endpoint}</span>
+                    <span style={{ color: '#94a3b8', marginLeft: 'auto' }}>{res.elapsedMs} ms</span>
+                  </div>
+                  {res.note && <div style={{ fontSize: 11, color: '#fde68a', marginBottom: 4 }}>{res.note}</div>}
+                  <pre
+                    style={{
+                      margin: 0,
+                      maxHeight: 220,
+                      overflow: 'auto',
+                      fontSize: 11,
+                      lineHeight: 1.5,
+                      color: '#e2e8f0',
+                      fontFamily: 'var(--font-mono), ui-monospace, monospace',
+                    }}
+                  >
+                    <code>{res.output}</code>
+                  </pre>
+                </div>
+              )}
               <div style={{ marginTop: 7, fontSize: 11.5, color: '#86efac' }}>
                 <strong style={{ color: '#4ade80' }}>Expected:</strong> {cmd.expectedOutcome}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </section>

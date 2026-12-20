@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { getRenderEngineSnapshot } from './lib/renderEngine';
 
 // Round 32 — ULTRA-HD QUALITY ENGINE.
 // One source of truth for "how much picture can this machine actually show?".
@@ -169,9 +170,18 @@ export function detectQuality(): QualityProfile {
   const base = PROFILES[tier];
   // A phone-sized viewport never needs 4K bloom — cap the ceiling so a
   // high-dpr handset doesn't silently rasterize 3x of 900px.
-  const profile = small
+  const capped = small
     ? { ...base, dpr: [Math.min(base.dpr[0], 1.75), Math.min(base.dpr[1], 2)] as [number, number] }
     : base;
+  // The adaptive render coordinator has the final word: if the GPU has already
+  // shown sustained budget pressure (or lost context), cap the picture profile
+  // so the page degrades in step with the engine instead of fighting it.
+  const engine = getRenderEngineSnapshot();
+  const engineCap: QualityTier =
+    engine.degradeLevel >= 3 ? 'low' : engine.degradeLevel >= 2 ? 'standard' : 'ultra';
+  const order: QualityTier[] = ['low', 'standard', 'high', 'ultra'];
+  const finalTier = order[Math.min(order.indexOf(capped.tier), order.indexOf(engineCap))];
+  const profile = finalTier === capped.tier ? capped : PROFILES[finalTier];
   cachedProfile = { key: cacheKey, profile };
   return profile;
 }
