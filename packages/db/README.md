@@ -83,7 +83,7 @@ the suite creates the schema, not the database. It drops and rebuilds the public
 schema, so that database must be disposable and its name must contain `test`:
 
 ```bash
-SF_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/sentinelforge_test \
+SF_TEST_DATABASE_URL=postgresql://<user>:<password>@localhost:5432/sentinelforge_test \
   npm run test:pg -w @sentinelforge/api
 ```
 
