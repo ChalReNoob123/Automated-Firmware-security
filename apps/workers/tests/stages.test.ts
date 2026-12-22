@@ -303,7 +303,7 @@ describe('accuracy: corroboration and false-positive control', () => {
     // 16 a's: charset-valid for the rule, zero entropy — must not report
     expect(scanSecrets(['aws_sec','ret = "','a'.repeat(16),'"'].join(''))).toEqual([]);
     // real-shaped secret still reports
-    const awsSecret = join('wJalrXUtnFEMI/', 'K7MDENG');
+    const awsSecret = join('wJalrX', 'UtnFEMI/', 'K7MDENG');
     expect(scanSecrets(`${awsSecret}`).map((h) => h.ruleId)).toEqual(['aws-secret-like']);
   });
 

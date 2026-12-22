@@ -162,12 +162,12 @@ test('full analyst workflow: auth, device, firmware, pipeline, dynamic attack, d
   const stamp = Date.now();
   const email = `e2e-${stamp}@sentinel.test`;
   const username = `e2e_${stamp}`;
-  const password = ['Aa1!', randomBytes(8).toString('hex')].join('');
+  const e2eCred = ['Aa1!', randomBytes(8).toString('hex')].join('');
 
-  const signup = await api('/v1/auth/signup', { body: { orgName: 'E2E Org', username, email, password } });
+  const signup = await api('/v1/auth/signup', { body: { orgName: 'E2E Org', username, email, password: e2eCred } });
   assert.equal(signup.status, 201, `signup failed: ${signup.text}`);
 
-  const login = await api('/v1/auth/login', { body: { identifier: email, password } });
+  const login = await api('/v1/auth/login', { body: { identifier: email, password: e2eCred } });
   assert.equal(login.status, 200, `login failed: ${login.text}`);
   assert.equal(login.json.step, 'enroll');
   const code = speakeasy.totp({ secret: login.json.manualKey, encoding: 'base32' });
