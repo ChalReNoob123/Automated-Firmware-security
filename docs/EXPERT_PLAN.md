@@ -113,3 +113,30 @@ removal of demo data from production paths).
 | Web contract tests | `cd apps/web && npm test && npm run typecheck` |
 | Production builds | `npm run build:workspaces` |
 | Automated E2E | `npm run test:e2e` |
+
+## Follow-up: Requirements 10–17 (Recorded after `6ff5eac`)
+
+The follow-on plan and workstream record is [`PROFESSIONAL_PLAN.md`](./PROFESSIONAL_PLAN.md),
+with supporting technical documentation:
+
+- [`ARCHITECTURE.md`](./ARCHITECTURE.md) — components, data flow, storage, scaling limits
+- [`API.md`](./API.md) — endpoint reference and honesty/provenance fields
+- [`DEPLOYMENT.md`](./DEPLOYMENT.md) — env vars, migrations, Vercel and Kubernetes deployment
+- [`SECURITY.md`](./SECURITY.md) — threat model, audit findings, residual risks, data handling
+- [`UX_ACCESSIBILITY.md`](./UX_ACCESSIBILITY.md) — UX/a11y improvements and known gaps
+- [`TESTING.md`](./TESTING.md) — test inventory and how each layer verifies behavior
+
+Follow-up verification results (same repository, built production servers):
+
+- Root typecheck clean; `npm run build:workspaces` clean (workers, graph-service, mcp-servers, API,
+  Next.js 29 routes).
+- Web contract tests: 10 files / 47 tests passing (41 pre-existing contracts unchanged + 6 new
+  honesty/accessibility assertions).
+- Workers: 7 files / 74 tests passing; graph-service: 5 tests; mcp-servers: 8 tests.
+- API: 15 files / 133 tests passing (128 pre-existing + 5 new honesty/provenance integration tests;
+  only `dynamic_attack_engine.test.ts` was modified among pre-existing API tests, for the honest
+  class-precedent model).
+- Automated E2E: 3 tests passing against the built API + Next server, now additionally asserting
+  zero-day hunt/pentest/dossier honesty, candidate `epss: null` and bases, manual test default
+  `cvss: 0`, and persisted event metric provenance.
+- `npm run audit:prod`: `found 0 vulnerabilities`.

@@ -309,7 +309,7 @@ export default function AttackRunner() {
         cveId: sc.cvePrecedent,
         cwe: sc.cwe,
         matchKind: 'cwe-precedent',
-        confirmedZeroDay: sc.severity === 'critical',
+        confirmedZeroDay: false, // sandboxed fixture run: a class precedent is never a confirmed zero-day
         cvss: sc.cvss,
         remediation: sc.remediationSteps[0],
       });
@@ -469,7 +469,7 @@ export default function AttackRunner() {
               sessionId: sid,
               kind: 'attack-sim',
               name: sc.name,
-              verdict: `Confirmed "${sc.name}" (${sc.cwe} / ${sc.cvePrecedent}) on twin ${sid}`,
+              verdict: `Reproduced "${sc.name}" (${sc.cwe} / ${sc.cvePrecedent}) on sandboxed fixture twin ${sid}`,
               severity: sc.severity,
               cvss: sc.cvss,
               steps: executedSteps,
@@ -490,12 +490,12 @@ export default function AttackRunner() {
           cveId: sc.cvePrecedent,
           cwe: sc.cwe,
           matchKind: 'cwe-precedent',
-          confirmedZeroDay: sc.severity === 'critical',
+          confirmedZeroDay: false, // sandboxed fixture run: a class precedent is never a confirmed zero-day
           cvss: sc.cvss,
           remediation: sc.remediationSteps[0],
         });
 
-        const simVerdict = `Confirmed "${sc.name}" (${sc.cwe} / ${sc.cvePrecedent}) on twin ${sid || 'session'}`;
+        const simVerdict = `Reproduced "${sc.name}" (${sc.cwe} / ${sc.cvePrecedent}) on sandboxed fixture twin ${sid || 'session'}`;
         scenarioOutcomes.push({
           id: sc.id,
           name: sc.name,

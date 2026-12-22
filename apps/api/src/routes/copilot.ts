@@ -125,7 +125,7 @@ const SECTION_GUIDES: SectionGuide[] = [
     path: '/lab',
     howToUse: 'Run multi-engine Zero-Day Hunter analysis combining binary matrix, taint chains, symbolic constraints, protocol state fuzzing, and runtime probe symbols.',
     inputs: 'Attested deviceId, optional firmwareId, focus category, openPorts, tlsVersion, and probeText snippets.',
-    outputs: 'Kill-chain stages, taint paths, binary hardening matrix, confirmed CVEs, and ranked zero-day candidates.',
+    outputs: 'Kill-chain stages, taint paths, binary hardening matrix, correlated CVE references (SBOM-matched N-days and class precedents), and ranked zero-day candidates.',
     nextAction: 'Verify candidate CVEs on /radar or replay discovered faults in /emulator and /attacks.',
   },
   {
@@ -943,7 +943,7 @@ router.post('/automate', requireAuth, async (req, res) => {
           name: 'Copilot Vulnerability, Bug & Zero-Day Scan',
           verdict: `${issues.length} issue(s) (${zdReport.factors.length} zero-day factor(s), ${sinks.length} sink(s), ${secrets.length} secret(s))`,
           severity: issues.some((i) => i.severity === 'critical') ? 'critical' : issues.length > 0 ? 'high' : 'info',
-          cvss: rawCves[0]?.cvss ?? (zdReport.riskScore >= 80 ? 8.8 : 6.5),
+          cvss: rawCves[0]?.publishedScore ?? rawCves[0]?.cvss ?? 0,
           steps: [
             `ZeroDayHeuristic risk=${zdReport.riskScore}/100 (${zdReport.factors.length} factors)`,
             `Static: sinks=${sinks.length}, secrets=${secrets.length}, crypto=${cryptoReport.findings.length}, kernel=${kernelReport.findings.length}`,
@@ -951,7 +951,12 @@ router.post('/automate', requireAuth, async (req, res) => {
             `Self-Scan: ${selfScanReport ? `${selfScanReport.status} (${selfScanReport.score}/100)` : 'skipped'}`,
           ],
           cvesConfirmed: rawCves,
-          metrics: { playbook, riskScore: zdReport.riskScore, issueCount: issues.length },
+          metrics: {
+            playbook,
+            riskScore: zdReport.riskScore,
+            issueCount: issues.length,
+            cvssBasis: rawCves[0]?.cvssBasis ?? 'none',
+          },
         });
       }
 
@@ -1152,17 +1157,21 @@ router.post('/automate', requireAuth, async (req, res) => {
           name: `Copilot Automated Hunt (${playbook})`,
           verdict: `${sinks.length} sinks · ${unsanitized} unsanitized taint · ${sym.exploitableCount} symbolic · ${cvesConfirmed.length} CVE(s)`,
           severity: sym.exploitableCount > 0 || unsanitized > 0 ? 'critical' : 'high',
-          cvss: cvesConfirmed[0]?.cvss ?? 8.4,
+          cvss: cvesConfirmed[0]?.cvss ?? 0,
           steps: [`Binary entropy=${entropy?.overallEntropy ?? 'probe'}`, `Crypto=${crypto.findings.length}`, `Secrets=${secrets.length}`, `GATT fuzz=${gatt.findings.length}`],
           cvesConfirmed,
-          metrics: { playbook, sessionId: sessionId ?? null },
+          metrics: {
+            playbook,
+            sessionId: sessionId ?? null,
+            cvssBasis: cvesConfirmed[0]?.cvssBasis ?? 'none',
+          },
         });
       }
       steps.push({
         id: 'zero-day-corroboration',
         title: 'Zero-Day Taint, Symbolic & CVE Correlator',
         status: sym.exploitableCount > 0 || unsanitized > 0 || gatt.findings.length > 0 ? 'warn' : 'done',
-        detail: `Unsanitized taint=${unsanitized}, Symbolic exploitable=${sym.exploitableCount}, Sinks=${sinks.length}, Crypto=${crypto.findings.length}, GATT bypass=${gatt.findings.length}, Confirmed CVEs=[${cvesConfirmed.map((c) => c.cveId).join(', ') || 'none'}].`,
+        detail: `Unsanitized taint=${unsanitized}, Symbolic exploitable=${sym.exploitableCount}, Sinks=${sinks.length}, Crypto=${crypto.findings.length}, GATT bypass=${gatt.findings.length}, Correlated CVE references=[${cvesConfirmed.map((c) => c.cveId).join(', ') || 'none'}].`,
         href: targetDevice ? `/reports?deviceId=${encodeURIComponent(targetDevice.id)}` : '/reports',
       });
     }

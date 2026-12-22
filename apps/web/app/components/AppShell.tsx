@@ -58,9 +58,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
       <Nav />
       <ScrollProgress />
       <div className="sf-shell">
-        <div id="sf-main-content" tabIndex={-1} className="sf-main-area">
+        <main id="sf-main-content" tabIndex={-1} className="sf-main-area">
           {children}
-        </div>
+        </main>
         <Footer />
       </div>
       <RouteCurtain />

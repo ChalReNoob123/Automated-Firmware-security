@@ -369,10 +369,15 @@ router.post('/sessions/:id/fuzz-zero-day', requireAuth, requirePerm('scan:run'),
       name: `Emulator Zero-Day Boundary Fuzzer (${p.data.vector})`,
       verdict: `${anomalies.length} anomaly trace(s) across ${selected.length} fuzz vector(s)`,
       severity: anomalies.some((a) => a.severity === 'critical') ? 'critical' : 'high',
-      cvss: cvesConfirmed[0]?.cvss ?? 8.4,
+      cvss: cvesConfirmed[0]?.publishedScore ?? cvesConfirmed[0]?.cvss ?? 0,
       steps: selected.map((v) => `${v.id}: ${v.payload}`),
       cvesConfirmed,
-      metrics: { testedPayloads: selected.length, crashesCount: s.crashes.length, ...(firmwareTelemetry ? { firmwareTelemetry } : {}) },
+      metrics: {
+        testedPayloads: selected.length,
+        crashesCount: s.crashes.length,
+        cvssBasis: cvesConfirmed.length > 0 ? (cvesConfirmed[0]?.cvssBasis ?? 'class-estimate') : 'none',
+        ...(firmwareTelemetry ? { firmwareTelemetry } : {}),
+      },
     });
   }
 

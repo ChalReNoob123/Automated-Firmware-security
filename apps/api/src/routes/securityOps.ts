@@ -16,6 +16,7 @@ import {
   BLE_GATT,
   buggyGattTarget,
   classifyKeyStorage,
+  confidenceOf,
   detectContainers,
   extractStrings,
   fuzzProtocol,
@@ -211,10 +212,14 @@ router.post('/pentest/run', requireAuth, requirePerm('scan:run'), requireAttesta
     name: `Endpoint Security Audit (${dev.transport.toUpperCase()})`,
     verdict: `${report.overallPosture} · ${report.checks.filter((c) => c.status === 'fail').length} failed checks`,
     severity: report.overallPosture === 'critical-exposure' ? 'critical' : report.overallPosture === 'needs-remediation' ? 'high' : 'info',
-    cvss: pentestCves[0]?.cvss ?? (report.overallPosture === 'critical-exposure' ? 8.6 : 5.4),
+    cvss: pentestCves[0]?.publishedScore ?? pentestCves[0]?.cvss ?? 0,
     steps: report.checks.map((c) => `[${c.status.toUpperCase()}] ${c.vector}: ${c.detail}`),
     cvesConfirmed: pentestCves,
-    metrics: { trafficRiskScore: report.trafficRiskScore, protocolFindingsCount: report.protocolFindingsCount },
+    metrics: {
+      trafficRiskScore: report.trafficRiskScore,
+      protocolFindingsCount: report.protocolFindingsCount,
+      cvssBasis: pentestCves.length > 0 ? (pentestCves[0]?.cvssBasis ?? 'class-estimate') : 'none',
+    },
   });
   await audit(report.overallPosture === 'critical-exposure' ? 'pentest_exposure_critical' : 'pentest_audit_completed', {
     userId: u.sub,
@@ -234,14 +239,39 @@ type ZeroDayCandidate = {
   category: ZeroDayCategory;
   emb3d: string;
   severity: 'critical' | 'high' | 'medium';
+  /** Consensus rule (workers confidenceOf): >=2 independent engine families. */
   confidence: 'Confirmed' | 'Likely' | 'Unconfirmed';
+  /** Severity-class estimate — NOT a measured CVSS. See scoringModel. */
   cvssV4: number;
-  epss: number;
+  cvssBasis: 'severity-class-estimate';
+  /** EPSS scores published CVEs only; an unnamed candidate has no EPSS. */
+  epss: null;
+  epssNote: string;
   ssvc: 'Act' | 'Attend' | 'Track*';
   engines: string[];
   evidence: string;
   remediation: string;
 };
+
+// A named CVE has a real CVSS. An unnamed candidate does not, so we publish a
+// transparent severity-class estimate (standard qualitative band midpoints) and
+// label it everywhere. Consumers that need a measured score must use a
+// correlated published CVE instead.
+const SEVERITY_CVSS_ESTIMATE: Record<'critical' | 'high' | 'medium', number> = {
+  critical: 9.1,
+  high: 7.4,
+  medium: 5.3,
+};
+const ssvcFor = (s: 'critical' | 'high' | 'medium'): 'Act' | 'Attend' | 'Track*' =>
+  s === 'critical' ? 'Act' : s === 'high' ? 'Attend' : 'Track*';
+const EPSS_NOT_APPLICABLE = 'EPSS is published for catalogued CVEs only; this candidate has no CVE assignment.';
+const ZERO_DAY_SCORING_MODEL = {
+  confidence: 'Consensus rule: two or more independent engine families must agree (workers confidenceOf). Single-source candidates stay Unconfirmed.',
+  cvss: 'Severity-class estimate from the standard qualitative band midpoints (critical 9.1, high 7.4, medium 5.3). Not a measured CVSS v4 score.',
+  epss: 'Null for unnamed candidates: EPSS measures exploitation probability of published CVEs and cannot be assigned to an uncatalogued issue.',
+  ssvc: 'Triage recommendation derived from severity (critical=Act, high=Attend, medium=Track*), not an SSVC computation.',
+  riskScore: 'Composite 0-100 heuristic: max(endpoint traffic risk, binary attack-surface score, 54 when candidates exist, else 18).',
+} as const;
 
 // Deep multi-engine Zero-Day Vulnerability Hunter bound to attested org device + optional firmware binary
 router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttestation, async (req, res) => {
@@ -334,15 +364,17 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
     if (sinks.length > 0 || sym.exploitableCount > 0 || unsanitized.length > 0) {
       candidates.push({
         id: `zd-${dev.id.slice(0, 6)}-mem`,
-        title: `Memory corruption / unsafe sink reachable on ${dev.name}${fw ? ` (${fw.record.version})` : ''}`,
+        title: `Unsafe memory sink reachable on ${dev.name}${fw ? ` (${fw.record.version})` : ''}`,
         category: 'memory-corruption',
-        emb3d: 'EMB3D: CWE-119/120 stack & heap overflow',
+        emb3d: 'EMB3D: CWE-119/120 unsafe memory operations',
         severity: 'critical',
-        confidence: (sym.exploitableCount > 0 || unsanitized.length > 0) && sinks.length > 0 ? 'Confirmed' : 'Likely',
-        cvssV4: unsanitized.length > 0 ? 9.4 : 9.1,
-        epss: 0.72,
-        ssvc: 'Act',
-        engines: ['static-sinks', 'taint-trace', 'symbolic-constraints', 'binary-intel'],
+        confidence: confidenceOf(['static', 'taint', 'symbolic']),
+        cvssV4: SEVERITY_CVSS_ESTIMATE.critical,
+        cvssBasis: 'severity-class-estimate',
+        epss: null,
+        epssNote: EPSS_NOT_APPLICABLE,
+        ssvc: ssvcFor('critical'),
+        engines: ['static', 'taint', 'symbolic'],
         evidence: `${sinks.length} unsafe sink hit(s), ${unsanitized.length} unsanitized taint path(s), ${sym.exploitableCount} exploitable symbolic constraint(s) (overflow=${sym.overflowRisks}, fmt=${sym.formatRisks}).`,
         remediation: 'Replace bounded-unchecked strcpy/sprintf/system sinks with bounds-checked helpers and compile with -fstack-protector-strong -D_FORTIFY_SOURCE=2.',
       });
@@ -354,11 +386,13 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
         category: 'memory-corruption',
         emb3d: 'EMB3D: binary exploit hardening gap',
         severity: 'high',
-        confidence: 'Confirmed',
-        cvssV4: 8.1,
-        epss: 0.44,
-        ssvc: 'Attend',
-        engines: ['elf-hardening', 'binary-intel'],
+        confidence: confidenceOf(['static', 'binary-intel']),
+        cvssV4: SEVERITY_CVSS_ESTIMATE.high,
+        cvssBasis: 'severity-class-estimate',
+        epss: null,
+        epssNote: EPSS_NOT_APPLICABLE,
+        ssvc: ssvcFor('high'),
+        engines: ['static', 'binary-intel'],
         evidence: `PIE=${elfHard.pie}, NX=${String(elfHard.nxStack)}, RELRO=${elfHard.relro} on ${elf.valid ? elf.machine : 'target'} image.`,
         remediation: 'Rebuild firmware ELF with Full RELRO (-Wl,-z,relro,-z,now), PIE (-fPIE -pie), and non-executable stack.',
       });
@@ -366,15 +400,17 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
     if (entropy.suspiciousPacking || (containers.length >= 2 && entropy.overallEntropy >= 6.8)) {
       candidates.push({
         id: `zd-${dev.id.slice(0, 6)}-pack`,
-        title: `Packed / high-entropy obfuscated payload (${entropy.overallEntropy} bits/B) in ${dev.name}`,
+        title: `High-entropy / likely packed payload (${entropy.overallEntropy} bits/B) in ${dev.name}`,
         category: 'crypto-entropy',
         emb3d: 'EMB3D: obfuscated/packed firmware stage',
         severity: 'high',
-        confidence: 'Likely',
-        cvssV4: 7.7,
-        epss: 0.31,
-        ssvc: 'Attend',
-        engines: ['entropy-scanner', 'container-carver'],
+        confidence: confidenceOf(['static', 'entropy-scanner']),
+        cvssV4: SEVERITY_CVSS_ESTIMATE.high,
+        cvssBasis: 'severity-class-estimate',
+        epss: null,
+        epssNote: EPSS_NOT_APPLICABLE,
+        ssvc: ssvcFor('high'),
+        engines: ['static', 'entropy-scanner'],
         evidence: `Shannon entropy=${entropy.overallEntropy}/8.0 across ${entropy.windowsScanned} window(s); ${entropy.highEntropyRegions} encrypted/packed region(s), ${containers.length} embedded container(s).`,
         remediation: 'Unpack nested squashfs/gzip segments prior to signature verification and disallow unsigned runtime self-extracting blobs.',
       });
@@ -382,15 +418,17 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
     if (crypto.findings.length > 0 || secrets.length > 0) {
       candidates.push({
         id: `zd-${dev.id.slice(0, 6)}-crypto`,
-        title: `Hardcoded secret / weak cryptographic primitive in ${dev.name}${fw ? ` (${fw.record.version})` : ''}`,
+        title: `Embedded credential indicators & weak crypto primitive in ${dev.name}${fw ? ` (${fw.record.version})` : ''}`,
         category: 'crypto-entropy',
         emb3d: 'EMB3D: broken cryptography / CWE-798',
         severity: 'high',
-        confidence: secrets.length > 0 ? 'Confirmed' : 'Likely',
-        cvssV4: 8.4,
-        epss: 0.51,
-        ssvc: 'Attend',
-        engines: ['crypto-audit', 'secrets-carver'],
+        confidence: confidenceOf(['secrets', 'crypto-audit']),
+        cvssV4: SEVERITY_CVSS_ESTIMATE.high,
+        cvssBasis: 'severity-class-estimate',
+        epss: null,
+        epssNote: EPSS_NOT_APPLICABLE,
+        ssvc: ssvcFor('high'),
+        engines: ['secrets', 'crypto-audit'],
         evidence: `${crypto.findings.length} crypto audit issue(s) and ${secrets.length} embedded secret indicator(s) extracted.`,
         remediation: 'Purge baked credentials/static keys; enforce unique per-device TPM/HSM-sealed keys and AES-256-GCM + SHA-256.',
       });
@@ -398,15 +436,17 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
     if (kern.findings.length > 0) {
       candidates.push({
         id: `zd-${dev.id.slice(0, 6)}-kern`,
-        title: `Privilege boundary / kernel service exposure on ${dev.name}`,
+        title: `Kernel/daemon privilege-boundary indicators on ${dev.name}`,
         category: 'auth-bypass',
         emb3d: 'EMB3D: excessive service privileges',
         severity: 'high',
-        confidence: 'Likely',
-        cvssV4: 7.9,
-        epss: 0.36,
-        ssvc: 'Attend',
-        engines: ['kernel-hardening', 'root-of-trust'],
+        confidence: confidenceOf(['static', 'kernel-hardening']),
+        cvssV4: SEVERITY_CVSS_ESTIMATE.high,
+        cvssBasis: 'severity-class-estimate',
+        epss: null,
+        epssNote: EPSS_NOT_APPLICABLE,
+        ssvc: ssvcFor('high'),
+        engines: ['static', 'kernel-hardening'],
         evidence: `${kern.findings.length} kernel/daemon hardening gap(s) detected in firmware image.`,
         remediation: 'Lock down init/service SELinux/seccomp profiles and disable root debug shells on production firmware.',
       });
@@ -447,16 +487,18 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
     if (totalProtoFindings > 0) {
       candidates.push({
         id: `zd-${dev.id.slice(0, 6)}-rf`,
-        title: `Wireless ${transport.toUpperCase()} state-machine auth bypass candidate on ${dev.name}`,
+        title: `Wireless ${transport.toUpperCase()} state-machine divergence vs reference model on ${dev.name}`,
         category: 'protocol-fuzz',
         emb3d: 'EMB3D: improper wireless access control',
         severity: 'critical',
-        confidence: 'Likely',
-        cvssV4: 8.6,
-        epss: 0.48,
-        ssvc: 'Act',
-        engines: ['protocol-fuzz', 'iot-audit'],
-        evidence: `Differential state fuzzer found ${totalProtoFindings} pre-auth divergence(s) across BLE_GATT (${gatt.execs} execs) & MQTT (${mqttRes.execs} execs).`,
+        confidence: confidenceOf(['protocol-fuzz', 'fuzz']),
+        cvssV4: SEVERITY_CVSS_ESTIMATE.critical,
+        cvssBasis: 'severity-class-estimate',
+        epss: null,
+        epssNote: EPSS_NOT_APPLICABLE,
+        ssvc: ssvcFor('critical'),
+        engines: ['protocol-fuzz', 'fuzz'],
+        evidence: `Differential state fuzzer found ${totalProtoFindings} pre-auth divergence(s) vs the engine reference state machine (BLE_GATT ${gatt.execs} execs, MQTT ${mqttRes.execs} execs). Reference-model divergence only — live radio behavior was not verified.`,
         remediation: 'Require authenticated pairing & broker mTLS before transitioning into privileged GATT/MQTT subscription states.',
       });
     }
@@ -472,34 +514,44 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
       findings: modRes.findings.length,
       sampleTrace: modRes.findings[0]?.trace ?? [],
     });
+    const busSeverity: 'high' | 'medium' =
+      endpoint.checks.some((c) => c.status === 'fail') || modRes.findings.length > 0 ? 'high' : 'medium';
     candidates.push({
       id: `zd-${dev.id.slice(0, 6)}-bus`,
-      title: `Wired ${transport.toUpperCase()} descriptor / debug interface exposure probe on ${dev.name}`,
+      title: `Wired ${transport.toUpperCase()} descriptor / debug interface exposure (reported posture) on ${dev.name}`,
       category: 'auth-bypass',
       emb3d: 'EMB3D: debug interface access control',
-      severity: endpoint.checks.some((c) => c.status === 'fail') || modRes.findings.length > 0 ? 'high' : 'medium',
-      confidence: endpoint.checks.some((c) => c.status === 'fail') || modRes.findings.length > 0 ? 'Confirmed' : 'Likely',
-      cvssV4: endpoint.checks.some((c) => c.status === 'fail') ? 8.2 : 6.1,
-      epss: 0.28,
-      ssvc: endpoint.checks.some((c) => c.status === 'fail') ? 'Attend' : 'Track*',
-      engines: ['root-of-trust', 'iot-audit', 'protocol-fuzz'],
-      evidence: `Transport=${transport.toUpperCase()}, Ports=[${ports.join(',')}], Posture=${endpoint.overallPosture}, EndpointScore=${endpoint.trafficRiskScore}/100, MODBUS=${modRes.findings.length} hits.`,
+      severity: busSeverity,
+      confidence: confidenceOf(['static', 'protocol-fuzz']),
+      cvssV4: SEVERITY_CVSS_ESTIMATE[busSeverity],
+      cvssBasis: 'severity-class-estimate',
+      epss: null,
+      epssNote: EPSS_NOT_APPLICABLE,
+      ssvc: ssvcFor(busSeverity),
+      engines: ['static', 'protocol-fuzz'],
+      evidence: `Reported inputs: transport=${transport.toUpperCase()}, ports=[${ports.join(',')}], TLS=${p.data.tlsVersion ?? 'TLSv1.3'}, secureBoot=${String(p.data.secureBootEnabled ?? true)}. Audit posture=${endpoint.overallPosture}, score=${endpoint.trafficRiskScore}/100, MODBUS reference-model divergences=${modRes.findings.length}.`,
       remediation: 'Burn hardware debug fuses (JTAG/SWD), enforce ADB RSA key pinning, and close unauthenticated port 5555/23/502.',
     });
   }
 
   for (const chk of endpoint.checks.filter((c) => c.status === 'fail')) {
+    const chkSeverity: 'critical' | 'high' = chk.severity === 'critical' ? 'critical' : 'high';
     candidates.push({
       id: `zd-${dev.id.slice(0, 6)}-${chk.vector.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-      title: `${chk.vector} zero-day attack vector on ${dev.name}`,
+      title: `${chk.vector} control gap (reported configuration) on ${dev.name}`,
       category: chk.vector.toLowerCase().includes('tls') ? 'crypto-entropy' : 'auth-bypass',
       emb3d: `EMB3D: ${chk.vector}`,
-      severity: chk.severity === 'critical' ? 'critical' : 'high',
-      confidence: 'Confirmed',
-      cvssV4: chk.severity === 'critical' ? 8.9 : 7.6,
-      epss: 0.42,
-      ssvc: chk.severity === 'critical' ? 'Act' : 'Attend',
-      engines: ['iot-audit', 'endpoint-pentest'],
+      severity: chkSeverity,
+      // A single deterministic check over reported inputs is one evidence
+      // family, so under the consensus rule it stays Unconfirmed even though
+      // the reported configuration itself is observed.
+      confidence: confidenceOf(['static']),
+      cvssV4: SEVERITY_CVSS_ESTIMATE[chkSeverity],
+      cvssBasis: 'severity-class-estimate',
+      epss: null,
+      epssNote: EPSS_NOT_APPLICABLE,
+      ssvc: ssvcFor(chkSeverity),
+      engines: ['static'],
       evidence: chk.detail,
       remediation: chk.remediation,
     });
@@ -523,11 +575,11 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
         title: item.title,
         emb3d: item.emb3d,
         cvss: item.cvssV4,
-        epss: item.epss,
+        // No EPSS: the candidate has no CVE assignment, so there is nothing to score.
         ssvc: item.ssvc,
         confidence: item.confidence,
         engines: item.engines,
-        why: `${item.evidence} Remediation: ${item.remediation}`,
+        why: `${item.evidence} CVSS ${item.cvssV4} is a severity-class estimate (${item.cvssBasis}), not a measured score. Remediation: ${item.remediation}`,
         source: 'analysis',
       });
       item.findingId = created.id;
@@ -572,10 +624,25 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
     confidence: c.confidence,
     severity: c.severity,
     cvssV4: c.cvssV4,
+    cvssBasis: c.cvssBasis,
   }));
 
   const huntId = `hunt-${randomUUID().slice(0, 8)}`;
   const riskScore = Math.min(100, Math.max(endpoint.trafficRiskScore, binaryProfile?.attackSurfaceScore ?? 0, filtered.length ? 54 : 18));
+  const candidateMax = Math.max(0, ...filtered.map((c) => c.cvssV4));
+  const publishedMax = Math.max(
+    0,
+    ...confirmedCves.map((c) => c.publishedScore ?? (c.cvssBasis === 'published-nvd' ? c.cvss : 0)),
+  );
+  const eventCvss = Math.max(candidateMax, publishedMax);
+  const eventCvssBasis =
+    eventCvss === 0
+      ? 'none'
+      : publishedMax > candidateMax
+        ? 'published-nvd'
+        : candidateMax > 0 && publishedMax > 0
+          ? 'mixed-published-and-class-estimate'
+          : 'severity-class-estimate';
 
   await recordDeviceTestEvent({
     orgId: u.org,
@@ -584,12 +651,22 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
     sessionId: null,
     kind: 'zero-day-hunt',
     name: `Zero-Day Multi-Engine Hunt (${p.data.focus})`,
-    verdict: `${filtered.length} zero-day candidate(s) · ${confirmedCves.length} CVE confirmation(s) · risk ${riskScore}/100`,
+    verdict: `${filtered.length} zero-day candidate(s) · ${confirmedCves.length} CVE class reference(s) · risk ${riskScore}/100`,
     severity: filtered.some((c) => c.severity === 'critical') ? 'critical' : filtered.length > 0 ? 'high' : 'info',
-    cvss: Math.max(...filtered.map((c) => c.cvssV4), confirmedCves[0]?.cvss ?? 0, 0),
+    cvss: eventCvss,
     steps: filtered.map((c) => `[${c.severity.toUpperCase()}] ${c.title} — ${c.evidence}`),
     cvesConfirmed: confirmedCves,
-    metrics: { huntId, posture: endpoint.overallPosture, riskScore, taintCount: taintPaths.length, protocolHitsCount: protocolHits.length },
+    metrics: {
+      huntId,
+      posture: endpoint.overallPosture,
+      riskScore,
+      riskScoreBasis: 'heuristic-composite',
+      cvssBasis: eventCvssBasis,
+      epssBasis: 'not-applicable-no-cve',
+      confidenceBasis: 'workers-consensus-confidenceOf',
+      taintCount: taintPaths.length,
+      protocolHitsCount: protocolHits.length,
+    },
   });
 
   res.json({
@@ -606,6 +683,9 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
     debugIndicators,
     keyStorage,
     killChainStages,
+    scoringModel: ZERO_DAY_SCORING_MODEL,
+    disclaimer:
+      'Candidates are evidence-graded, not confirmed vulnerabilities. Confirmed confidence means two or more independent engine families agreed on the observation; single-source candidates stay Unconfirmed. CVSS values are severity-class estimates and EPSS is null because no CVE is assigned. Class precedent CVE IDs are public examples, not proof that this device is affected.',
     confirmedCves,
     candidates: filtered,
   });
@@ -622,7 +702,7 @@ router.post('/device-tests/record', requireAuth, requirePerm('scan:run'), async 
       name: z.string().min(2).max(180),
       verdict: z.string().min(2).max(400),
       severity: z.enum(['critical', 'high', 'medium', 'info']).default('high'),
-      cvss: z.number().min(0).max(10).default(7.5),
+      cvss: z.number().min(0).max(10).default(0),
       steps: z.array(z.string().max(400)).max(50).default([]),
       signalsText: z.string().max(8000).optional(),
     })
@@ -694,7 +774,14 @@ router.get('/reports/dossier', requireAuth, async (req, res) => {
       cwe: string;
       matchKind: 'sbom-direct' | 'cwe-precedent';
       confirmedZeroDay: boolean;
+      zeroDayClassCandidate?: boolean;
       cvss: number;
+      cvssBasis?: 'published-nvd' | 'class-estimate' | 'none';
+      cvssVersion?: '3.1' | '2.0';
+      existsOnInternet?: boolean | null;
+      verificationSource?: string;
+      publishedScore?: number | null;
+      publishedVector?: string | null;
       title: string;
       verificationTest: string;
       summary: string;
@@ -763,7 +850,11 @@ router.get('/reports/dossier', requireAuth, async (req, res) => {
     selectedDevice,
     summary: {
       totalFindings: annotatedFindings.length,
-      confirmedZeroDays: annotatedFindings.filter((f) => f.confidence === 'Confirmed').length,
+      // Honest aggregation: a Confirmed finding is a corroborated weakness,
+      // not a confirmed zero-day. No automatic path sets confirmedZeroDay.
+      confirmedZeroDays: confirmedCves.filter((c) => c.confirmedZeroDay).length,
+      confirmedFindings: annotatedFindings.filter((f) => f.confidence === 'Confirmed').length,
+      zeroDayClassCandidates: confirmedCves.filter((c) => c.matchKind === 'cwe-precedent').length,
       totalConfirmedCves: confirmedCves.length,
       sbomDirectCves: confirmedCves.filter((c) => c.matchKind === 'sbom-direct').length,
       precedentZeroDayCves: confirmedCves.filter((c) => c.matchKind === 'cwe-precedent').length,
@@ -866,6 +957,7 @@ router.get('/zero-day/fleet', requireAuth, requirePerm('scan:run'), async (req, 
       openFindingsCount: relatedFindings.length,
       criticalFindingsCount: relatedFindings.filter((f) => (f.cvss_v4 ?? 0) >= 9).length,
       attackSurfaceScore: Math.min(100, baseSurface),
+      attackSurfaceScoreBasis: 'heuristic-composite' as const,
     };
   });
 
@@ -913,6 +1005,8 @@ router.get('/spatial/presence', requireAuth, async (req, res) => {
       if (p.updatedAt < cutoffMs) room.delete(uid);
       else peers.push(p);
     }
+    // Don't retain empty per-org rooms forever (slow leak in long-lived processes).
+    if (room.size === 0) spatialRooms.delete(u.org);
   }
   res.json({ orgId: u.org, peers });
 });
@@ -1038,12 +1132,27 @@ router.post('/attacks/dynamic-run', requireAuth, requirePerm('scan:run'), async 
       sessionId: null,
       kind: 'attack-sim',
       name: `Dynamic Worker Attack Batch (${outcome.summary.totalExecuted} vector(s))`,
-      verdict: outcome.summary.vulnerableCount > 0 ? 'Vulnerabilities Confirmed Dynamically' : 'Guarded',
-      severity: outcome.summary.maxCvss >= 9.0 ? 'critical' : 'high',
-      cvss: outcome.summary.maxCvss || 8.0,
+      verdict:
+        outcome.summary.totalExecuted === 0
+          ? 'No vectors executed'
+          : outcome.summary.vulnerableCount > 0
+            ? 'Observed divergences on executed vectors'
+            : 'Guarded on executed vectors',
+      severity:
+        outcome.summary.totalExecuted === 0
+          ? 'info'
+          : outcome.summary.maxCvss >= 9.0
+            ? 'critical'
+            : 'high',
+      cvss: outcome.summary.maxCvss > 0 ? outcome.summary.maxCvss : 0,
       steps: outcome.results.flatMap((r) => r.empiricalSteps).slice(0, 20),
       cvesConfirmed: outcome.results.flatMap((r) => r.cveVerification),
-      metrics: { runId: outcome.runId, totalExecuted: outcome.summary.totalExecuted, vulnerableCount: outcome.summary.vulnerableCount },
+      metrics: {
+        runId: outcome.runId,
+        totalExecuted: outcome.summary.totalExecuted,
+        vulnerableCount: outcome.summary.vulnerableCount,
+        cvssBasis: outcome.summary.maxCvss > 0 ? 'class-estimate' : 'none',
+      },
     }).catch(() => undefined);
   }
   await audit('dynamic_attack_run_executed', {

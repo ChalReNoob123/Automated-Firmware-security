@@ -263,6 +263,83 @@ test('full analyst workflow: auth, device, firmware, pipeline, dynamic attack, d
     assert.ok(r.empiricalSteps.some((s) => s.includes('[protocol-fuzz]')));
   }
 
+  // Zero-Day Hunter honesty: candidates are class estimates, precedents are not target confirmations.
+  const hunt = await api('/v1/ops/zero-day/hunt', {
+    token,
+    att: attId,
+    body: {
+      deviceId,
+      openPorts: [1883, 5555],
+      tlsVersion: 'TLSv1.0',
+      secureBootEnabled: false,
+      probeText: 'mqtt_subscribe_cb -> strcpy; uart_read -> system; OpenSSL 3.0.7 curl/8.3.0',
+    },
+  });
+  assert.equal(hunt.status, 200, `zero-day hunt failed: ${hunt.text}`);
+  assert.match(hunt.json.disclaimer, /not confirmed vulnerabilities/i);
+  assert.ok(hunt.json.candidates.length >= 2);
+  for (const c of hunt.json.candidates) {
+    assert.equal(c.epss, null, 'unnamed candidate must not carry EPSS');
+    assert.equal(c.cvssBasis, 'severity-class-estimate');
+  }
+  assert.ok(hunt.json.confirmedCves.length >= 1);
+  for (const c of hunt.json.confirmedCves) assert.equal(c.confirmedZeroDay, false);
+  const directCves = hunt.json.confirmedCves.filter((c) => c.matchKind === 'sbom-direct');
+  const precedentCves = hunt.json.confirmedCves.filter((c) => c.matchKind === 'cwe-precedent');
+  assert.ok(directCves.length >= 2, 'OpenSSL/curl SBOM banners should correlate published N-day CVEs');
+  for (const c of directCves) {
+    assert.equal(c.cvssBasis, 'published-nvd');
+    assert.ok(c.cvss > 0);
+  }
+  assert.ok(precedentCves.length >= 1);
+  for (const c of precedentCves) {
+    assert.equal(c.cvssBasis, 'class-estimate');
+    assert.equal(c.zeroDayClassCandidate, true);
+  }
+
+  // Hardened endpoint audit has no failing signals -> zero CVSS with basis 'none'.
+  const pentest = await api('/v1/ops/pentest/run', {
+    token,
+    att: attId,
+    body: { deviceId, openPorts: [8883], tlsVersion: 'TLSv1.3', secureBootEnabled: true },
+  });
+  assert.equal(pentest.status, 200, `pentest failed: ${pentest.text}`);
+  assert.equal(pentest.json.overallPosture, 'hardened');
+  assert.equal(pentest.json.confirmedCves.length, 0);
+
+  // Recording a test without cvss must default to 0, not a fabricated score.
+  const manualTest = await api('/v1/ops/device-tests/record', {
+    token,
+    body: {
+      deviceId,
+      kind: 'device-lab',
+      name: 'Manual bench sweep',
+      verdict: 'Fixture behaved as specified',
+      severity: 'info',
+      steps: [],
+    },
+  });
+  assert.equal(manualTest.status, 201, `manual record failed: ${manualTest.text}`);
+  assert.equal(manualTest.json.cvss, 0);
+  assert.equal(manualTest.json.cvesConfirmed.length, 0);
+
+  const dossier = await api(`/v1/ops/reports/dossier?deviceId=${encodeURIComponent(deviceId)}`, { token });
+  assert.equal(dossier.status, 200, `dossier failed: ${dossier.text}`);
+  assert.equal(dossier.json.summary.confirmedZeroDays, 0);
+  assert.ok(dossier.json.summary.confirmedFindings >= 1);
+  assert.ok(dossier.json.summary.zeroDayClassCandidates >= 1);
+  for (const c of dossier.json.confirmedCves) assert.equal(c.confirmedZeroDay, false);
+  const huntEvent = dossier.json.testsAndAttacks.find((t) => t.kind === 'zero-day-hunt');
+  assert.ok(huntEvent, 'zero-day hunt event should be in dossier');
+  assert.match(huntEvent.verdict, /CVE class reference/);
+  assert.equal(huntEvent.metrics.riskScoreBasis, 'heuristic-composite');
+  assert.equal(huntEvent.metrics.epssBasis, 'not-applicable-no-cve');
+  assert.equal(huntEvent.metrics.confidenceBasis, 'workers-consensus-confidenceOf');
+  const pentestEvent = dossier.json.testsAndAttacks.find((t) => t.kind === 'endpoint-audit');
+  assert.ok(pentestEvent, 'pentest event should be in dossier');
+  assert.equal(pentestEvent.cvss, 0);
+  assert.equal(pentestEvent.metrics.cvssBasis, 'none');
+
   // Device Lab host probe responds with real shape.
   const connected = await api('/v1/system/connected-devices', { token });
   assert.equal(connected.status, 200);

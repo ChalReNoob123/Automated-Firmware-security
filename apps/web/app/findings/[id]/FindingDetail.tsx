@@ -33,6 +33,7 @@ type Finding = {
   snapshot_ref: string | null;
   created_at: string;
   priority?: number | null;
+  source?: 'manual' | 'analysis' | null;
 };
 
 const MONO = 'ui-monospace, Menlo, Consolas, monospace';
@@ -261,10 +262,16 @@ export default function FindingDetail({ id }: { id: string }) {
                     </p>
                   )}
                   <div style={{ display: 'flex', gap: 18, marginTop: 12, flexWrap: 'wrap', fontFamily: MONO, fontSize: 12, color: '#94a3b8' }}>
-                    <span>CVSS v4 <b style={{ color: '#e2e8f0' }}>{f.cvss_v4 ?? '—'}</b></span>
+                    <span>CVSS v4 <b style={{ color: '#e2e8f0' }}>{f.cvss_v4 ?? '—'}</b>{f.source === 'analysis' ? ' (severity-class estimate)' : ''}</span>
                     <span>EPSS <b style={{ color: '#e2e8f0' }}>{f.epss ?? '—'}</b></span>
                     <span>SSVC <b style={{ color: '#e2e8f0' }}>{f.ssvc ?? '—'}</b></span>
                   </div>
+                  {f.source === 'analysis' && f.cvss_v4 != null && (
+                    <p style={{ fontSize: 11.5, color: '#94a3b8', margin: '8px 0 0', lineHeight: 1.5 }}>
+                      Analysis findings have no assigned CVE, so this CVSS v4 value is a severity-class estimate rather
+                      than a published NVD base score. EPSS applies only to published CVEs.
+                    </p>
+                  )}
                 </Card>
 
                 {/* confidence gate */}

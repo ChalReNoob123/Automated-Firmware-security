@@ -1668,7 +1668,7 @@ export default function AndroidLab() {
                   )}
                   {zdReport.confirmedCves && zdReport.confirmedCves.length > 0 && (
                     <div className="sf-hw-card">
-                      <b style={{ color: '#67e8f9', fontSize: 12 }}>Confirmed CVE &amp; CWE Benchmarks</b>
+                      <b style={{ color: '#67e8f9', fontSize: 12 }}>Correlated CVE &amp; CWE Benchmarks</b>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
                         {zdReport.confirmedCves.map((c) => (
                           <Badge key={c.cveId} tone={c.matchKind === 'sbom-direct' ? 'rose' : 'cyan'}>
@@ -1677,7 +1677,7 @@ export default function AndroidLab() {
                         ))}
                       </div>
                       <a href={deviceId ? `/reports?deviceId=${encodeURIComponent(deviceId)}` : '/reports'} style={{ fontSize: 11, color: '#a5f3fc', marginTop: 5 }}>
-                        Open Full CVE Confirmation Report →
+                        Open Full CVE Correlation Report →
                       </a>
                     </div>
                   )}

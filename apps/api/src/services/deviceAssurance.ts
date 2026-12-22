@@ -11,8 +11,18 @@ export type CveConfirmation = {
   cveId: string;
   cwe: string;
   matchKind: 'sbom-direct' | 'cwe-precedent';
+  /**
+   * True only when independent evidence established an uncatalogued flaw on
+   * the target. Correlation from a signal pattern NEVER sets this — a class
+   * precedent is not a target confirmation.
+   */
   confirmedZeroDay: boolean;
+  /** The weakness matched a public CVE class precedent (uncatalogued candidate). */
+  zeroDayClassCandidate?: boolean;
   cvss: number;
+  /** Where `cvss` came from. Estimates are labelled so they are never read as measured scores. */
+  cvssBasis?: 'published-nvd' | 'class-estimate' | 'none';
+  cvssVersion?: '3.1' | '2.0';
   title: string;
   verificationTest: string;
   summary: string;
@@ -46,62 +56,89 @@ export type DeviceTestEvent = {
 // Built-in embedded NVD N-day rules (real public advisories only) so package
 // banners extracted from uploaded firmware binaries trigger direct SBOM CVE
 // confirmations even offline. Demo advisories stay confined to gated demo routes.
-const EMBEDDED_SBOM_ADVISORIES: CveAdvisory[] = [
+//
+// Every entry below was checked against the MITRE CVE record and NVD:
+//   - the CVE really is the advisory for the named component,
+//   - the version boundary is the NVD affected range, and
+//   - `publishedCvss` is the real published base score (never derived from EPSS,
+//     which measures exploitation probability — a different scale).
+// `epss` stays as approximate triage metadata for verdictFor(); it is not a
+// severity and is never converted into a CVSS number.
+type EmbeddedAdvisory = CveAdvisory & {
+  publishedCvss?: number;
+  publishedCvssVersion?: '3.1' | '2.0';
+};
+
+const EMBEDDED_SBOM_ADVISORIES: EmbeddedAdvisory[] = [
   {
     id: 'CVE-2023-0286',
     published: '2023-02-07T00:00:00Z',
-    summary: 'OpenSSL X.400 address type confusion vulnerability prior to 3.0.8 / 1.1.1t.',
+    summary: 'OpenSSL X.400 address type confusion in X.509 GeneralName prior to 3.0.8 / 1.1.1t.',
     affected: [{ name: 'openssl', versionEnd: '3.0.8', versionEndType: 'excluding' }],
     hasPoc: true,
     epss: 0.64,
+    publishedCvss: 7.4,
+    publishedCvssVersion: '3.1',
   },
   {
     id: 'CVE-2022-28391',
     published: '2022-04-03T00:00:00Z',
-    summary: 'BusyBox netstat/awk printable-character & memory corruption flaws prior to 1.35.1.',
+    summary: 'BusyBox netstat DNS PTR terminal escape / memory corruption through 1.35.0.',
     affected: [{ name: 'busybox', versionEnd: '1.35.1', versionEndType: 'excluding' }],
     hasPoc: true,
     epss: 0.52,
+    publishedCvss: 8.8,
+    publishedCvssVersion: '3.1',
   },
   {
     id: 'CVE-2020-25684',
     published: '2021-01-19T00:00:00Z',
-    summary: 'DNSpooq dnsmasq cache poisoning & heap overflow prior to 2.83.',
+    summary: 'DNSpooq dnsmasq forwarded-query destination check flaw prior to 2.83.',
     affected: [{ name: 'dnsmasq', versionEnd: '2.83', versionEndType: 'excluding' }],
     hasPoc: true,
     epss: 0.71,
+    publishedCvss: 3.7,
+    publishedCvssVersion: '3.1',
   },
   {
-    id: 'CVE-2023-44487',
-    published: '2023-10-10T00:00:00Z',
-    summary: 'Embedded HTTP/TLS curl/libcurl heap & header parser exposure prior to 8.4.0.',
+    id: 'CVE-2023-38545',
+    published: '2023-10-11T00:00:00Z',
+    summary: 'curl SOCKS5 proxy handshake heap buffer overflow prior to 8.4.0.',
     affected: [{ name: 'curl', versionEnd: '8.4.0', versionEndType: 'excluding' }],
     hasPoc: true,
     epss: 0.85,
+    publishedCvss: 8.8,
+    publishedCvssVersion: '3.1',
   },
   {
-    id: 'CVE-2023-28484',
-    published: '2023-04-03T00:00:00Z',
-    summary: 'Dropbear SSH / embedded remote daemon auth & channel handling flaw prior to 2022.83.',
-    affected: [{ name: 'dropbear', versionEnd: '2022.83', versionEndType: 'excluding' }],
+    id: 'CVE-2018-15599',
+    published: '2018-08-20T00:00:00Z',
+    summary: 'Dropbear SSH user enumeration through 2018.76 (username validity leaks in auth replies).',
+    affected: [{ name: 'dropbear', versionEnd: '2018.76', versionEndType: 'including' }],
     hasPoc: false,
-    epss: 0.34,
+    epss: 0.12,
+    publishedCvss: 5.0,
+    publishedCvssVersion: '2.0',
   },
   {
-    id: 'CVE-2023-28321',
-    published: '2023-05-18T00:00:00Z',
-    summary: 'mbedTLS X.509 certificate hostname verification wildcard bypass prior to 3.4.0.',
-    affected: [{ name: 'mbedtls', versionEnd: '3.4.0', versionEndType: 'excluding' }],
-    hasPoc: true,
-    epss: 0.59,
+    id: 'CVE-2020-16150',
+    published: '2020-09-02T00:00:00Z',
+    summary: 'Mbed TLS Lucky 13 timing side channel in CBC decryption prior to 2.24.0.',
+    affected: [{ name: 'mbedtls', versionEnd: '2.24.0', versionEndType: 'excluding' }],
+    hasPoc: false,
+    epss: 0.18,
+    publishedCvss: 5.5,
+    publishedCvssVersion: '3.1',
   },
   {
-    id: 'CVE-2021-41099',
-    published: '2021-10-08T00:00:00Z',
-    summary: 'Eclipse Mosquitto MQTT broker pre-auth memory/disconnect exhaustion prior to 2.0.12.',
-    affected: [{ name: 'mosquitto', versionEnd: '2.0.12', versionEndType: 'excluding' }],
-    hasPoc: true,
-    epss: 0.61,
+    id: 'CVE-2018-12546',
+    published: '2018-10-19T00:00:00Z',
+    summary: 'Eclipse Mosquitto retained-message ACL bypass in 1.0 through 1.5.5.',
+    affected: [{ name: 'mosquitto', versionEnd: '1.5.5', versionEndType: 'including' }],
+    hasPoc: false,
+    epss: 0.09,
+    publishedCvss: 6.5,
+    publishedCvssVersion: '3.1',
   },
 ];
 
@@ -550,12 +587,18 @@ export function correlateCveSignals(input: {
       if (hits.length > 0) {
         const key = `sbom:${adv.id}`;
         if (!seen.has(key)) {
+          const published = (adv as EmbeddedAdvisory).publishedCvss;
           seen.set(key, {
             cveId: adv.id,
             cwe: 'CWE-1104',
             matchKind: 'sbom-direct',
             confirmedZeroDay: false,
-            cvss: adv.epss ? Math.min(9.8, +(6.5 + adv.epss * 3.3).toFixed(1)) : 7.8,
+            // Real published NVD base score only. If the advisory carries no
+            // verified score we report 0 with basis 'none' instead of inventing
+            // one (the old code inverted EPSS into a pseudo-CVSS).
+            cvss: published ?? 0,
+            cvssBasis: published !== undefined ? 'published-nvd' : 'none',
+            cvssVersion: (adv as EmbeddedAdvisory).publishedCvssVersion,
             title: `Affected package in image: ${hits.map((h) => `${h.component}@${h.installedVersion}`).join(', ')}`,
             verificationTest: 'SBOM Binary Banner Extractor + NVD Match',
             summary: `${adv.summary} (${hits[0]?.rangeNote ?? ''})`,
@@ -567,7 +610,11 @@ export function correlateCveSignals(input: {
     }
   }
 
-  // 2. Confirmed Zero-Day class matches via observed test / attack / fuzzer signals
+  // 2. Public weakness-class precedent matches via observed test/attack/fuzzer
+  // signals. This is a CLASS REFERENCE, not a target confirmation: a regex hit
+  // on signal text cannot establish that the named CVE affects this device, and
+  // it certainly cannot confirm a zero-day. `confirmedZeroDay` therefore stays
+  // false and the summary says exactly what was matched.
   const signalBlob = input.signalsText ?? '';
   for (const rule of PRECEDENT_RULES) {
     if (rule.matchesSignal(signalBlob)) {
@@ -577,11 +624,13 @@ export function correlateCveSignals(input: {
           cveId: rule.cveId,
           cwe: rule.cwe,
           matchKind: 'cwe-precedent',
-          confirmedZeroDay: true,
+          confirmedZeroDay: false,
+          zeroDayClassCandidate: true,
           cvss: rule.cvss,
+          cvssBasis: 'class-estimate',
           title: rule.title,
-          verificationTest: rule.verificationTest,
-          summary: rule.summary,
+          verificationTest: `Class precedent match (${rule.cwe} signal pattern)`,
+          summary: `Observed signals match the public ${rule.cwe} weakness class exemplified by ${rule.cveId} (${rule.title}). This is a class reference only — it does not confirm that CVE, or a zero-day, on this target.`,
           exploitationMechanics: rule.exploitationMechanics,
           remediation: rule.remediation,
         });

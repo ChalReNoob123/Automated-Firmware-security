@@ -42,7 +42,10 @@ type CveConfirmationRow = {
   cwe: string;
   matchKind: 'sbom-direct' | 'cwe-precedent';
   confirmedZeroDay: boolean;
+  zeroDayClassCandidate?: boolean;
   cvss: number;
+  cvssBasis?: 'published-nvd' | 'class-estimate' | 'none';
+  cvssVersion?: '3.1' | '2.0';
   title: string;
   verificationTest: string;
   summary: string;
@@ -81,7 +84,9 @@ type DossierResponse = {
   selectedDevice: DossierDevice | null;
   summary: {
     totalFindings: number;
+    confirmedFindings?: number;
     confirmedZeroDays: number;
+    zeroDayClassCandidates?: number;
     totalConfirmedCves: number;
     sbomDirectCves: number;
     precedentZeroDayCves: number;
@@ -195,8 +200,8 @@ function toPrintHtmlDossier(opts: {
 
   <section class="kpis">
     <div class="kpi"><span>Simulations</span><strong>${simScenarios.length + tests.length}</strong></div>
-    <div class="kpi"><span>Zero-Days</span><strong>${dossier?.summary.confirmedZeroDays ?? 0}</strong></div>
-    <div class="kpi"><span>Confirmed CVEs</span><strong>${cves.length}</strong></div>
+    <div class="kpi"><span>Confirmed findings</span><strong>${dossier?.summary.confirmedFindings ?? 0}</strong></div>
+    <div class="kpi"><span>CVE correlations</span><strong>${cves.length}</strong></div>
     <div class="kpi"><span>Findings</span><strong>${findings.length}</strong></div>
     <div class="kpi"><span>LB Healthy</span><strong>${loadBalancer ? `${loadBalancer.nodes.filter((n) => n.status === 'healthy').length}/${loadBalancer.nodes.length}` : 'N/A'}</strong></div>
   </section>
@@ -206,8 +211,8 @@ function toPrintHtmlDossier(opts: {
   ${simScenarios.map(({ sc }) => `<tr><td><strong>${escPrintHtml(sc.name)}</strong><br/><span style="color:#475569;font-size:8.5pt">${escPrintHtml(sc.fixtureTarget)}</span></td><td><span class="pill ${sc.severity === 'critical' ? 'crit' : 'high'}">${escPrintHtml(sc.severity.toUpperCase())}</span></td><td>${escPrintHtml(sc.cwe)}<br/>${escPrintHtml(sc.cvePrecedent)}</td><td>${escPrintHtml(sc.cvss)}</td><td>${escPrintHtml(sc.verdict)}<br/><em>Fix:</em> ${escPrintHtml(sc.remediationSteps.join(' · '))}</td></tr>`).join('')}
   </tbody></table>` : ''}
 
-  ${cves.length > 0 ? `<h2>Confirmed CVEs &amp; Zero-Day Precedents (${cves.length})</h2>
-  ${cves.map((c) => `<div class="card"><div><span class="pill ${c.matchKind === 'sbom-direct' ? 'crit' : 'high'}">${escPrintHtml(c.cveId)}</span> <span class="pill">${escPrintHtml(c.cwe)}</span> <span class="pill">CVSS ${escPrintHtml(c.publishedScore ?? c.cvss)}</span></div><div style="margin-top:4px"><strong>${escPrintHtml(c.title)}</strong></div><div style="font-size:9.5pt;color:#334155;margin-top:3px">${escPrintHtml(c.summary)}</div>${c.remediation ? `<div style="font-size:9pt;color:#065f46;margin-top:4px"><strong>Remediation:</strong> ${escPrintHtml(c.remediation)}</div>` : ''}</div>`).join('')}` : ''}
+  ${cves.length > 0 ? `<h2>CVE Correlations &amp; Zero-Day Precedents (${cves.length})</h2>
+  ${cves.map((c) => `<div class="card"><div><span class="pill ${c.matchKind === 'sbom-direct' ? 'crit' : 'high'}">${escPrintHtml(c.cveId)}</span> <span class="pill">${escPrintHtml(c.cwe)}</span> <span class="pill">${c.cvssBasis === 'class-estimate' ? 'CVSS (class est.) ' : 'CVSS '}${escPrintHtml(c.publishedScore ?? c.cvss)}</span></div><div style="margin-top:4px"><strong>${escPrintHtml(c.title)}</strong></div><div style="font-size:9.5pt;color:#334155;margin-top:3px">${escPrintHtml(c.summary)}</div>${c.remediation ? `<div style="font-size:9pt;color:#065f46;margin-top:4px"><strong>Remediation:</strong> ${escPrintHtml(c.remediation)}</div>` : ''}</div>`).join('')}` : ''}
 
   ${findings.length > 0 ? `<h2>Evidence-Backed Findings Queue (${findings.length})</h2>
   <table><thead><tr><th>Finding</th><th>Confidence</th><th>Engines</th><th>Summary</th></tr></thead><tbody>
@@ -269,12 +274,13 @@ function toMarkdown(opts: {
   }
 
   if (cves.length > 0) {
-    lines.push('## Confirmed CVEs & Zero-Day Benchmarks', '| CVE | CWE | Internet Check | Classification | CVSS | Verified By | Finding / Class |', '|---|---|---|---|---|---|---|');
+    lines.push('## CVE Correlations & Zero-Day Precedent Benchmarks', '| CVE | CWE | Internet Check | Classification | CVSS | Verified By | Finding / Class |', '|---|---|---|---|---|---|---|');
     for (const c of cves) {
-      const kind = c.matchKind === 'sbom-direct' ? 'N-Day SBOM Match' : 'Zero-Day (CWE Precedent)';
-      const inet = c.existsOnInternet === true ? `Verified (${c.verificationSource ?? 'live'})` : c.existsOnInternet === false ? 'Not in NVD (Novel 0-Day)' : 'Cached/Offline';
+      const kind = c.matchKind === 'sbom-direct' ? 'Published CVE (SBOM Match)' : 'CWE Class Precedent (Estimate)';
+      const inet = c.existsOnInternet === true ? `Verified (${c.verificationSource ?? 'live'})` : c.existsOnInternet === false ? 'Not in NVD (Novel Candidate)' : 'Cached/Offline';
+      const cvssCell = `${c.publishedScore ?? c.cvss}${c.cvssBasis === 'class-estimate' ? ' (severity-class estimate)' : ''}`;
       lines.push(
-        `| ${escapeMdCell(c.cveId)} | ${escapeMdCell(c.cwe)} | ${inet} | ${kind} | ${c.publishedScore ?? c.cvss} | ${escapeMdCell(c.verificationTest)} | ${escapeMdCell(c.title)} |`,
+        `| ${escapeMdCell(c.cveId)} | ${escapeMdCell(c.cwe)} | ${inet} | ${kind} | ${cvssCell} | ${escapeMdCell(c.verificationTest)} | ${escapeMdCell(c.title)} |`,
       );
       if (c.exploitationMechanics) lines.push(`> **Exploitation Mechanics:** ${c.exploitationMechanics.replace(/\r?\n/g, ' ')}`);
       if (c.remediation) lines.push(`> **Remediation:** ${c.remediation.replace(/\r?\n/g, ' ')}`);
@@ -283,7 +289,7 @@ function toMarkdown(opts: {
   }
 
   if (tests.length > 0) {
-    lines.push('## Executed Backend Tests & Attested Attacks', '| Time | Module | Test / Scenario | Severity | Verdict | Confirmed CVEs |', '|---|---|---|---|---|---|');
+    lines.push('## Executed Backend Tests & Attested Attacks', '| Time | Module | Test / Scenario | Severity | Verdict | Correlated CVEs |', '|---|---|---|---|---|---|');
     for (const t of tests) {
       const cvList = t.cvesConfirmed.map((x) => x.cveId).join(', ') || '—';
       lines.push(
@@ -355,7 +361,7 @@ function toVex(findings: Finding[], cves: CveConfirmationRow[], simRuns: SimSess
         description: `${c.title} — ${c.summary}`,
         analysis: {
           state: 'exploitable',
-          detail: `${c.matchKind === 'sbom-direct' ? 'Direct SBOM match' : 'Zero-Day CWE precedent'} · ${c.cwe} · verified via ${c.verificationTest}`,
+          detail: `${c.matchKind === 'sbom-direct' ? 'Direct SBOM match (published CVE)' : 'CWE class precedent (estimate)'} · ${c.cwe} · verified via ${c.verificationTest}`,
         },
         ratings: [{ score: c.cvss, method: 'CVSSv4' }],
       })),
@@ -560,18 +566,22 @@ const CvesPage = memo(function CvesPage({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {signedIn === true ? (
         <>
-          <section aria-label="Confirmed CVEs and Zero-Day Benchmarks">
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+          <section aria-label="Correlated CVEs and zero-day class validation">
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
               <h2 style={{ margin: 0, fontSize: 14, letterSpacing: 1.3, color: '#67e8f9' }}>
-                CONFIRMED CVEs &amp; ZERO-DAY CWE VALIDATION ({cves.length})
+                CVE CORRELATIONS &amp; ZERO-DAY CWE VALIDATION ({cves.length})
               </h2>
               <a href="/radar" className="sf-btn" style={{ marginLeft: 'auto', padding: '3px 9px', fontSize: 11 }}>
                 Open NVD CVE Radar →
               </a>
             </div>
+            <p style={{ margin: '0 0 10px', fontSize: 11.5, color: '#94a3b8', lineHeight: 1.5 }}>
+              CONFIRMED CVEs are published NVD identifiers matched from SBOM components (N-day) or correlated with a
+              public CWE class precedent (severity-class estimate, not proof this device runs the vulnerable code).
+            </p>
             {cves.length === 0 ? (
               <Empty
-                title="No CVE confirmations linked to this scope yet"
+                title="No CVE correlations linked to this scope yet"
                 hint="Run Zero-Day Hunter (/devices or /lab), Boundary Fuzzer (/emulator), or Attack Simulator (/attacks) to correlate SBOM CVEs and CWE zero-day precedents."
               />
             ) : (
@@ -586,12 +596,16 @@ const CvesPage = memo(function CvesPage({
                       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 4 }}>
                         <Badge tone={c.matchKind === 'sbom-direct' ? 'rose' : 'cyan'}>{c.cveId}</Badge>
                         <Badge tone="violet">{c.cwe}</Badge>
-                        <Badge tone={c.confirmedZeroDay ? 'amber' : 'rose'}>
-                          {c.confirmedZeroDay ? 'ZERO-DAY PRECEDENT' : 'N-DAY SBOM'}
+                        <Badge tone={c.matchKind === 'sbom-direct' ? 'rose' : 'amber'}>
+                          {c.matchKind === 'sbom-direct' ? 'N-DAY SBOM · PUBLISHED CVE' : 'CWE CLASS PRECEDENT · ESTIMATE'}
                         </Badge>
                         {c.existsOnInternet === true && <Badge tone="green">VERIFIED ONLINE ✓</Badge>}
-                        {c.existsOnInternet === false && <Badge tone="rose">NOT IN NVD · NOVEL 0-DAY</Badge>}
-                        <span style={{ marginLeft: 'auto', fontSize: 11, color: '#fda4af', fontWeight: 700 }}>CVSS {c.publishedScore ?? c.cvss}</span>
+                        {c.existsOnInternet === false && <Badge tone="rose">NOT IN NVD · NOVEL CANDIDATE</Badge>}
+                        <span style={{ marginLeft: 'auto', fontSize: 11, color: '#fda4af', fontWeight: 700 }}>
+                          {c.cvssBasis === 'class-estimate'
+                            ? `CVSS ≈${c.publishedScore ?? c.cvss} (class est.)`
+                            : `CVSS ${c.publishedScore ?? c.cvss}`}
+                        </span>
                       </div>
                       <strong style={{ color: '#f8fafc', fontSize: 12.5 }}>{c.title}</strong>
                       <div style={{ fontSize: 11, color: '#67e8f9', marginTop: 3 }}>Verified by: {c.verificationTest}</div>
@@ -891,7 +905,7 @@ export default function Reports() {
         id: 'cves',
         label: 'CVE & Zero-Day Verify',
         badge: cves.length,
-        summary: 'Confirmed NVD SBOM matches, CWE zero-day precedents, exploitation mechanics, and live NVD/MITRE verifier.',
+        summary: 'SBOM-matched published NVD CVEs, CWE class precedent estimates, exploitation mechanics, and live NVD/MITRE verifier.',
         render: () => <CvesPage cves={cves} suggestedVerifyCves={suggestedVerifyCves} signedIn={signedIn} />,
       },
       {
@@ -1114,18 +1128,18 @@ export default function Reports() {
             </span>
           </div>
           <div className="sf-hw-card">
-            <span style={{ fontSize: 10.5, color: '#94a3b8', letterSpacing: 1 }}>CONFIRMED ZERO-DAYS</span>
-            <strong style={{ fontSize: 20, color: '#fda4af' }}>{dossier?.summary.confirmedZeroDays ?? 0}</strong>
+            <span style={{ fontSize: 10.5, color: '#94a3b8', letterSpacing: 1 }}>CONFIRMED FINDINGS</span>
+            <strong style={{ fontSize: 20, color: '#fda4af' }}>{dossier?.summary.confirmedFindings ?? 0}</strong>
             <span style={{ fontSize: 11, color: '#64748b' }}>of {dossier?.summary.totalFindings ?? findings.length} finding(s)</span>
           </div>
           <div className="sf-hw-card">
-            <span style={{ fontSize: 10.5, color: '#94a3b8', letterSpacing: 1 }}>CONFIRMED CVEs</span>
+            <span style={{ fontSize: 10.5, color: '#94a3b8', letterSpacing: 1 }}>CVE CORRELATIONS</span>
             <strong style={{ fontSize: 20, color: '#67e8f9' }}>
               {dossier ? dossier.summary.totalConfirmedCves : suggestedVerifyCves.length}
             </strong>
             <span style={{ fontSize: 11, color: '#64748b' }}>
               {dossier
-                ? `${dossier.summary.sbomDirectCves} SBOM · ${dossier.summary.precedentZeroDayCves} CWE Precedent`
+                ? `${dossier.summary.sbomDirectCves} SBOM-matched · ${dossier.summary.precedentZeroDayCves} class precedent (est.)`
                 : 'CWE/CVE simulation precedents'}
             </span>
           </div>

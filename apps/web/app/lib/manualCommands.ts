@@ -78,7 +78,7 @@ export const MODULE_GUIDES: Record<string, ModuleGuideSpec> = {
         command: `curl -sS -X POST "http://127.0.0.1:4001/v1/ops/device-tests/record" \\
   -H "Authorization: Bearer $SF_TOKEN" \\
   -H "Content-Type: application/json" \\
-  -d '{"deviceId":"'"$DEVICE_ID"'","kind":"attack-sim","name":"Manual TLV Bounds Check","verdict":"VULNERABLE — stack canary fault","severity":"critical","cvss":9.1,"steps":["Sent 0xFFFF length header","Verified LR corruption in twin"],"cvesConfirmed":[{"cveId":"CVE-2021-3156","cwe":"CWE-120","matchKind":"cwe-precedent","confirmedZeroDay":true}]}'`,
+  -d '{"deviceId":"'"$DEVICE_ID"'","kind":"attack-sim","name":"Manual TLV Bounds Check","verdict":"VULNERABLE — stack canary fault","severity":"critical","cvss":9.1,"steps":["Sent 0xFFFF length header","Verified LR corruption in twin"],"cvesConfirmed":[{"cveId":"CVE-2021-3156","cwe":"CWE-120","matchKind":"cwe-precedent","confirmedZeroDay":false}]}'`,
         expectedOutcome: '201 Created; scenario immediately appears in Enterprise Dossier and PDF exports.',
       },
     ],

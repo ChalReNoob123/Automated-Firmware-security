@@ -6,7 +6,7 @@
 ![Next.js](https://img.shields.io/badge/Next.js-16.4-black)
 ![Database](https://img.shields.io/badge/PostgreSQL-16-informational)
 ![Security](https://img.shields.io/badge/Security-Advanced%2B-emerald)
-![Tests](https://img.shields.io/badge/Tests-242%20Passing-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-270%20Passing-brightgreen)
 
 ---
 
@@ -109,14 +109,21 @@ npm run test:e2e        # runs against an existing production build
 
 The E2E suite (`apps/e2e/tests/e2e.test.mjs`) exercises health/modules, signup → login → TOTP,
 device registration + attestation, firmware upload, pipeline run metrics, production demo-route
-gating, dynamic attack catalog/execution, Copilot production demo-graph gating, Device Lab host
-probing, and built web pages/static caching headers.
+gating, dynamic attack catalog/execution, zero-day hunt/pentest/dossier honesty fields, Copilot
+production demo-graph gating, Device Lab host probing, and built web pages/static caching headers.
 
 ---
 
 ## Additional Documentation
 
 - [Nine-Part Expert Plan & Verification Matrix](./docs/EXPERT_PLAN.md)
-- [Security Architecture & Threat Model](./SECURITY.md)
+- [Professional Plan for Requirements 10–17](./docs/PROFESSIONAL_PLAN.md)
+- [Architecture Overview & Scalability Review](./docs/ARCHITECTURE.md)
+- [API Reference](./docs/API.md)
+- [Deployment Guide (Local, Vercel, Kubernetes)](./docs/DEPLOYMENT.md)
+- [Security Audit & Threat Model](./docs/SECURITY.md)
+- [UX & Accessibility Review](./docs/UX_ACCESSIBILITY.md)
+- [Testing Guide](./docs/TESTING.md)
+- [Security Architecture & Threat Model (project policy)](./SECURITY.md)
 - [Live Deployment Guide (Vercel + PostgreSQL)](./DEPLOY_LIVE.md)
 - [Database Schema & Migrations](./packages/db/README.md)
