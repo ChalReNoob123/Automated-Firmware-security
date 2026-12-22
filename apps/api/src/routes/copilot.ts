@@ -608,8 +608,8 @@ router.post('/chat', requireAuth, async (req, res) => {
   const org = (req as unknown as { user?: { org?: string } }).user?.org ?? '';
   try {
     res.json(await answer(p.data.message, org));
-  } catch (e) {
-    res.status(500).json({ error: 'copilot failed: ' + (e as Error).message });
+  } catch {
+    res.status(500).json({ error: 'Copilot request failed' });
   }
 });
 
@@ -1256,8 +1256,8 @@ router.post('/automate', requireAuth, async (req, res) => {
       citations,
       summary: `${playbook} finished (${steps.filter((s) => s.status === 'done').length} completed, ${steps.filter((s) => s.status === 'warn').length} warnings, ${steps.filter((s) => s.status === 'skipped').length} skipped).`,
     });
-  } catch (e) {
-    res.status(500).json({ error: 'Automation failed: ' + (e as Error).message });
+  } catch {
+    res.status(500).json({ error: 'Automation failed' });
   }
 });
 

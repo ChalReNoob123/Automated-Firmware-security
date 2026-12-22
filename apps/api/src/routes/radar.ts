@@ -37,8 +37,8 @@ router.post('/ingest-nvd', requireAuth, (req, res) => {
   if (!p.success) return res.status(400).json({ error: 'items[] required' });
   try {
     res.json({ advisories: parseNvd(p.data.items as Parameters<typeof parseNvd>[0]) });
-  } catch (e) {
-    res.status(400).json({ error: 'NVD parse failed: ' + (e as Error).message });
+  } catch {
+    res.status(400).json({ error: 'NVD parse failed' });
   }
 });
 
@@ -64,8 +64,8 @@ router.post('/poll', requireAuth, async (req, res) => {
   try {
     const { advisories, total } = await pollNvd(since);
     res.json({ total, advisories: advisories.slice(0, 50), status: feedStatus() });
-  } catch (e) {
-    res.status(502).json({ error: 'NVD poll failed: ' + (e as Error).message, status: feedStatus() });
+  } catch {
+    res.status(502).json({ error: 'NVD poll failed', status: feedStatus() });
   }
 });
 

@@ -20,8 +20,8 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
   try {
     req.user = await verifyAccess(h.slice(7));
     next();
-  } catch (e) {
-    return res.status(401).json({ error: 'Unauthorized: ' + (e as Error).message });
+  } catch {
+    return res.status(401).json({ error: 'Unauthorized' });
   }
 }
 

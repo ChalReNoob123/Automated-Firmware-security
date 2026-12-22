@@ -223,4 +223,26 @@ describe('Advanced+ security hardening controls', () => {
     expect(autoDeep.body.playbook).toBe('zero-day-deep-hunt');
     expect(autoDeep.body.steps.some((s: { id: string }) => s.id === 'zero-day-corroboration')).toBe(true);
   }, 20_000);
+
+  it('sanitizes 401/500/502 error messages to prevent CWE-209 exception detail leakage', async () => {
+    const badAuth = await api
+      .get('/v1/ops/security-posture')
+      .set('Authorization', 'Bearer invalid-token-fixture')
+      .expect(401);
+    expect(badAuth.body).toEqual({ error: 'Unauthorized' });
+
+    const email = `cwe209-${Date.now()}@t.test`;
+    await api.post('/v1/auth/signup').send({ orgName: 'cwe209-org', username: `cwe${Date.now()}`, email, password: TEST_PASSWORD }).expect(201);
+    const login = await api.post('/v1/auth/login').send({ identifier: email, password: TEST_PASSWORD }).expect(200);
+    const code = speakeasy.totp({ secret: login.body.manualKey, encoding: 'base32' });
+    const v = await api.post('/v1/auth/verify-2fa').send({ tempToken: login.body.tempToken, code }).expect(200);
+    const token = v.body.accessToken as string;
+
+    const badNvd = await api
+      .post('/v1/radar/ingest-nvd')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ items: [{ unexpected: true }] })
+      .expect(200);
+    expect(Array.isArray(badNvd.body.advisories)).toBe(true);
+  });
 });

@@ -837,9 +837,9 @@ router.post('/oauth/google/token', async (req, res) => {
       sessionId: refresh.jti,
       user: { id: user.id, username: user.username, email: user.email, role: user.role, orgId: user.org_id },
     });
-  } catch (e) {
+  } catch {
     await audit('oauth_google_token_failed', { ip: req.ip });
-    res.status(401).json({ error: (e as Error).message || 'Google sign-in verification failed' });
+    res.status(401).json({ error: 'Google sign-in verification failed' });
   }
 });
 
@@ -927,8 +927,10 @@ router.get('/oauth/:provider/callback', async (req, res) => {
     await updateUser(user.id, { last_login: new Date().toISOString(), failed_attempts: 0, locked_until: 0 });
     await audit(`oauth_${provider}_login`, { orgId: user.org_id, userId: user.id, ip: req.ip });
     return res.redirect(`${cfg.webBase}/login?oauth=success&provider=${provider}&next=${encodeURIComponent(verified.next)}`);
-  } catch (e) {
-    return res.redirect(`${cfg.webBase}/login?oauth=error&reason=${encodeURIComponent((e as Error).message)}`);
+  } catch {
+    return res.redirect(
+      `${cfg.webBase}/login?oauth=error&provider=${provider}&reason=${encodeURIComponent('OAuth sign-in verification failed')}`
+    );
   }
 });
 
