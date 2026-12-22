@@ -99,12 +99,16 @@ export function resolveSelfScanPresetMs(requestedMs: number): number {
   return best;
 }
 
-// Explicit allowlist of the 15 intentionally public /v1/* endpoints.
+// Explicit allowlist of the 19 intentionally public /v1/* endpoints.
 const PUBLIC_V1_ALLOWLIST = new Set<string>([
   'GET /v1/modules',
   'GET /v1/capabilities',
   'GET /v1/graph/demo',
   'GET /v1/radar/demo',
+  'GET /v1/ml/model-info',
+  'GET /v1/defense/summary',
+  'GET /v1/defense/challenge',
+  'POST /v1/defense/challenge/verify',
   'POST /v1/auth/signup',
   'POST /v1/auth/login',
   'POST /v1/auth/verify-2fa',
@@ -521,7 +525,7 @@ export async function runSelfScan(
           category: 'route-rbac',
           severity: 'critical',
           title: `Unprotected API endpoint missing requireAuth: ${bad.method} ${bad.path}`,
-          evidence: `Express 5 stack traversal found ${bad.method} ${bad.path} without requireAuth and outside the 15-route public allowlist.`,
+          evidence: `Express 5 stack traversal found ${bad.method} ${bad.path} without requireAuth and outside the 19-route public allowlist.`,
           remediation: `Attach requireAuth (and requirePerm(...) for privileged mutations) to ${bad.method} ${bad.path}.`,
         })
       );

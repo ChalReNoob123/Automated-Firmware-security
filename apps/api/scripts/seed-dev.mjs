@@ -114,8 +114,7 @@ console.log(`
   ----------------------
   URL        ${WEB}/login
   email      ${ACCOUNT.email}
-  password   ${ACCOUNT.password}
-  TOTP key   ${secret}
-  code now   ${totpCode(secret)}
+  password   <configured via SF_SEED_PASSWORD or dev default — redacted from stdout>
+  TOTP state saved to .seed-dev.json (redacted from stdout)
   findings   ${seeded > 0 ? `${seeded} seeded` : `${existing.length} already present (not re-seeded)`}
 `);

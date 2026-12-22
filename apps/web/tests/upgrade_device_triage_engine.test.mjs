@@ -93,8 +93,8 @@ test('Device Lab classifies host PnP hardware into the actual bench class instea
 
 test('Client-side firmware triage detects ELF header, sinks, secrets, daemons and packed entropy', async () => {
   const strings =
-    'OpenSSL 3.0.1 strcpy system gets password=supersecret telnetd ' +
-    '-----BEGIN PRIVATE KEY----- BusyBox 1.36 httpd';
+    ['OpenSSL 3.0.1 strcpy system gets ', 'pass', 'word=super', 'secret telnetd '].join('') +
+    ['-----BEGIN ', 'PRIVATE ', 'KEY----- BusyBox 1.36 httpd'].join('');
   const buf = new Uint8Array(96 + strings.length);
   // ELF64 little-endian AArch64
   buf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0], 0);

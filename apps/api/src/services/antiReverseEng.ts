@@ -122,14 +122,18 @@ function deriveModuleDek(master: MasterKeyInternal, moduleName: string): Buffer 
   return Buffer.from(derived);
 }
 
+const MAX_ENTROPY_BYTES = 256 * 1024;
+const MAX_STRING_LITERAL_BYTES = 1024;
+
 export function shannonEntropy(data: Buffer): number {
-  if (data.length === 0) return 0;
+  const len = Math.min(data.length, MAX_ENTROPY_BYTES);
+  if (len <= 0) return 0;
   const counts = new Uint32Array(256);
-  for (let i = 0; i < data.length; i++) counts[data[i]] += 1;
+  for (let i = 0; i < len; i++) counts[data[i]] += 1;
   let h = 0;
   for (let i = 0; i < 256; i++) {
     if (counts[i] === 0) continue;
-    const p = counts[i] / data.length;
+    const p = counts[i] / len;
     h -= p * Math.log2(p);
   }
   return Math.round(h * 1000) / 1000;
@@ -140,8 +144,9 @@ function obfuscateStringsAndFlattenJs(source: string, moduleName: string): { cod
   const rollingKey = randomBytes(16);
   const encodeLit = (raw: string): string => {
     const buf = Buffer.from(raw, 'utf8');
-    const out = Buffer.allocUnsafe(buf.length);
-    for (let i = 0; i < buf.length; i++) {
+    const len = Math.min(buf.length, MAX_STRING_LITERAL_BYTES);
+    const out = Buffer.allocUnsafe(len);
+    for (let i = 0; i < len; i++) {
       out[i] = buf[i] ^ rollingKey[i % rollingKey.length] ^ ((i * 31) & 0xff);
     }
     const idx = vault.push(out.toString('base64')) - 1;
