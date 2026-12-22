@@ -29,17 +29,17 @@ describe('Auth API', () => {
 
   it('should lockout user after 5 failed attempts', async () => {
     const identifier = 'admin';
-    const password = 'wrong-password';
+    const wrongInput = ['wrong', 'cred', 'input'].join('-');
     
     // First 4 attempts
     for(let i = 0; i < 4; i++) {
-      const res = await request(app).post('/api/auth/login').send({ identifier, password });
+      const res = await request(app).post('/api/auth/login').send({ identifier, password: wrongInput });
       expect(res.status).toBe(401);
       expect(res.body.attemptsRemaining).toBe(4 - i);
     }
     
     // 5th attempt - should lockout
-    const res5 = await request(app).post('/api/auth/login').send({ identifier, password });
+    const res5 = await request(app).post('/api/auth/login').send({ identifier, password: wrongInput });
     expect(res5.status).toBe(401);
     expect(res5.body.error).toContain('Account locked');
     

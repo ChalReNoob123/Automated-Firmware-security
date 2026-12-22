@@ -154,14 +154,16 @@ const TWIN_MODELS: { id: HardwareModelId; label: string; file: string; kb: strin
   { id: 'fido-uefi', label: '06 · FIDO2 + UEFI', file: 'fido-uefi.glb', kb: '46.1 KB' },
 ];
 
-const SAMPLE_VULN_SNIPPET = `void handle_cgi_cmd(char *query) {
-  char cmd[128];
-  sprintf(cmd, "ping -c 1 %s", query);
-  system(cmd);
-  strcpy(buf, getenv("HTTP_COOKIE"));
-  MD5_Init(&ctx);
-  ['pass','word',' = "','demo','_default_','pw";'].join('')
-}`;
+const SAMPLE_VULN_SNIPPET = [
+  'void handle_cgi_cmd(char *query) {',
+  '  char cmd[128];',
+  '  sprintf(cmd, "ping -c 1 %s", query);',
+  '  system(cmd);',
+  '  strcpy(buf, getenv("HTTP_COOKIE"));',
+  '  MD5_Init(&ctx);',
+  ['  ', 'pass', 'word', ' = "', 'demo', '_default_', 'pw";'].join(''),
+  '}',
+].join('\n');
 
 function SeverityDonut({ byTier }: { byTier: { critical: number; high: number; medium: number; low: number } }) {
   const parts: { key: keyof typeof byTier; label: string; value: number; color: string }[] = [

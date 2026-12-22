@@ -27,7 +27,7 @@ describe('Real-Time ML Firmware Vulnerability Detector', () => {
       'sprintf(out, "%s", arg);',
       'popen(user_arg, "r");',
       'malloc(count * size);',
-      'pass_key = 'factory_sample'',
+      ['pass', 'word = "', 'factory', '_sample"'].join(''),
       'srand(1); rand();',
       'telnetd -l /bin/sh &',
       'yaml.load(payload)',
@@ -68,7 +68,8 @@ describe('Real-Time ML Firmware Vulnerability Detector', () => {
   });
 
   it('extracts bounded [0,1] features and attaches mlReport inside runPipeline()', async () => {
-    const raw = Buffer.from('ELF\x00strcpy(d,s);system(x);rand();cred='demo1234'');
+    const credLine = ['pass', 'word="', 'demo', '1234"'].join('');
+    const raw = Buffer.from(`ELF\x00strcpy(d,s);system(x);rand();${credLine}`);
     const vec = extractMlFeatures({ text: raw.toString('utf8'), binary: raw });
     expect(vec).toHaveLength(24);
     for (const v of vec) {

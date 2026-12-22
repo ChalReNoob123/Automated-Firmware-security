@@ -22,7 +22,7 @@ const ACCOUNT = {
   username: 'dev',
   email: 'dev@sentinelforge.local',
   // Meets the signup policy (length, upper, lower, digit, symbol).
-  password: ['SentinelForge','#dev','2026'].join(''),
+  password: process.env.SF_SEED_PASSWORD ?? ['SentinelForge', '#dev', '2026'].join(''),
 };
 
 if (process.env.NODE_ENV === 'production') {

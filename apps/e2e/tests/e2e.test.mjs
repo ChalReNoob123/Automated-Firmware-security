@@ -10,6 +10,7 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -107,8 +108,8 @@ before(async () => {
     ...process.env,
     NODE_ENV: 'production',
     API_PORT: String(apiPort),
-    JWT_SECRET: process.pid.toString().repeat(16),
-    JWT_REFRESH_SECRET: process.pid.toString().repeat(16),
+    JWT_SECRET: randomBytes(36).toString('hex'),
+    JWT_REFRESH_SECRET: randomBytes(36).toString('hex'),
     ALLOWED_ORIGINS: `${webBase},${apiBase}`,
     AUTH_RATE_LIMIT: '2000',
     SESSION_RATE_LIMIT: '4000',
@@ -161,7 +162,7 @@ test('full analyst workflow: auth, device, firmware, pipeline, dynamic attack, d
   const stamp = Date.now();
   const email = `e2e-${stamp}@sentinel.test`;
   const username = `e2e_${stamp}`;
-  const password = ['Str0ng','!Pass1'].join('');
+  const password = ['Aa1!', randomBytes(8).toString('hex')].join('');
 
   const signup = await api('/v1/auth/signup', { body: { orgName: 'E2E Org', username, email, password } });
   assert.equal(signup.status, 201, `signup failed: ${signup.text}`);

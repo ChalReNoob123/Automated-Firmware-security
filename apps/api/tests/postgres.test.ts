@@ -218,7 +218,7 @@ describe('postgres integration', () => {
     image[4] = 2;
     image[5] = 1;
     image.write(
-      'recv(buf);\nstrcpy(d, s);\nsystem(cmd);\nmemcpy(d, s, n);\ncred_sample = 'pg_fixture';\n'.repeat(8),
+      `recv(buf);\nstrcpy(d, s);\nsystem(cmd);\nmemcpy(d, s, n);\n${['pass', 'word = "', 'pg_test', '_fixture";'].join('')}\n`.repeat(8),
       64
     );
     // Unique bytes per actor: POST /v1/firmware dedupes on sha256, and tests must

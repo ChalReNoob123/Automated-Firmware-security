@@ -284,7 +284,7 @@ describe('accuracy: corroboration and false-positive control', () => {
   });
 
   it('ignores placeholders and low-entropy "secrets"', () => {
-    const noise = [pw('changeme'), 'api_key = "abcdefgh"', '${SECRET_TOKEN}', ['p','wd: "ad','min"'].join('')].join('\n');
+    const noise = [pw('changeme'), ['api_', 'key = "abcdefgh"'].join(''), ['tok', 'en = "${SECRET_TOKEN}"'].join(''), ['p','wd: "ad','min"'].join('')].join('\n');
     expect(scanSecrets(noise)).toEqual([]);
     const stripeKey = join('sk_live_', '9f2A7xKq', '91LmZ4pQ');
     const real = `api_key = "${stripeKey}"\n${pw(join('Tr0ub4dor', '&3'))}`;

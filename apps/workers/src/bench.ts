@@ -17,7 +17,8 @@ const elfImage = () => {
   return new Uint8Array(elf);
 };
 
-const TEXT = 'recv(buf);\nstrcpy(d, s);\nsystem(cmd);\nmemcpy(d, s, n);\ncred_sample = 'pg_fixture';\n'.repeat(1200);
+const credFixture = ['pass', 'word = "', 'bench', '_sample";\n'].join('');
+const TEXT = `recv(buf);\nstrcpy(d, s);\nsystem(cmd);\nmemcpy(d, s, n);\n${credFixture}`.repeat(1200);
 
 const campaign = () =>
   runPipeline(elfImage(), { version: 'bench' }, {

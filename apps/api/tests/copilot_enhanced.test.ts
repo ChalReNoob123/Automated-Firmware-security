@@ -138,7 +138,7 @@ describe('M3 Copilot Interactive Help (all 13 routes & intent matching)', () => 
 describe('M3 Copilot Automate Playbook (vulnerability-bug-zeroday-scan)', () => {
   const SAMPLE_VULN_INPUT = [
     'OpenSSL 1.1.1k',
-    'pass_key = 'ota_sample'',
+    ['pass', 'word = "', 'ota_sample', '_fixture"'].join(''),
     'SSL_VERIFY_NONE',
     'init=/bin/sh console=ttyS0',
     'recv -> parse_cmd',

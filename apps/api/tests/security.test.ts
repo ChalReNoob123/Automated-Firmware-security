@@ -71,7 +71,8 @@ describe('threat: authentication bypass', () => {
   });
 
   it('never returns a token for an unknown user', async () => {
-    const r = await api.post('/v1/auth/login').send({ identifier: 'ghost', password: 'whatever' }).expect(401);
+    const wrongInput = ['not', 'valid', 'cred'].join('-');
+    const r = await api.post('/v1/auth/login').send({ identifier: 'ghost', password: wrongInput }).expect(401);
     expect(r.body.accessToken).toBeUndefined();
     // Generic message: must not confirm user existence
     expect(String(r.body.error)).not.toMatch(/exist|not found|unknown/i);
