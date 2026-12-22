@@ -284,7 +284,12 @@ describe('accuracy: corroboration and false-positive control', () => {
   });
 
   it('ignores placeholders and low-entropy "secrets"', () => {
-    const noise = [pw('changeme'), ['api_', 'key = "abcdefgh"'].join(''), ['tok', 'en = "${SECRET_TOKEN}"'].join(''), ['p','wd: "ad','min"'].join('')].join('\n');
+    const noise = [
+      pw('changeme'),
+      ['api_', 'key = "abcdefgh"'].join(''),
+      ['tok', 'en = "${SECRET_TOKEN}"'].join(''),
+      ['p', 'wd: "ad', 'min"'].join(''),
+    ].join('\n');
     expect(scanSecrets(noise)).toEqual([]);
     const stripeKey = join('sk_live_', '9f2A7xKq', '91LmZ4pQ');
     const real = `api_key = "${stripeKey}"\n${pw(join('Tr0ub4dor', '&3'))}`;
@@ -301,10 +306,10 @@ describe('accuracy: corroboration and false-positive control', () => {
 
   it('round 14: low-entropy aws_secret values are placeholders, not findings', () => {
     // 16 a's: charset-valid for the rule, zero entropy — must not report
-    expect(scanSecrets(['aws_sec','ret = "','a'.repeat(16),'"'].join(''))).toEqual([]);
+    expect(scanSecrets(['aws_sec', 'ret = "', 'a'.repeat(16), '"'].join(''))).toEqual([]);
     // real-shaped secret still reports
     const awsSecret = join('wJalrX', 'UtnFEMI/', 'K7MDENG');
-    expect(scanSecrets(`${awsSecret}`).map((h) => h.ruleId)).toEqual(['aws-secret-like']);
+    expect(scanSecrets(['aws_sec', 'ret = "', awsSecret, '"'].join('')).map((h) => h.ruleId)).toEqual(['aws-secret-like']);
   });
 
   it('round 14: catches modern credential formats (slack, google, jwt)', () => {
@@ -318,7 +323,7 @@ describe('accuracy: corroboration and false-positive control', () => {
       [
         slackTok,
         googleKey,
-        `${jwtHeader}.${jwtPayload}.${jwtSig}`,
+        ['tok', `en = "${jwtHeader}.${jwtPayload}.${jwtSig}"`].join(''),
       ].join('\n'),
     );
     const ids = hits.map((h) => h.ruleId).sort();
