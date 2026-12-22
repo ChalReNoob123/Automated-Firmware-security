@@ -6,6 +6,7 @@ import { glassGlow } from './components/ui';
 import ArtPanel from './ArtPanel';
 import CapabilityIndex from './CapabilityIndex';
 import MarqueeBand from './MarqueeBand';
+import BlenderUiElement from './components/BlenderUiElement';
 
 const DeviceReel = dynamic(() => import('./DeviceReel'));
 const Interactive3DModelStage = dynamic(() => import('./components/Interactive3DModelStage'));
@@ -68,11 +69,16 @@ export default function Showcase() {
         <Reveal>
           <div style={{ marginTop: 72, position: 'relative' }}>
             <GhostNum n="02" />
-            <p style={{ color: '#22d3ee', letterSpacing: 4.5, fontSize: 12, fontWeight: 600 }}>02 · SPATIAL TELEMETRY</p>
-            <MaskWords text="Hardware &amp; silicon surface maps." style={{ fontSize: 'clamp(26px, 3.8vw, 42px)', margin: '8px 0 10px', letterSpacing: -1 }} />
-            <p style={{ color: '#cbd5e1', maxWidth: 680, lineHeight: 1.65 }}>
-              Procedural 3D canvas projections visualize PCB trace buses, isolated kernel boundaries, and attack-surface entropy horizons without blocking main-thread UI frames.
-            </p>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
+              <div>
+                <p style={{ color: '#22d3ee', letterSpacing: 4.5, fontSize: 12, fontWeight: 600 }}>02 · SPATIAL TELEMETRY</p>
+                <MaskWords text="Hardware &amp; silicon surface maps." style={{ fontSize: 'clamp(26px, 3.8vw, 42px)', margin: '8px 0 10px', letterSpacing: -1 }} />
+                <p style={{ color: '#cbd5e1', maxWidth: 680, lineHeight: 1.65 }}>
+                  Procedural 3D canvas projections visualize PCB trace buses, isolated kernel boundaries, and attack-surface entropy horizons without blocking main-thread UI frames.
+                </p>
+              </div>
+              <BlenderUiElement id="shield-beacon" size={88} />
+            </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16, marginTop: 26 }}>
               <Tilt max={6} className="sf-cinematic-3d">
                 <ArtPanel variant="circuit" height={320}>

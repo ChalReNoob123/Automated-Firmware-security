@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion';
 import { Badge, Card, Empty, glassGlow } from '../components/ui';
 import { SessionChip } from '../components/Gate';
+import BlenderUiElement from '../components/BlenderUiElement';
 import SelfScanAndBalancerPanel from '../components/SelfScanAndBalancerPanel';
 import MultiPageWorkspace from '../components/MultiPageWorkspace';
 import ManualCommandPanel from '../components/ManualCommandPanel';
@@ -300,7 +301,10 @@ export default function ThreatMonitor() {
             render: () => (
               <Card style={{ marginTop: 0 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
-                  <h2 style={{ margin: 0, fontSize: 13, letterSpacing: 2, color: '#22d3ee' }}>REAL-TIME THREAT STREAM</h2>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <BlenderUiElement id="packet-pulse" size={42} />
+                    <h2 style={{ margin: 0, fontSize: 13, letterSpacing: 2, color: '#22d3ee' }}>REAL-TIME THREAT STREAM</h2>
+                  </div>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                     <Badge tone={wsLive ? 'cyan' : 'gray'}>{wsLive ? 'WS LIVE' : 'POLLING'}</Badge>
                     {chain && (

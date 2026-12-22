@@ -472,10 +472,12 @@ function GlbHardwareModel({
   modelId,
   reduced,
   onStatus,
+  hybridOverlay = false,
 }: {
   modelId: HardwareModelId;
   reduced: boolean;
   onStatus: (loaded: boolean) => void;
+  hybridOverlay?: boolean;
 }) {
   const holderRef = useRef<THREE.Group>(null);
   const mixerRef = useRef<THREE.AnimationMixer | null>(null);
@@ -516,7 +518,7 @@ function GlbHardwareModel({
     }
   });
 
-  return <group ref={holderRef} scale={0.96} />;
+  return <group ref={holderRef} scale={hybridOverlay ? 0.82 : 0.96} position={hybridOverlay ? [0, -0.1, 0] : [0, 0, 0]} />;
 }
 
 // Rig controlling 4K camera dolly-whip transition + autonomous 60fps orbital sway
@@ -609,7 +611,7 @@ function HardwareStageRig({
   return (
     <>
       <group ref={rootRef}>
-        {!hybridOverlay && <GlbHardwareModel modelId={modelId} reduced={reduced} onStatus={handleGlbStatus} />}
+        <GlbHardwareModel modelId={modelId} reduced={reduced} onStatus={handleGlbStatus} hybridOverlay={hybridOverlay} />
         {!hybridOverlay && !glbReady && renderedModel}
         <HoloPedestal exploded={exploded} reduced={reduced} />
       </group>

@@ -125,33 +125,54 @@ const UI_ELEMENTS: {
   {
     id: 'shield-beacon',
     file: '/models/ui-shield-beacon.glb',
-    kb: '65.3 KB',
+    kb: '111.0 KB',
     title: 'Sentinel Shield Beacon',
     desc: 'Octagonal armor shield, bevelled energy core, and rotating telemetry rings for posture headers.',
   },
   {
     id: 'radar-gyro',
     file: '/models/ui-radar-gyro.glb',
-    kb: '84.2 KB',
+    kb: '129.8 KB',
     title: 'Dual-Axis Radar Gyroscope',
     desc: 'Counter-rotating orbital gimbals with pulsing scan node for live alert monitoring and telemetry.',
   },
   {
     id: 'status-orb',
     file: '/models/ui-status-orb.glb',
-    kb: '32.8 KB',
+    kb: '78.4 KB',
     title: 'Attestation Status Orb',
     desc: 'Low-poly faceted core with metallic halo cage designed for real-time engine and SSE indicators.',
+  },
+  {
+    id: 'neural-core',
+    file: '/models/ui-neural-core.glb',
+    kb: '80.4 KB',
+    title: 'ML Neural Classifier Core',
+    desc: 'Rotating neural octahedron surrounded by orbital synapse vertices for inference & Copilot scanners.',
+  },
+  {
+    id: 'lock-vault',
+    file: '/models/ui-lock-vault.glb',
+    kb: '106.4 KB',
+    title: 'Crypto Lock Vault Emblem',
+    desc: 'Machined CNC padlock body with clearcoat steel finish & gold shackle for Anti-RE and vault views.',
+  },
+  {
+    id: 'packet-pulse',
+    file: '/models/ui-packet-pulse.glb',
+    kb: '111.0 KB',
+    title: 'Real-Time Packet Pulse Beacon',
+    desc: 'Dual concentric telemetry waves and rising fault beacon for SSE, SIEM & firmware intake verdicts.',
   },
 ];
 
 const TWIN_MODELS: { id: HardwareModelId; label: string; file: string; kb: string }[] = [
-  { id: 'gateway-pcb', label: '01 · Gateway PCB', file: 'gateway-pcb.glb', kb: '60.2 KB' },
-  { id: 'silicon-die', label: '02 · Silicon Die', file: 'silicon-die.glb', kb: '49.8 KB' },
-  { id: 'sdr-rf', label: '03 · SDR RF Array', file: 'sdr-rf.glb', kb: '79.5 KB' },
-  { id: 'ecu-glitch', label: '04 · ECU Glitch Rig', file: 'ecu-glitch.glb', kb: '49.0 KB' },
-  { id: 'tpm-enclave', label: '05 · TPM Enclave', file: 'tpm-enclave.glb', kb: '43.5 KB' },
-  { id: 'fido-uefi', label: '06 · FIDO2 + UEFI', file: 'fido-uefi.glb', kb: '46.1 KB' },
+  { id: 'gateway-pcb', label: '01 · Gateway PCB', file: 'gateway-pcb.glb', kb: '113.8 KB' },
+  { id: 'silicon-die', label: '02 · Silicon Die', file: 'silicon-die.glb', kb: '56.1 KB' },
+  { id: 'sdr-rf', label: '03 · SDR RF Array', file: 'sdr-rf.glb', kb: '175.3 KB' },
+  { id: 'ecu-glitch', label: '04 · ECU Glitch Rig', file: 'ecu-glitch.glb', kb: '102.1 KB' },
+  { id: 'tpm-enclave', label: '05 · TPM Enclave', file: 'tpm-enclave.glb', kb: '92.2 KB' },
+  { id: 'fido-uefi', label: '06 · FIDO2 + UEFI', file: 'fido-uefi.glb', kb: '142.2 KB' },
 ];
 
 const SAMPLE_VULN_SNIPPET = [
@@ -285,7 +306,10 @@ export default function MlDashboard() {
   const [scanErr, setScanErr] = useState<string | null>(null);
   const [report, setReport] = useState<MlPredictionReport | null>(null);
   const [selectedTwin, setSelectedTwin] = useState<HardwareModelId>('gateway-pcb');
+  const [twinExploded, setTwinExploded] = useState(true);
   const [twinPulse, setTwinPulse] = useState(0);
+  const [tierFilter, setTierFilter] = useState<'all' | 'critical' | 'high' | 'medium' | 'low'>('all');
+  const [alertQuery, setAlertQuery] = useState('');
   const [previewActive, setPreviewActive] = useState(true);
   const galleryRef = useRef<HTMLDivElement>(null);
 
@@ -486,6 +510,17 @@ export default function MlDashboard() {
   const cm = modelCard?.metrics.confusionMatrix;
   const alerts = alertsData?.alerts ?? [];
   const summary = alertsData?.summary;
+  const filteredAlerts = useMemo(() => {
+    const q = alertQuery.trim().toLowerCase();
+    return alerts.filter((a) => {
+      if (tierFilter !== 'all' && a.riskTier !== tierFilter) return false;
+      if (!q) return true;
+      return (
+        a.sourceLabel.toLowerCase().includes(q) ||
+        a.topCategories.some((c) => c.toLowerCase().includes(q))
+      );
+    });
+  }, [alerts, tierFilter, alertQuery]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -573,14 +608,45 @@ export default function MlDashboard() {
                 <Card style={{ marginTop: 0 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
                     <h2 style={{ margin: 0, fontSize: 13, letterSpacing: 1.8, color: '#22d3ee' }}>LIVE ALERT FEED</h2>
-                    <button type="button" className="sf-btn" style={{ fontSize: 11.5, padding: '4px 10px' }} onClick={() => void loadAlerts()}>
-                      Refresh
-                    </button>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                      {(['all', 'critical', 'high', 'medium', 'low'] as const).map((tier) => (
+                        <button
+                          key={tier}
+                          type="button"
+                          className={`sf-btn${tierFilter === tier ? ' sf-btn-accent' : ''}`}
+                          style={{ fontSize: 11, padding: '3px 9px', minHeight: 26 }}
+                          onClick={() => setTierFilter(tier)}
+                        >
+                          {tier.toUpperCase()}
+                        </button>
+                      ))}
+                      <input
+                        type="search"
+                        className="sf-input"
+                        placeholder="Filter source or CWE…"
+                        aria-label="Filter ML alerts"
+                        value={alertQuery}
+                        onChange={(e) => setAlertQuery(e.target.value)}
+                        style={{ fontSize: 11.5, padding: '4px 9px', width: 165 }}
+                      />
+                      <button type="button" className="sf-btn" style={{ fontSize: 11.5, padding: '4px 10px' }} onClick={() => void loadAlerts()}>
+                        Refresh
+                      </button>
+                    </div>
                   </div>
+                  {summary && summary.byCategory.length > 0 && (
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+                      {summary.byCategory.slice(0, 6).map((cat) => (
+                        <Badge key={cat.category} tone="cyan">
+                          {cat.category} · {cat.count}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
                   {signedIn === false ? (
                     <Empty title="Sign in to view org-scoped alerts" hint="Public model card and 3D UI gallery are available without authentication." />
-                  ) : alerts.length === 0 ? (
-                    <Empty title="No ML alerts emitted yet" hint="Open the Real-Time Scanner tab or upload a firmware binary at /intake to generate live alerts." />
+                  ) : filteredAlerts.length === 0 ? (
+                    <Empty title={alerts.length === 0 ? 'No ML alerts emitted yet' : 'No alerts match current filter'} hint="Open the Real-Time Scanner tab or upload a firmware binary at /intake to generate live alerts." />
                   ) : (
                     <div style={{ overflowX: 'auto' }}>
                       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
@@ -594,7 +660,7 @@ export default function MlDashboard() {
                           </tr>
                         </thead>
                         <tbody>
-                          {alerts.slice(0, 20).map((a) => (
+                          {filteredAlerts.slice(0, 25).map((a) => (
                             <tr key={a.id} style={{ borderBottom: '1px solid rgba(148,163,184,0.08)' }}>
                               <td style={{ padding: '8px 6px', color: '#f1f5f9', fontWeight: 600 }}>{a.sourceLabel}</td>
                               <td style={{ padding: '8px 6px' }}><Badge tone={TIER_BADGE[a.riskTier]}>{a.riskTier.toUpperCase()}</Badge></td>
@@ -620,6 +686,15 @@ export default function MlDashboard() {
             render: () => (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <Card style={{ marginTop: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12, flexWrap: 'wrap' }}>
+                    <BlenderUiElement id="neural-core" size={58} />
+                    <div>
+                      <h3 style={{ margin: 0, fontSize: 13.5, letterSpacing: 1.5, color: '#f59e0b' }}>ENSEMBLE INFERENCE PROBE</h3>
+                      <p style={{ margin: '3px 0 0', fontSize: 12, color: '#94a3b8' }}>
+                        Score inline C/shell/Python firmware logic or any uploaded ELF binary and emit live org alerts.
+                      </p>
+                    </div>
+                  </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 12 }}>
                     <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, color: '#cbd5e1' }}>
                       Source Label
@@ -812,10 +887,10 @@ export default function MlDashboard() {
             label: '3D UI & Twins Gallery',
             category: 'Blender / glTF',
             tone: 'cyan',
-            summary: 'Live showcase of all 3 custom animated glTF 2.0 UI elements and 6 hardware digital twin .glb models.',
+            summary: 'Live showcase of all 6 custom animated glTF 2.0 UI elements and 6 hardware digital twin .glb models.',
             render: () => (
               <div ref={galleryRef} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(245px, 1fr))', gap: 14 }}>
                   {UI_ELEMENTS.map((item) => (
                     <Card key={item.id} style={{ marginTop: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: 8 }}>
                       <BlenderUiElement id={item.id} size={136} />
@@ -834,10 +909,20 @@ export default function MlDashboard() {
                     <div>
                       <h3 style={{ margin: 0, fontSize: 13.5, letterSpacing: 1.4, color: '#22d3ee' }}>CACHED PBR HARDWARE TWIN INSPECTOR (.GLB)</h3>
                       <p style={{ margin: '3px 0 0', fontSize: 12, color: '#94a3b8' }}>
-                        Renders real binary glTF 2.0 assets with ACESFilmic tone mapping and shared GPU geometry caching (<code>gltfCache.ts</code>).
+                        Renders beveled, textured binary glTF 2.0 assets with KHR_materials_clearcoat, ACESFilmic tone mapping, and WeakMap-cached PMREM lighting.
                       </p>
                     </div>
-                    <Badge tone="violet">9 .GLB ASSETS · 510.4 KB TOTAL</Badge>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className={`sf-btn${twinExploded ? ' sf-btn-accent' : ''}`}
+                        style={{ fontSize: 11, padding: '4px 10px' }}
+                        onClick={() => setTwinExploded((v) => !v)}
+                      >
+                        {twinExploded ? 'Exploded View: ON' : 'Exploded View: OFF'}
+                      </button>
+                      <Badge tone="violet">12 .GLB ASSETS · 1298.7 KB TOTAL</Badge>
+                    </div>
                   </div>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
                     {TWIN_MODELS.map((m) => (
@@ -861,7 +946,7 @@ export default function MlDashboard() {
                         modelId={selectedTwin}
                         zoom={1.08}
                         speed={1}
-                        exploded
+                        exploded={twinExploded}
                         reduced={reduced}
                         active={previewActive}
                         transitionPulse={twinPulse}

@@ -8,7 +8,13 @@ import { useQuality } from '../quality';
 import { cloneGltfScene, loadCachedGltf } from '../lib/gltfCache';
 import RenderBoundary from './RenderBoundary';
 
-export type BlenderUiElementId = 'shield-beacon' | 'radar-gyro' | 'status-orb';
+export type BlenderUiElementId =
+  | 'shield-beacon'
+  | 'radar-gyro'
+  | 'status-orb'
+  | 'neural-core'
+  | 'lock-vault'
+  | 'packet-pulse';
 
 const MODEL_META: Record<BlenderUiElementId, { url: string; accent: string; scale: number; label: string }> = {
   'shield-beacon': {
@@ -29,7 +35,47 @@ const MODEL_META: Record<BlenderUiElementId, { url: string; accent: string; scal
     scale: 1.24,
     label: '3D Status Orb UI Element',
   },
+  'neural-core': {
+    url: '/models/ui-neural-core.glb',
+    accent: '#f59e0b',
+    scale: 1.14,
+    label: '3D Neural Classifier Core UI Element',
+  },
+  'lock-vault': {
+    url: '/models/ui-lock-vault.glb',
+    accent: '#38bdf8',
+    scale: 1.08,
+    label: '3D Hardware Lock Vault UI Element',
+  },
+  'packet-pulse': {
+    url: '/models/ui-packet-pulse.glb',
+    accent: '#f43f5e',
+    scale: 1.06,
+    label: '3D Real-Time Alert Pulse UI Element',
+  },
 };
+
+// Keep simultaneous mini WebGL UI canvases within browser context budget (16 max total).
+const MAX_ACTIVE_UI_CANVASES = 6;
+const leasedSlots = new Set<symbol>();
+const slotListeners = new Set<() => void>();
+
+function notifySlotListeners() {
+  for (const fn of slotListeners) fn();
+}
+
+function tryAcquireWebglSlot(token: symbol): boolean {
+  if (leasedSlots.has(token)) return true;
+  if (leasedSlots.size >= MAX_ACTIVE_UI_CANVASES) return false;
+  leasedSlots.add(token);
+  return true;
+}
+
+function releaseWebglSlot(token: symbol) {
+  if (leasedSlots.delete(token)) {
+    notifySlotListeners();
+  }
+}
 
 function AnimatedGlbUi({
   url,
@@ -107,6 +153,28 @@ function SvgFallback({ id, size }: { id: BlenderUiElementId; size: number }) {
         </>
       )}
       {id === 'status-orb' && <polygon points="40,22 56,40 40,58 24,40" stroke={color} strokeWidth="2" fill={`${color}33`} />}
+      {id === 'neural-core' && (
+        <>
+          <polygon points="40,18 58,40 40,62 22,40" stroke="#a855f7" strokeWidth="2" fill={`${color}26`} />
+          <circle cx="40" cy="18" r="3.5" fill={color} />
+          <circle cx="58" cy="40" r="3.5" fill={color} />
+          <circle cx="40" cy="62" r="3.5" fill={color} />
+          <circle cx="22" cy="40" r="3.5" fill={color} />
+        </>
+      )}
+      {id === 'lock-vault' && (
+        <>
+          <path d="M30 35v-7a10 10 0 0 1 20 0v7" stroke="#f59e0b" strokeWidth="2.4" strokeLinecap="round" />
+          <rect x="26" y="35" width="28" height="22" rx="4" stroke={color} strokeWidth="2.2" fill={`${color}22`} />
+          <circle cx="40" cy="46" r="3" fill="#f59e0b" />
+        </>
+      )}
+      {id === 'packet-pulse' && (
+        <>
+          <ellipse cx="40" cy="44" rx="24" ry="9" stroke="#22d3ee" strokeWidth="1.8" />
+          <polygon points="40,20 49,33 40,46 31,33" stroke={color} strokeWidth="2" fill={`${color}44`} />
+        </>
+      )}
     </svg>
   );
 }
@@ -125,6 +193,8 @@ function BlenderUiElementInner({
   const quality = useQuality();
   const hostRef = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(false);
+  const [hasSlot, setHasSlot] = useState(false);
+  const tokenRef = useRef<symbol>(Symbol('ui-3d'));
 
   useEffect(() => {
     const el = hostRef.current;
@@ -151,6 +221,23 @@ function BlenderUiElementInner({
 
   const meta = MODEL_META[id];
   const allowWebgl = hydrated && !reduced && quality.tier !== 'low';
+  const wantsSlot = allowWebgl && active;
+
+  useEffect(() => {
+    const token = tokenRef.current;
+    if (!wantsSlot) {
+      releaseWebglSlot(token);
+      setHasSlot(false);
+      return;
+    }
+    const attempt = () => setHasSlot(tryAcquireWebglSlot(token));
+    attempt();
+    slotListeners.add(attempt);
+    return () => {
+      slotListeners.delete(attempt);
+      releaseWebglSlot(token);
+    };
+  }, [wantsSlot]);
 
   return (
     <div
@@ -166,7 +253,7 @@ function BlenderUiElementInner({
         placeItems: 'center',
       }}
     >
-      {allowWebgl && active ? (
+      {wantsSlot && hasSlot ? (
         <RenderBoundary label={`ui-3d-${id}`} fallback={<SvgFallback id={id} size={size} />}>
           <Canvas
             dpr={[1, 1.5]}

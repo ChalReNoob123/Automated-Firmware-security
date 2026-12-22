@@ -7,6 +7,7 @@ import { useSafeReducedMotion } from './lib/useSafeReducedMotion';
 import { AttestField, SessionChip } from './components/Gate';
 import { Badge, Code, Empty, glassGlow } from './components/ui';
 import { BrandMark } from './components/BrandLogo';
+import BlenderUiElement from './components/BlenderUiElement';
 import ProcessBanner from './components/ProcessBanner';
 import CveVerifyPanel from './components/CveVerifyPanel';
 import ManualCommandPanel from './components/ManualCommandPanel';
@@ -447,6 +448,7 @@ export default function CopilotPanel() {
             render: () => (
               <motion.section initial={false} animate={{ opacity: 1 }} className="sf-glass" onPointerMove={glassGlow} style={{ borderRadius: 18, padding: 18 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+                  <BlenderUiElement id="neural-core" size={46} />
                   <Badge tone="rose">AUTOMATED SCANNER</Badge>
                   <h2 style={{ margin: 0, fontSize: 15, color: '#f8fafc' }}>Automated Vulnerability, Bug &amp; Zero-Day Risk Scan</h2>
                   <SessionChip signedIn={signedIn} cta="Sign in to run scan" />

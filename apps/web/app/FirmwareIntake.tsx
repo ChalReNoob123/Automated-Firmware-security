@@ -6,6 +6,7 @@ import { Badge, Card, Code, glassGlow } from './components/ui';
 import ProcessBanner from './components/ProcessBanner';
 import ManualCommandPanel from './components/ManualCommandPanel';
 import MultiPageWorkspace from './components/MultiPageWorkspace';
+import BlenderUiElement from './components/BlenderUiElement';
 import { apiFetch, getAccess } from './lib/auth';
 import { buildIntakeMarkdownReport, runLocalBinaryTriage, type BinaryTriageReport } from './lib/binaryTriage';
 
@@ -96,6 +97,20 @@ type RunDoc = {
         checksExecuted: number;
         decisionRule: string;
       };
+    };
+    mlReport?: {
+      modelId: string;
+      version: string;
+      latencyMs: number;
+      riskScore: number;
+      probability: number;
+      logisticProbability: number;
+      mlpProbability: number;
+      confidence: number;
+      riskTier: 'critical' | 'high' | 'medium' | 'low';
+      predictedVulnerable: boolean;
+      categories: { category: string; label?: string; probability: number; flagged: boolean }[];
+      attributions: { feature: string; value: number; contribution: number; direction: 'risk' | 'mitigation' }[];
     };
     processTrace?: {
       stage: string;
@@ -691,6 +706,62 @@ export default function FirmwareIntake({ embedded = false }: { embedded?: boolea
                             ))}
                           </div>
                         )}
+                      </div>
+                    )}
+
+                    {run?.artifacts?.mlReport && (
+                      <div
+                        className="sf-glass"
+                        style={{
+                          marginTop: 12,
+                          padding: 12,
+                          borderRadius: 12,
+                          borderColor:
+                            run.artifacts.mlReport.riskTier === 'critical'
+                              ? 'rgba(244,63,94,0.42)'
+                              : run.artifacts.mlReport.riskTier === 'high'
+                                ? 'rgba(251,191,36,0.38)'
+                                : 'rgba(34,211,238,0.32)',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                            <BlenderUiElement id="packet-pulse" size={48} />
+                            <div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <strong style={{ fontSize: 12.5, color: '#f8fafc', letterSpacing: 0.6 }}>
+                                  REAL-TIME ML ENSEMBLE VERDICT
+                                </strong>
+                                <Badge
+                                  tone={
+                                    run.artifacts.mlReport.riskTier === 'critical'
+                                      ? 'rose'
+                                      : run.artifacts.mlReport.riskTier === 'high'
+                                        ? 'amber'
+                                        : run.artifacts.mlReport.riskTier === 'medium'
+                                          ? 'cyan'
+                                          : 'green'
+                                  }
+                                >
+                                  {run.artifacts.mlReport.riskTier.toUpperCase()} · {run.artifacts.mlReport.riskScore}/100
+                                </Badge>
+                              </div>
+                              <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 2 }}>
+                                Model <code>{run.artifacts.mlReport.modelId}</code> · {run.artifacts.mlReport.latencyMs.toFixed(2)} ms · Streamed to Live ML Monitor
+                              </div>
+                            </div>
+                          </div>
+                          <a href="/ml" className="sf-btn" style={{ fontSize: 11.5, padding: '4px 10px' }}>
+                            Open ML Monitor →
+                          </a>
+                        </div>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {run.artifacts.mlReport.attributions.slice(0, 5).map((attr) => (
+                            <Badge key={attr.feature} tone={attr.direction === 'risk' ? 'rose' : 'green'}>
+                              {attr.feature} ({attr.direction === 'risk' ? '+' : ''}{attr.contribution.toFixed(2)})
+                            </Badge>
+                          ))}
+                        </div>
                       </div>
                     )}
 

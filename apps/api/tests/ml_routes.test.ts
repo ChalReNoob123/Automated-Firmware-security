@@ -4,6 +4,9 @@ import { app } from '../src/app.js';
 import { signAccess } from '../src/auth.js';
 import { createOrg } from '../src/store.js';
 
+import { emitMlAlertFromReport, getOrgMlAlerts } from '../src/services/mlAlertService.js';
+import { predictFirmwareVulnerability } from '@sentinelforge/workers';
+
 function authHeader(role: 'Owner' | 'Admin' | 'Analyst' | 'Viewer' | 'Auditor', orgId: string): string {
   const { token } = signAccess({
     id: `ml-test-${role.toLowerCase()}`,
@@ -14,6 +17,25 @@ function authHeader(role: 'Owner' | 'Admin' | 'Analyst' | 'Viewer' | 'Auditor', 
 }
 
 describe('/v1/ml/* Real-Time ML Vulnerability Detection Routes', () => {
+  it('streams pipeline-emitted ML alerts into org-scoped alert feed', async () => {
+    const orgP = await createOrg('ml-pipeline-wire-org');
+    const analystP = authHeader('Analyst', orgP.id);
+    const report = predictFirmwareVulnerability({
+      text: 'strcpy(dst, req); sprintf(cmd, "%s", user); system(cmd);',
+    });
+    const emitted = emitMlAlertFromReport({
+      orgId: orgP.id,
+      sourceLabel: 'upload:router-v3.2',
+      firmwareId: 'fw-pipe-01',
+      report,
+    });
+    expect(getOrgMlAlerts(orgP.id, 10)[0]?.id).toBe(emitted.id);
+
+    const res = await request(app).get('/v1/ml/alerts').set('Authorization', analystP);
+    expect(res.status).toBe(200);
+    expect(res.body.alerts.some((a: { sourceLabel: string }) => a.sourceLabel === 'upload:router-v3.2')).toBe(true);
+  });
+
   it('serves public model card and protects predict/alerts with auth + scan:run RBAC', async () => {
     const info = await request(app).get('/v1/ml/model-info');
     expect(info.status).toBe(200);

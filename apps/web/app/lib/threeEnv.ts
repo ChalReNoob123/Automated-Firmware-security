@@ -54,22 +54,43 @@ export function attachContextLossRecovery(
 /**
  * Lightweight PMREM RoomEnvironment rig + WebGL context-loss recovery for R3F scenes.
  */
+const pmremCache = new WeakMap<THREE.WebGLRenderer, THREE.WebGLRenderTarget>();
+
+function getCachedRoomEnv(gl: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
+  const existing = pmremCache.get(gl);
+  if (existing) return existing;
+  const pmrem = new THREE.PMREMGenerator(gl);
+  const room = new RoomEnvironment();
+  const target = pmrem.fromScene(room, 0.04);
+  room.dispose?.();
+  pmrem.dispose();
+  pmremCache.set(gl, target);
+  return target;
+}
+
 export function RoomEnvRig({ intensity = 0.62 }: { intensity?: number }) {
   const scene = useThree((s) => s.scene);
   const gl = useThree((s) => s.gl);
 
   useEffect(() => {
-    const pmrem = new THREE.PMREMGenerator(gl);
-    const room = new RoomEnvironment();
-    const target = pmrem.fromScene(room, 0.04);
+    const target = getCachedRoomEnv(gl);
     scene.environment = target.texture;
     scene.environmentIntensity = intensity;
     const detachLoss = attachContextLossRecovery(
       gl,
       () => {
+        const lost = pmremCache.get(gl);
+        if (lost) {
+          lost.texture.dispose();
+          lost.dispose();
+          pmremCache.delete(gl);
+        }
         reportWebGLContextLoss();
       },
       () => {
+        const rebuilt = getCachedRoomEnv(gl);
+        scene.environment = rebuilt.texture;
+        scene.environmentIntensity = intensity;
         reportWebGLContextRestore();
       },
     );
@@ -77,10 +98,6 @@ export function RoomEnvRig({ intensity = 0.62 }: { intensity?: number }) {
     return () => {
       detachLoss();
       scene.environment = null;
-      target.texture.dispose();
-      target.dispose();
-      room.dispose?.();
-      pmrem.dispose();
     };
   }, [scene, gl, intensity]);
 

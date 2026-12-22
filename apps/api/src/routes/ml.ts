@@ -1,5 +1,4 @@
 import { Router, type Request } from 'express';
-import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   analyzeEntropy,
@@ -8,44 +7,18 @@ import {
   inspectElfHardening,
   parseElf,
   predictFirmwareVulnerability,
-  type MlVulnerabilityReport,
 } from '@sentinelforge/workers';
 import { requireAuth, requirePerm } from '../middleware/rbac.js';
 import { getFirmware, listFindings } from '../store.js';
+import {
+  emitMlAlertFromReport,
+  getMlRuntimeStats,
+  getOrgMlAlerts,
+  onOrgMlAlert,
+  type MlAlertRecord,
+} from '../services/mlAlertService.js';
 
-export type MlAlertRecord = {
-  id: string;
-  orgId: string;
-  sourceLabel: string;
-  firmwareId: string | null;
-  riskScore: number;
-  riskTier: MlVulnerabilityReport['riskTier'];
-  probability: number;
-  confidence: number;
-  topCategories: string[];
-  latencyMs: number;
-  createdAt: string;
-};
-
-const MAX_ALERTS = 150;
-const alertsRing: MlAlertRecord[] = [];
-const alertListeners = new Set<(alert: MlAlertRecord) => void>();
-let totalInferences = 0;
-let cumulativeLatencyMs = 0;
-
-function recordMlAlert(alert: MlAlertRecord) {
-  alertsRing.unshift(alert);
-  if (alertsRing.length > MAX_ALERTS) alertsRing.length = MAX_ALERTS;
-  totalInferences += 1;
-  cumulativeLatencyMs += alert.latencyMs;
-  for (const fn of alertListeners) {
-    try {
-      fn(alert);
-    } catch {
-      /* never let closed listener disrupt prediction */
-    }
-  }
-}
+export type { MlAlertRecord };
 
 type Authed = { user: { sub: string; org: string; role: string } };
 const userOf = (req: Request) => (req as unknown as Authed).user;
@@ -63,12 +36,7 @@ router.get('/model-info', (_req, res) => {
   const card = getMlModelCard();
   res.json({
     ...card,
-    runtime: {
-      totalInferences,
-      avgLatencyMs: totalInferences > 0 ? Math.round((cumulativeLatencyMs / totalInferences) * 100) / 100 : 0,
-      bufferedAlerts: alertsRing.length,
-      executionMode: 'pure-typescript-in-process',
-    },
+    runtime: getMlRuntimeStats(),
   });
 });
 
@@ -106,21 +74,12 @@ router.post('/predict', requireAuth, requirePerm('scan:run'), async (req, res) =
   }
 
   const report = predictFirmwareVulnerability({ text, binary, hardening, entropy });
-  const flaggedCats = report.categories.filter((c) => c.flagged).map((c) => c.category);
-  const alert: MlAlertRecord = {
-    id: `mla_${randomUUID().slice(0, 10)}`,
+  const alert = emitMlAlertFromReport({
     orgId: u.org,
     sourceLabel,
     firmwareId,
-    riskScore: report.riskScore,
-    riskTier: report.riskTier,
-    probability: report.probability,
-    confidence: report.confidence,
-    topCategories: flaggedCats.length > 0 ? flaggedCats.slice(0, 3) : [report.categories[0]?.category ?? 'general'],
-    latencyMs: report.latencyMs,
-    createdAt: new Date().toISOString(),
-  };
-  recordMlAlert(alert);
+    report,
+  });
 
   res.json({ alert, report });
 });
@@ -128,8 +87,8 @@ router.post('/predict', requireAuth, requirePerm('scan:run'), async (req, res) =
 // GET /v1/ml/alerts — org-scoped real-time alert history & severity/category aggregates
 router.get('/alerts', requireAuth, async (req, res) => {
   const u = userOf(req);
-  const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 50) || 50));
-  const orgAlerts = alertsRing.filter((a) => a.orgId === u.org).slice(0, limit);
+  const limit = Number(req.query.limit ?? 50) || 50;
+  const orgAlerts = getOrgMlAlerts(u.org, limit);
 
   const byTier = { critical: 0, high: 0, medium: 0, low: 0 };
   const byCategory: Record<string, number> = {};
@@ -196,11 +155,9 @@ router.get('/alerts/live', requireAuth, (req, res) => {
 
   send(`event: ready\ndata: ${JSON.stringify({ ok: true, modelId: getMlModelCard().modelId })}\n\n`);
 
-  const listener = (alert: MlAlertRecord) => {
-    if (alert.orgId !== u.org) return;
+  const detach = onOrgMlAlert(u.org, (alert) => {
     send(`event: alert\ndata: ${JSON.stringify(alert)}\n\n`);
-  };
-  alertListeners.add(listener);
+  });
 
   const keepAlive = setInterval(() => {
     send(': keepalive\n\n');
@@ -209,7 +166,7 @@ router.get('/alerts/live', requireAuth, (req, res) => {
   req.on('close', () => {
     closed = true;
     clearInterval(keepAlive);
-    alertListeners.delete(listener);
+    detach();
   });
 });
 

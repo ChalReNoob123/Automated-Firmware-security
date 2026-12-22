@@ -10,12 +10,14 @@ import {
   runPipeline,
   type CryptoAuditReport,
   type KernelAuditReport,
+  type MlVulnerabilityReport,
   type ProcessMetadata,
   type RunMetrics,
   type SymbolicAnalysisResult,
   type ZeroDayHeuristicReport,
 } from '@sentinelforge/workers';
 import { calibrateFirmwareThreatSummary, type ExecutiveThreatSummary } from '../services/threatCorrelation.js';
+import { emitMlAlertFromReport } from '../services/mlAlertService.js';
 
 const router = Router();
 
@@ -65,6 +67,7 @@ type QueuedRun = {
     crypto?: CryptoAuditReport;
     kernel?: KernelAuditReport;
     zeroDayHeuristics?: ZeroDayHeuristicReport;
+    mlReport?: MlVulnerabilityReport;
     processTrace?: ProcessMetadata[];
     executiveSummary?: ExecutiveThreatSummary;
     sha256?: string;
@@ -150,11 +153,20 @@ async function executeQueuedDemo(org: string, run: QueuedRun) {
         ...(state.artifacts.kernel ? { kernel: state.artifacts.kernel } : {}),
         ...(state.artifacts.zeroDayHeuristics ? { zeroDayHeuristics: state.artifacts.zeroDayHeuristics } : {}),
         ...(state.artifacts.zeroDayAssessment ? { zeroDayAssessment: state.artifacts.zeroDayAssessment } : {}),
+        ...(state.artifacts.mlReport ? { mlReport: state.artifacts.mlReport } : {}),
         ...(state.artifacts.processTrace ? { processTrace: state.artifacts.processTrace } : {}),
         sha256: state.firmware.sha256,
       },
     };
     await putRun(org, run.runId, done);
+    if (state.artifacts.mlReport) {
+      emitMlAlertFromReport({
+        orgId: org,
+        sourceLabel: `demo:${run.firmwareId || run.version}`,
+        firmwareId: run.firmwareId,
+        report: state.artifacts.mlReport,
+      });
+    }
     rememberMetric(org, run.runId, state.metrics);
   } catch (e) {
     await putRun(org, run.runId, { ...run, status: 'failed', finishedAt: new Date().toISOString(), profile: 'demo', error: String(e).slice(0, 200) }).catch(() => {});
@@ -263,6 +275,7 @@ async function executeQueuedUpload(org: string, run: QueuedRun, data: Uint8Array
             }
           : {}),
         ...(state.artifacts.processTrace ? { processTrace: state.artifacts.processTrace } : {}),
+        ...(state.artifacts.mlReport ? { mlReport: state.artifacts.mlReport } : {}),
         executiveSummary: calibrateFirmwareThreatSummary({
           consensus: state.consensus,
           symbolic: state.artifacts.symbolic,
@@ -273,6 +286,14 @@ async function executeQueuedUpload(org: string, run: QueuedRun, data: Uint8Array
       },
     };
     await putRun(org, run.runId, done);
+    if (state.artifacts.mlReport) {
+      emitMlAlertFromReport({
+        orgId: org,
+        sourceLabel: `upload:${run.version || run.firmwareId.slice(0, 8)}`,
+        firmwareId: run.firmwareId,
+        report: state.artifacts.mlReport,
+      });
+    }
     rememberMetric(org, run.runId, state.metrics);
   } catch (e) {
     await putRun(org, run.runId, { ...run, status: 'failed', finishedAt: new Date().toISOString(), source: 'upload', error: String(e).slice(0, 200) }).catch(() => {});

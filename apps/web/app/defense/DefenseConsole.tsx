@@ -628,11 +628,14 @@ export default function DefenseConsole() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <Card style={{ marginTop: 0 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
-                    <div>
-                      <h3 style={{ margin: 0, fontSize: 13, letterSpacing: 1.6, color: '#a855f7' }}>ADVANCED ENCRYPTION KEY VAULT</h3>
-                      <p style={{ margin: '3px 0 0', fontSize: 12, color: '#94a3b8' }}>
-                        Active Key: <code>{are?.activeKeyId ?? '—'}</code> · Ed25519 fp: <code>{are?.signingKeyFingerprint ?? '—'}</code> · X25519 fp: <code>{are?.x25519KeyFingerprint ?? '—'}</code>
-                      </p>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <BlenderUiElement id="lock-vault" size={56} />
+                      <div>
+                        <h3 style={{ margin: 0, fontSize: 13, letterSpacing: 1.6, color: '#a855f7' }}>ADVANCED ENCRYPTION KEY VAULT</h3>
+                        <p style={{ margin: '3px 0 0', fontSize: 12, color: '#94a3b8' }}>
+                          Active Key: <code>{are?.activeKeyId ?? '—'}</code> · Ed25519 fp: <code>{are?.signingKeyFingerprint ?? '—'}</code> · X25519 fp: <code>{are?.x25519KeyFingerprint ?? '—'}</code>
+                        </p>
+                      </div>
                     </div>
                     <button type="button" className="sf-btn sf-btn-accent" onClick={() => void rotateKey()}>Rotate Master Key</button>
                   </div>

@@ -5,7 +5,8 @@ Usage:
   blender --background --python scripts/blender/build_ui_elements.py -- --out apps/web/public/models
 
 Exports:
-  ui-shield-beacon.glb, ui-radar-gyro.glb, ui-status-orb.glb
+  ui-shield-beacon.glb, ui-radar-gyro.glb, ui-status-orb.glb,
+  ui-neural-core.glb, ui-lock-vault.glb, ui-packet-pulse.glb
 """
 
 from __future__ import annotations
@@ -102,6 +103,33 @@ def build_all(out_dir: Path) -> None:
     core.data.materials.append(emerald)
     spin(core, 2, 1.0)
     export_glb(out_dir / "ui-status-orb.glb")
+
+    # 4. Neural Core (ML & Copilot)
+    reset_scene()
+    violet = pbr("UI_Neural", (0.68, 0.35, 0.98, 1.0), 0.65, 0.14, (0.56, 0.24, 0.88), 3.2)
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=0.48)
+    nc = bpy.context.active_object
+    nc.data.materials.append(violet)
+    spin(nc, 2, 1.0)
+    export_glb(out_dir / "ui-neural-core.glb")
+
+    # 5. Lock Vault (Anti-RE & Key Vault)
+    reset_scene()
+    gold = pbr("UI_Gold", (0.95, 0.74, 0.22, 1.0), 0.98, 0.12)
+    bpy.ops.mesh.primitive_cube_add(size=0.76)
+    lv = bpy.context.active_object
+    lv.data.materials.append(gold)
+    spin(lv, 2, 1.0)
+    export_glb(out_dir / "ui-lock-vault.glb")
+
+    # 6. Packet Pulse (SIEM & Attack Sim)
+    reset_scene()
+    rose = pbr("UI_Rose", (0.96, 0.25, 0.37, 1.0), 0.55, 0.14, (0.9, 0.18, 0.28), 3.4)
+    bpy.ops.mesh.primitive_torus_add(major_radius=1.08, minor_radius=0.032, major_segments=48, minor_segments=12)
+    pp = bpy.context.active_object
+    pp.data.materials.append(rose)
+    spin(pp, 1, 1.0)
+    export_glb(out_dir / "ui-packet-pulse.glb")
 
 
 if __name__ == "__main__":

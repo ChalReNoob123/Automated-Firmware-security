@@ -4,8 +4,8 @@ This directory provides:
 
 1. **Authoritative Blender 4.x Python (`bpy`) scripts** — open, inspect, sculpt, or re-bake any hardware twin or custom animated UI element with Principled BSDF materials directly inside Blender:
    - `build_hardware_twins.py` — Generates all 6 PBR hardware twin assemblies (`gateway-pcb`, `silicon-die`, `sdr-rf`, `ecu-glitch`, `tpm-enclave`, `fido-uefi`) with beveled chamfers, metallic/roughness materials, emissive rails, and looping keyframe animations.
-   - `build_ui_elements.py` — Generates 3 custom animated 3D UI elements (`ui-shield-beacon`, `ui-radar-gyro`, `ui-status-orb`).
-2. **Headless binary glTF 2.0 (`.glb`) compiler (`generate_glb_assets.py`)** — Uses pure Python + `numpy` to compile spec-compliant PBR binary `.glb` assets directly into `apps/web/public/models/` on machines without Blender installed.
+   - `build_ui_elements.py` — Generates all 6 custom animated 3D UI elements (`ui-shield-beacon`, `ui-radar-gyro`, `ui-status-orb`, `ui-neural-core`, `ui-lock-vault`, `ui-packet-pulse`).
+2. **Headless binary glTF 2.0 (`.glb`) compiler (`generate_glb_assets.py`)** — Uses pure Python + `numpy` + `Pillow` to compile spec-compliant PBR binary `.glb` assets with embedded 256x256 procedural PNG textures (`TEXCOORD_0`), chamfered bevels, and `KHR_materials_clearcoat` directly into `apps/web/public/models/` on machines without Blender installed.
 
 ## Re-Baking Directly in Blender 4.x
 
@@ -16,7 +16,7 @@ winget install -e --id BlenderFoundation.Blender
 # Build & export all 6 hardware twins (.glb)
 blender --background --python scripts/blender/build_hardware_twins.py -- --out apps/web/public/models
 
-# Build & export all 3 custom animated 3D UI elements (.glb)
+# Build & export all 6 custom animated 3D UI elements (.glb)
 blender --background --python scripts/blender/build_ui_elements.py -- --out apps/web/public/models
 ```
 
