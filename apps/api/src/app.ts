@@ -19,6 +19,9 @@ import firmwareRoutes from './routes/firmware.js';
 import qualityRoutes from './routes/quality.js';
 import securityOpsRoutes from './routes/securityOps.js';
 import infraOpsRoutes from './routes/infraOps.js';
+import mlRoutes from './routes/ml.js';
+import defenseRoutes from './routes/defense.js';
+import { endpointMonitorMiddleware } from './middleware/endpointMonitor.js';
 import { loadBalancerMiddleware } from './services/loadBalancer.js';
 import { setSelfScannerApp } from './services/selfScanner.js';
 import { recordRequestSample } from './services/watchdog.js';
@@ -159,6 +162,8 @@ app.use('/v1/radar', analysisLimiter);
 app.use('/v1/capabilities', analysisLimiter);
 app.use('/v1/ops', analysisLimiter);
 app.use('/v1/quality', analysisLimiter);
+app.use('/v1/ml', analysisLimiter);
+app.use('/v1/defense', analysisLimiter);
 // System probe (native USB enumeration) spawns a child process per cache miss —
 // stricter than reads, looser than the UI's 12s poll needs (30/min ≈ 5 tabs).
 const systemLimiter = rl(60 * 1000, isProd ? 20 : 60, 'System probe rate limited — slow down.');
@@ -203,8 +208,9 @@ app.get('/ready', async (_req, res) => {
   }
 });
 
-// Application-level load balancer across /v1/* routes (sets x-lb-* headers, tracks active connections)
+// Application-level load balancer + real-time API endpoint security monitor across /v1/*
 app.use('/v1', loadBalancerMiddleware);
+app.use('/v1', endpointMonitorMiddleware);
 
 // Module 1: Auth/RBAC + attestation gate (public discovery route registered BEFORE routers)
 app.get('/v1/modules', (_req, res) =>
@@ -241,6 +247,8 @@ app.use('/v1/firmware', firmwareRoutes);
 app.use('/v1/quality', qualityRoutes);
 app.use('/v1/ops', securityOpsRoutes);
 app.use('/v1/ops', infraOpsRoutes);
+app.use('/v1/ml', mlRoutes);
+app.use('/v1/defense', defenseRoutes);
 
 // Example gated pipeline entry — every future analysis route uses requireAttestation.
 // NOTE: requireAuth must run first — requireAttestation scopes the lookup to req.user.org.

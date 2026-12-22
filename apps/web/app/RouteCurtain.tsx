@@ -16,7 +16,7 @@ const SETTLE_MS = 16;
 const REVEAL_MS = 220;
 const SAFETY_MS = 900; // guarantees the curtain never blocks/stalls a transition
 
-const ROUTE_ORDER = ['/', '/dashboard', '/intake', '/telemetry', '/devices', '/lab', '/emulator', '/attacks', '/audit', '/radar', '/reports', '/copilot', '/account'];
+const ROUTE_ORDER = ['/', '/dashboard', '/intake', '/telemetry', '/devices', '/lab', '/emulator', '/attacks', '/audit', '/radar', '/reports', '/ml', '/defense', '/copilot', '/account'];
 
 function normalizePath(href: string): string {
   const base = href.split(/[?#]/)[0] || '/';

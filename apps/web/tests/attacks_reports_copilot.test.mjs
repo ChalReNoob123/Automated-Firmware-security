@@ -240,8 +240,8 @@ test('Reports renders local simulation findings & exports even when signed out, 
   assert.ok(!/signedIn === false \? \(\s*<div[^>]*>\s*<p[^>]*>Sign in to export/.test(src));
 });
 
-test('CopilotPanel covers all 13 HELP_GUIDES and Automated Vulnerability, Bug & Zero-Day Risk Scan', () => {
-  assert.equal(HELP_GUIDES.length, 13);
+test('CopilotPanel covers all 15 HELP_GUIDES and Automated Vulnerability, Bug & Zero-Day Risk Scan', () => {
+  assert.equal(HELP_GUIDES.length, 15);
   const src = readAppFile('CopilotPanel.tsx');
   assert.ok(src.includes("from './lib/helpGuides'"));
   assert.ok(src.includes('HELP_GUIDES'));

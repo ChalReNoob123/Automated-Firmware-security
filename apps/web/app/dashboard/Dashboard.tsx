@@ -9,6 +9,7 @@ import { apiFetch, getAccess, API_URL } from '../lib/auth';
 import { fetchDynamicPostureAdvisor, type DynamicAdvisorSnapshot } from '../lib/dynamicWorkspaceAdvisor';
 import { priority } from '../lib/scoring';
 import { sfxBlip, sfxPing } from '../audio/sfx';
+import BlenderUiElement from '../components/BlenderUiElement';
 import Interactive3DModelStage from '../components/Interactive3DModelStage';
 import MultiPageWorkspace from '../components/MultiPageWorkspace';
 import FirmwareIntake from '../FirmwareIntake';
@@ -534,6 +535,41 @@ export default function Dashboard() {
                       </div>
                     </div>
                   )}
+                  <div
+                    className="sf-glass"
+                    onPointerMove={glassGlow}
+                    style={{
+                      borderRadius: 16,
+                      padding: '14px 18px',
+                      border: '1px solid rgba(168,85,247,0.28)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 14,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+                      <BlenderUiElement id="shield-beacon" size={64} />
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <Badge tone="violet">ML REAL-TIME</Badge>
+                          <strong style={{ fontSize: 13.5, color: '#f8fafc' }}>Ensemble Vulnerability Detection &amp; 3D UI Studio</strong>
+                        </div>
+                        <p style={{ margin: '4px 0 0', fontSize: 12, color: '#94a3b8', maxWidth: 620 }}>
+                          Sub-millisecond Logistic Regression + MLP scoring (CV ROC-AUC 0.9946), live SSE alert stream, confusion matrix provenance, and cached glTF 2.0 <code>.glb</code> hardware twins.
+                        </p>
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <a href="/ml" className="sf-btn sf-btn-accent" style={{ fontSize: 12, padding: '6px 12px' }}>
+                        Open ML Dashboard →
+                      </a>
+                      <a href="/ml?view=ui-gallery" className="sf-btn" style={{ fontSize: 12, padding: '6px 12px' }}>
+                        3D UI Gallery
+                      </a>
+                    </div>
+                  </div>
                 </div>
               ),
             },

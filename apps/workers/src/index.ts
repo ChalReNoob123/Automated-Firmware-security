@@ -61,6 +61,15 @@ export {
   type SuppressedSignal,
   type ZeroDayAssessmentReport,
 } from './stages/zeroDayAssessment.js';
+export {
+  extractMlFeatures,
+  predictFirmwareVulnerability,
+  getMlModelCard,
+  type MlCategoryScore,
+  type MlFeatureAttribution,
+  type MlVulnerabilityReport,
+  type MlScanInput,
+} from './stages/mlVulnDetector.js';
 export { auditFirmwareCrypto, type CryptoSeverity, type CryptoFinding, type CryptoAuditReport } from './stages/cryptoAudit.js';
 export { auditKernelAndServices, type KernelFinding, type KernelAuditReport } from './stages/kernelAudit.js';
 export { parseCallGraph, traceTaint, callersOf, inferCallGraphFromStrings, TAINT_SOURCES, TAINT_SINKS, SANITIZERS, type TaintPath, type CallGraph } from './stages/taint.js';

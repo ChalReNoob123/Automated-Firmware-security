@@ -12,6 +12,7 @@ import { analyzeBinaryIntelligence, type BinaryIntelProfile } from './stages/bin
 import { verifySymbolicConstraints, type SymbolicAnalysisResult } from './stages/symbolic.js';
 import { analyzeZeroDayHeuristics, type ProcessMetadata, type ZeroDayHeuristicReport } from './stages/zeroDayHeuristic.js';
 import { assessZeroDayEvidence, type ZeroDayAssessmentReport } from './stages/zeroDayAssessment.js';
+import { predictFirmwareVulnerability, type MlVulnerabilityReport } from './stages/mlVulnDetector.js';
 import { auditFirmwareCrypto, type CryptoAuditReport } from './stages/cryptoAudit.js';
 import { auditKernelAndServices, type KernelAuditReport } from './stages/kernelAudit.js';
 import { verifyRootOfTrust, type RoTEvidence, type RoTReport } from './stages/rootOfTrust.js';
@@ -77,6 +78,7 @@ export type RunState = {
     kernel?: KernelAuditReport;
     zeroDayHeuristics?: ZeroDayHeuristicReport;
     zeroDayAssessment?: ZeroDayAssessmentReport;
+    mlReport?: MlVulnerabilityReport;
     processTrace?: ProcessMetadata[];
     binary?: {
       elf?: ElfInfo | { valid: false; reason: string };
@@ -402,6 +404,17 @@ export async function runPipeline(
       crypto: state.artifacts.crypto,
       kernel: state.artifacts.kernel,
     });
+    const sanitizedTaintRatio =
+      state.taintPaths.length > 0
+        ? state.taintPaths.filter((p) => p.sanitized).length / state.taintPaths.length
+        : undefined;
+    state.artifacts.mlReport = predictFirmwareVulnerability({
+      text: intelText,
+      binary: raw,
+      hardening: state.artifacts.binary?.hardening ?? null,
+      entropy: state.artifacts.binary?.entropy ?? null,
+      sanitizedTaintRatio,
+    });
 
     const trace: ProcessMetadata[] = [
       {
@@ -431,6 +444,7 @@ export async function runPipeline(
     if (state.artifacts.symbolic?.process) trace.push(state.artifacts.symbolic.process);
     if (state.artifacts.zeroDayHeuristics?.process) trace.push(state.artifacts.zeroDayHeuristics.process);
     if (state.artifacts.zeroDayAssessment?.process) trace.push(state.artifacts.zeroDayAssessment.process);
+    if (state.artifacts.mlReport?.process) trace.push(state.artifacts.mlReport.process);
     state.artifacts.processTrace = trace;
 
     // hand-off (Module 7+ owns graph/report — pipeline just sequences them per spec §5)

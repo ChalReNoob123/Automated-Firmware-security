@@ -266,7 +266,7 @@ test('crash boundaries, zero-alloc fluid baking, and clean 2D backdrops are acti
   assert.match(copilotSrc, /zero-day-deep-hunt/);
 
   const twin3d = readFileSync(join(appRoot, 'components', 'HardwareTwin3DCanvas.tsx'), 'utf8');
-  assert.match(twin3d, /\{!hybridOverlay && renderedModel\}/);
+  assert.match(twin3d, /\{!hybridOverlay && !glbReady && renderedModel\}/);
   const libAuth = readFileSync(join(appRoot, 'lib', 'auth.ts'), 'utf8');
   assert.match(libAuth, /\/api\/proxy/);
 });

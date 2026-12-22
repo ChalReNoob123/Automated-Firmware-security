@@ -20,6 +20,8 @@ type NavIconId =
   | 'audit'
   | 'radar'
   | 'reports'
+  | 'ml'
+  | 'defense'
   | 'copilot'
   | 'account';
 
@@ -59,6 +61,8 @@ export const GROUPS: NavGroup[] = [
   {
     section: 'Intelligence',
     items: [
+      { label: 'ML Detector', href: '/ml', icon: 'ml' },
+      { label: 'Defense Grid', href: '/defense', icon: 'defense' },
       { label: 'Copilot', href: '/copilot', icon: 'copilot' },
       { label: 'Account', href: '/account', icon: 'account' },
     ],
@@ -171,6 +175,20 @@ const NavIcon = memo(function NavIcon({ id }: { id: NavIconId }) {
           <polyline points="14 2 14 8 20 8" />
           <line x1="8" y1="13" x2="16" y2="13" />
           <line x1="8" y1="17" x2="13" y2="17" />
+        </svg>
+      );
+    case 'ml':
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="12" r="3" />
+          <path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8" />
+        </svg>
+      );
+    case 'defense':
+      return (
+        <svg {...common}>
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          <circle cx="12" cy="11" r="2.5" />
         </svg>
       );
     case 'copilot':

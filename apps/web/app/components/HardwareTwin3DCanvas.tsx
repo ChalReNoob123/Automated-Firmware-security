@@ -1,8 +1,9 @@
 'use client';
-import { memo, useEffect, useMemo, useRef } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useQuality } from '../quality';
+import { cloneGltfScene, loadCachedGltf } from '../lib/gltfCache';
 import RenderBoundary from './RenderBoundary';
 import { RoomEnvRig } from '../lib/threeEnv';
 
@@ -465,6 +466,59 @@ function FidoUefiModel({ exploded, reduced }: { exploded: boolean; reduced: bool
   );
 }
 
+// Loads Blender/glTF 2.0 PBR hardware twin (.glb) with cached geometry/materials
+// and plays its embedded AutoTour animation clip inside the shared R3F loop.
+function GlbHardwareModel({
+  modelId,
+  reduced,
+  onStatus,
+}: {
+  modelId: HardwareModelId;
+  reduced: boolean;
+  onStatus: (loaded: boolean) => void;
+}) {
+  const holderRef = useRef<THREE.Group>(null);
+  const mixerRef = useRef<THREE.AnimationMixer | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    onStatus(false);
+    const url = `/models/${modelId}.glb`;
+    loadCachedGltf(url)
+      .then((gltf) => {
+        if (!live || !holderRef.current) return;
+        const holder = holderRef.current;
+        while (holder.children.length > 0) holder.remove(holder.children[0]);
+        const clone = cloneGltfScene(gltf);
+        holder.add(clone);
+        if (gltf.animations.length > 0) {
+          const mixer = new THREE.AnimationMixer(clone);
+          mixer.clipAction(gltf.animations[0]).play();
+          mixerRef.current = mixer;
+        } else {
+          mixerRef.current = null;
+        }
+        onStatus(true);
+      })
+      .catch(() => {
+        if (live) onStatus(false);
+      });
+    return () => {
+      live = false;
+      mixerRef.current?.stopAllAction();
+      mixerRef.current = null;
+    };
+  }, [modelId, onStatus]);
+
+  useFrame((_, delta) => {
+    if (!reduced && mixerRef.current) {
+      mixerRef.current.update(Math.min(0.05, delta));
+    }
+  });
+
+  return <group ref={holderRef} scale={0.96} />;
+}
+
 // Rig controlling 4K camera dolly-whip transition + autonomous 60fps orbital sway
 function HardwareStageRig({
   modelId,
@@ -480,6 +534,15 @@ function HardwareStageRig({
   const prevPulseRef = useRef(transitionPulse);
   const ringBurstRef = useRef<THREE.Mesh>(null);
   const camera = useThree((s) => s.camera as THREE.PerspectiveCamera);
+  const [glbReady, setGlbReady] = useState(false);
+
+  const handleGlbStatus = useCallback((loaded: boolean) => {
+    setGlbReady(loaded);
+  }, []);
+
+  useEffect(() => {
+    setGlbReady(false);
+  }, [modelId]);
 
   useEffect(() => {
     if (transitionPulse !== prevPulseRef.current) {
@@ -546,7 +609,8 @@ function HardwareStageRig({
   return (
     <>
       <group ref={rootRef}>
-        {!hybridOverlay && renderedModel}
+        {!hybridOverlay && <GlbHardwareModel modelId={modelId} reduced={reduced} onStatus={handleGlbStatus} />}
+        {!hybridOverlay && !glbReady && renderedModel}
         <HoloPedestal exploded={exploded} reduced={reduced} />
       </group>
       {/* 4K Optical Transition Shockwave Ring */}
@@ -570,6 +634,11 @@ function HardwareTwin3DCanvasInner(props: CanvasProps) {
           antialias: true,
           alpha: !!props.hybridOverlay,
           powerPreference: 'high-performance',
+          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMappingExposure: 1.12,
+        }}
+        onCreated={({ gl }) => {
+          gl.outputColorSpace = THREE.SRGBColorSpace;
         }}
         style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
       >

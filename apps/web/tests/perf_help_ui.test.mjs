@@ -22,13 +22,15 @@ const EXPECTED_ROUTES = [
   '/audit',
   '/radar',
   '/reports',
+  '/ml',
+  '/defense',
   '/copilot',
   '/account',
 ];
 
-test('helpGuides covers all 13 routes with complete SectionHelpEntry fields and path matching', async () => {
+test('helpGuides covers all 15 routes with complete SectionHelpEntry fields and path matching', async () => {
   const { HELP_GUIDES, getHelpGuideForPath } = await import('../app/lib/helpGuides.ts');
-  assert.equal(HELP_GUIDES.length, 13);
+  assert.equal(HELP_GUIDES.length, 15);
   const paths = HELP_GUIDES.map((g) => g.path);
   assert.deepEqual(paths, EXPECTED_ROUTES);
 
@@ -92,7 +94,7 @@ test('PerfHud & HelpDrawer meet WCAG 2.2 AA dialog, focus management, and cache 
   }
 });
 
-test('Nav, MenuOverlay & RouteCurtain align across all 13 routes and gate /v1/ops/* polling strictly on signedIn + visible', () => {
+test('Nav, MenuOverlay & RouteCurtain align across all 15 routes and gate /v1/ops/* polling strictly on signedIn + visible', () => {
   const nav = readAppFile('Nav.tsx');
   const curtain = readAppFile('RouteCurtain.tsx');
 

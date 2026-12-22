@@ -164,6 +164,34 @@ export const HELP_GUIDES: SectionHelpEntry[] = [
     outputsAndNextStep: 'Auditable compliance artifacts (Markdown, JSON, VEX 1.5, PDF).',
   },
   {
+    path: '/ml',
+    title: 'ML Vulnerability Detector & 3D Studio',
+    badge: 'ML+3D',
+    purpose:
+      'Real-time in-process TypeScript Logistic Regression + MLP ensemble detector scoring firmware strings and ELF binaries across 24 features, streaming org-scoped alerts via SSE, and showcasing Blender-authored glTF 2.0 3D UI elements.',
+    efficientWorkflow: [
+      'Monitor org-scoped live SSE alerts, severity breakdown, and risk trend in Live Alert Monitor.',
+      'Paste firmware code/strings or select an uploaded binary in Real-Time Scanner to view signed attributions.',
+      'Audit 5-fold CV metrics in Model Card & Metrics and inspect all 9 cached .glb assets in 3D UI & Twins Gallery.',
+    ],
+    keyInputs: 'Firmware C/Python/config strings, optional firmwareId, and authenticated session for SSE alerts.',
+    outputsAndNextStep: 'Calibrated risk score, CWE category probabilities, attributions & live alert records.',
+  },
+  {
+    path: '/defense',
+    title: 'Defense Grid: Blockchain, AI Isolation & Anti-RE',
+    badge: 'D1–D5',
+    purpose:
+      'Decentralized 5-validator Ed25519 quorum ledger with smart-contract RBAC, AI-driven automatic node isolation & incident reports, live /v1/* endpoint monitoring, HKDF/AES-256-GCM anti-RE vault, and stateless endless puzzle tarpit.',
+    efficientWorkflow: [
+      'Inspect quorum health, validator signatures, and smart-contract policy checks in Blockchain & Contracts.',
+      'Simulate or monitor AI-driven compromised-node isolations and export INC-* Markdown reports.',
+      'Protect proprietary JS/binary artifacts in Anti-RE & Key Vault and test the endless loop in Puzzle Tarpit Lab.',
+    ],
+    keyInputs: 'Smart-contract policy rules, JS/binary source modules, and tarpit difficulty settings.',
+    outputsAndNextStep: 'Merkle-verified ledger blocks, isolated node recovery & tamper-sealed envelopes.',
+  },
+  {
     path: '/copilot',
     title: 'Autonomous Security Copilot',
     badge: 'AI',

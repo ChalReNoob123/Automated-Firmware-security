@@ -20,6 +20,8 @@ const LINKS: [string, string, string][] = [
   ['Endpoint Audit', '/audit', 'IoT port exposure, TLS cipher hygiene, and flow anomalies'],
   ['CVE Radar', '/radar', 'NVD 2.0 matching, online CVE lookup, and Ed25519 patch diffing'],
   ['Reports', '/reports', 'Assurance dossiers, CycloneDX VEX 1.5, and A4 PDF export'],
+  ['ML Detector', '/ml', 'Real-time ML vulnerability detection, SSE alerts, and 3D glTF UI gallery'],
+  ['Defense Grid', '/defense', 'Blockchain quorum ledger, AI node isolation, anti-RE vault, and puzzle tarpit'],
   ['Copilot', '/copilot', 'Playbook automation and interactive module runbooks'],
   ['Account', '/account', 'Operator credentials, MFA enrollment, and role management'],
 ];
