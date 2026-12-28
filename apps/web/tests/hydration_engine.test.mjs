@@ -1,0 +1,90 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  buildTerminalReceipt,
+  evaluateTerminalProvenanceSync,
+} from '../app/lib/terminalVerifier.ts';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const appDir = path.resolve(__dirname, '../app');
+
+test('3D hybrid stage hides boxy GLB overlay on studio photographs and darkens PBR materials', () => {
+  const twinSrc = fs.readFileSync(path.join(appDir, 'components', 'HardwareTwin3DCanvas.tsx'), 'utf8');
+  assert.match(twinSrc, /!hybridOverlay && \(\s*<GlbHardwareModel/);
+  assert.match(twinSrc, /\{!hybridOverlay && !glbReady && renderedModel\}/);
+
+  const genSrc = fs.readFileSync(path.resolve(__dirname, '../../../scripts/blender/generate_glb_assets.py'), 'utf8');
+  // Must not leave chalky near-white baseColorFactor on dark anodized hardware housings
+  assert.doesNotMatch(genSrc, /ECU_Housing", \(0\.90/);
+  assert.doesNotMatch(genSrc, /RF_Chassis", \(0\.90/);
+  assert.doesNotMatch(genSrc, /PCB_SolderMask", \(0\.95/);
+});
+
+test('Multi-page hydration engine, 3D transparent glass CSS, and scrolling particles are wired app-wide', () => {
+  const engineSrc = fs.readFileSync(path.join(appDir, 'lib', 'hydrationEngine.ts'), 'utf8');
+  assert.match(engineSrc, /class MultiPageHydrationEngine/);
+  assert.match(engineSrc, /useSyncExternalStore/);
+  assert.match(engineSrc, /useElementHydration/);
+  assert.match(engineSrc, /IntersectionObserver/);
+  assert.match(engineSrc, /requestIdleCallback/);
+
+  const boundarySrc = fs.readFileSync(path.join(appDir, 'components', 'HydrationBoundary.tsx'), 'utf8');
+  assert.match(boundarySrc, /HydrationRouteTracker/);
+  assert.match(boundarySrc, /HydrationBoundary/);
+  assert.match(boundarySrc, /HydrationStatusPill/);
+
+  const shellSrc = fs.readFileSync(path.join(appDir, 'components', 'AppShell.tsx'), 'utf8');
+  assert.match(shellSrc, /<HydrationRouteTracker \/>/);
+  assert.match(shellSrc, /<ScrollParticleField \/>/);
+
+  const particleSrc = fs.readFileSync(path.join(appDir, 'components', 'ScrollParticleField.tsx'), 'utf8');
+  assert.match(particleSrc, /Float32Array/);
+  assert.match(particleSrc, /window\.scrollY/);
+  assert.match(particleSrc, /visibilitychange/);
+
+  const css = fs.readFileSync(path.join(appDir, 'cinematic.css'), 'utf8');
+  assert.match(css, /\.sf-scroll-particles/);
+  assert.match(css, /backdrop-filter:\s*blur\(20px\)/);
+  assert.match(css, /prefers-reduced-transparency:\s*reduce/);
+  assert.match(css, /\.sf-hydration-pill/);
+
+  const labSrc = fs.readFileSync(path.join(appDir, 'lab', 'AndroidLab.tsx'), 'utf8');
+  assert.match(labSrc, /3D PBR Twin/);
+  assert.match(labSrc, /HardwareTwin3DCanvas/);
+});
+
+test('Terminal provenance verifier distinguishes synthetic fixtures from backend engine runs honestly', async () => {
+  const fixtureEval = evaluateTerminalProvenanceSync({
+    mode: 'sandboxed-fixture',
+    targetId: null,
+    sessionId: null,
+    scenarioIds: ['mirai-telnet'],
+    transcriptLines: ['banner check'],
+    cveVerifiedOnlineCount: 0,
+    zeroDayCandidatesCount: 0,
+    corroboratedEngineCount: 0,
+  });
+  assert.equal(fixtureEval.provenance, 'fixture-simulation');
+  assert.equal(fixtureEval.isLiveExploit, false);
+  assert.equal(fixtureEval.falsePositiveRisk, 'high');
+  assert.match(fixtureEval.label, /NOT A LIVE EXPLOIT/i);
+
+  const engineReceipt = await buildTerminalReceipt({
+    mode: 'dynamic-worker',
+    targetId: 'fw-001',
+    sessionId: 'dyn-run-1',
+    scenarioIds: ['mirai-telnet', 'riscv-pmp-config-bypass'],
+    transcriptLines: ['worker step 1', 'worker step 2'],
+    cveVerifiedOnlineCount: 2,
+    zeroDayCandidatesCount: 0,
+    corroboratedEngineCount: 2,
+  });
+  assert.equal(engineReceipt.provenance, 'engine-corroborated');
+  assert.equal(engineReceipt.isLiveExploit, false);
+  assert.equal(engineReceipt.falsePositiveRisk, 'low');
+  assert.ok(engineReceipt.digestHex.length >= 16);
+});

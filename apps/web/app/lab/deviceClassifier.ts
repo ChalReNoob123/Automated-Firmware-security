@@ -128,21 +128,25 @@ export type DeviceKindMeta = {
 const NAME_RULES: [DeviceKind, RegExp][] = [
   ['mouse', /\b(gaming\s+mouse|mouse|gamer\s*mouse|trackball|trackpad)\b/i],
   ['keyboard', /\b(keyboard|kbd|mechanical\s+keypad|keypad|numpad)\b/i],
-  ['gamepad', /\b(gamepad|controller|joystick|fightstick|steering\s*wheel)\b/i],
+  // Match explicit gaming controllers only — never match "Audio Controller",
+  // "Serial IO Controller", "Storage Controller", or "Bluetooth Controller".
+  ['gamepad', /\b(gamepad|game\s*controller|xbox\s*(wireless\s*)?controller|dualsense|dualshock|joystick|fightstick|steering\s*wheel)\b/i],
   ['camera', /\b(webcam|camera|uvc|video\s*cam|ip\s*cam|dvrs?|camcorder)\b/i],
-  ['phone', /\b(phone|pixel|galaxy|xiaomi|redmi|oneplus|android|mtp|adb|composite\s+adb|iphone)\b/i],
+  ['phone', /\b(smartphone|iphone|pixel\s+\d+|galaxy\s+[sa]\d+|xiaomi|redmi|oneplus|android|composite\s+adb|\badb\s+(interface|device)\b|\bmtp\s+usb\b|phone)\b/i],
   ['tablet', /\b(tablet|ipad|slate)\b/i],
   ['gateway', /\b(gateway|router|access\s*point|iot\s*gw|smart\s*home\s*hub|hub\s*gw)\b/i],
-  ['storage', /\b(mass\s*storage|flash\s*drive|usb\s*stick|pen\s*drive|card\s*reader|portable\s*ssd|external\s*(disk|drive)|sd\s*card)\b/i],
+  ['storage', /\b(mass\s*storage|flash\s*drive|usb\s*stick|pen\s*drive|card\s*reader|portable\s*ssd|external\s*(disk|drive)|sd\s*card|nvme)\b/i],
   ['audio', /\b(headset|headphone|speaker|microphone|webcam.*audio|audio|dac|sound\s*card|soundbar)\b/i],
   ['serial', /\b(ch34[01]|cp210\d|ftdi|uart|serial|com\s*port|usb-serial|rs-?232|rs-?485|modem)\b/i],
-  ['hub', /\b(usb\s*hub|hub|root\s*hub|docking\s*station|dock)\b/i],
-  ['wifi-adapter', /\b(wi-?fi|wlan|802\.11|wireless\s*(adapter|card|ac)|wireless-?ac|wireless-?ax|network\s*adapter)\b/i],
+  ['wifi-adapter', /\b(wi-?fi|wlan|802\.11|wireless\s*(adapter|card|nic|ac|ax|lan)|wireless-?ac|wireless-?ax)\b/i],
   ['ble-device', /\b(bluetooth|ble|bt\s*adapter|bt-dongle|gatt)\b/i],
+  ['hub', /\b(usb\s*(?:2\.0|3\.0|3\.1|3\.2|4|c)?\s*hub|root\s*hub|docking\s*station|usb\s*dock)\b/i],
 ];
 
 // Vendor IDs that pin a class when the friendly name is too generic ("USB
 // Input Device", "Composite Device"). Name rules always win over VID hints.
+// Ambiguous multi-category vendors (Logitech, Microsoft, Apple) and u-blox GNSS
+// (0x1546) are intentionally excluded to prevent false-positive classifications.
 const VID_HINTS: Record<string, DeviceKind> = {
   '0x1a86': 'serial', // QinHeng CH340/CH341 USB-UART
   '0x1d50': 'serial', // Paul Stoffregen Teensy (serial-ish)
@@ -152,15 +156,11 @@ const VID_HINTS: Record<string, DeviceKind> = {
   '0x2341': 'serial', // Arduino
   '0x2a03': 'serial', // Arduino.org
   '0x1b4f': 'serial', // SparkFun
-  '0x1546': 'keyboard', // PGKT "USB GAMING MOUSE" boards often expose kbd IF
   '0x1532': 'mouse', // Razer
   '0x1b1c': 'mouse', // Corsair
   '0x25a7': 'mouse', // Redragon
   '0x3554': 'mouse', // Sharkoon / generic gaming mouse
   '0x1ea7': 'gamepad', // 1-2 gamepad composite HID
-  '0x046d': 'mouse', // Logitech (name disambiguates further)
-  '0x045e': 'mouse', // Microsoft (name disambiguates further)
-  '0x05ac': 'phone', // Apple (MTP/phone)
   '0x18d1': 'phone', // Google (Pixel / ADB)
   '0x04e8': 'phone', // Samsung (MTP / ADB)
   '0x2717': 'phone', // Xiaomi

@@ -9,6 +9,8 @@ import ScrollProgress from '../ScrollProgress';
 import RouteCurtain from '../RouteCurtain';
 import VoiceHapticHud from './VoiceHapticHud';
 import AudioBoot from '../audio/AudioBoot';
+import ScrollParticleField from './ScrollParticleField';
+import { HydrationRouteTracker } from './HydrationBoundary';
 
 const AUTH_ROUTES = new Set(['/login', '/signup']);
 
@@ -43,6 +45,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
     return (
       <>
         <AudioBoot />
+        <HydrationRouteTracker />
+        <ScrollParticleField />
         <main className="sf-auth-standalone">{children}</main>
         <RouteCurtain />
       </>
@@ -55,6 +59,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
         Skip to main content
       </a>
       <AudioBoot />
+      <HydrationRouteTracker />
+      <ScrollParticleField />
       <Nav />
       <ScrollProgress />
       <div className="sf-shell">

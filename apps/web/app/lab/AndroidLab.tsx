@@ -1,7 +1,28 @@
 'use client';
+import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Badge, Card, Code, Empty, glassGlow } from '../components/ui';
+import type { HardwareModelId } from '../components/HardwareTwin3DCanvas';
+
+const HardwareTwin3DCanvas = dynamic(() => import('../components/HardwareTwin3DCanvas'));
+
+const KIND_TO_TWIN_MODEL: Record<DeviceKind, HardwareModelId> = {
+  gateway: 'gateway-pcb',
+  'wifi-adapter': 'sdr-rf',
+  'ble-device': 'sdr-rf',
+  phone: 'tpm-enclave',
+  tablet: 'tpm-enclave',
+  storage: 'tpm-enclave',
+  serial: 'ecu-glitch',
+  camera: 'ecu-glitch',
+  mouse: 'silicon-die',
+  keyboard: 'silicon-die',
+  gamepad: 'silicon-die',
+  audio: 'silicon-die',
+  hub: 'gateway-pcb',
+  unknown: 'fido-uefi',
+};
 import { AttestField, SessionChip } from '../components/Gate';
 import ProcessBanner from '../components/ProcessBanner';
 import CveVerifyPanel from '../components/CveVerifyPanel';
@@ -207,6 +228,8 @@ export default function AndroidLab() {
 
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
+  const [benchViewMode, setBenchViewMode] = useState<'schematic' | '3d-twin'>('schematic');
+  const [benchTwinPulse, setBenchTwinPulse] = useState(0);
   const logRef = useRef<HTMLDivElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState<Date | null>(null);
@@ -1307,17 +1330,58 @@ export default function AndroidLab() {
                         exit={reduced ? undefined : { opacity: 0 }}
                         style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}
                       >
-                        {/* Live model of the connected device class (mouse / keyboard / camera / gateway — never a generic phone) */}
-                        <div className="sf-bench-model-wrap" style={{ margin: '8px 12px 4px' }}>
-                          <DeviceBenchModel
-                            meta={kindMeta}
-                            power={power}
-                            label={selectedDevice?.name ?? hostBridged?.name ?? hostIdentity?.name ?? profile.name}
-                            transportLabel={(selectedDevice?.transport ?? hostBridged?.transport ?? 'usb').toUpperCase()}
-                            statusLabel={twin ? `TWIN ${twin.status.toUpperCase()}` : selectedFirmware ? `FW v${selectedFirmware.version}` : 'BENCH'}
-                            reduced={reduced}
-                            identity={hostIdentity}
-                          />
+                        {/* Live model of the connected device class (2D glass schematic OR interactive dark anodized 3D PBR twin) */}
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, margin: '8px 12px 2px' }}>
+                          <span style={{ fontSize: 10, letterSpacing: 1.2, color: '#94a3b8', fontFamily: 'monospace' }}>
+                            {kindMeta.classLabel}
+                          </span>
+                          <div style={{ display: 'inline-flex', gap: 4 }}>
+                            <button
+                              type="button"
+                              className={`sf-btn${benchViewMode === 'schematic' ? ' sf-btn-accent' : ''}`}
+                              style={{ padding: '2px 8px', fontSize: 10, minHeight: 22 }}
+                              onClick={() => setBenchViewMode('schematic')}
+                            >
+                              2D Schematic
+                            </button>
+                            <button
+                              type="button"
+                              className={`sf-btn${benchViewMode === '3d-twin' ? ' sf-btn-accent' : ''}`}
+                              style={{ padding: '2px 8px', fontSize: 10, minHeight: 22 }}
+                              onClick={() => {
+                                setBenchViewMode('3d-twin');
+                                setBenchTwinPulse((p) => p + 1);
+                              }}
+                            >
+                              3D PBR Twin
+                            </button>
+                          </div>
+                        </div>
+                        <div className="sf-bench-model-wrap" style={{ margin: '4px 12px 4px', position: 'relative', minHeight: 210 }}>
+                          {benchViewMode === '3d-twin' ? (
+                            <div style={{ position: 'relative', height: 224, borderRadius: 12, overflow: 'hidden', border: '1px solid rgba(56,189,248,0.28)', background: '#020617' }}>
+                              <HardwareTwin3DCanvas
+                                modelId={KIND_TO_TWIN_MODEL[kindMeta.kind]}
+                                zoom={1.06}
+                                speed={1}
+                                exploded
+                                reduced={reduced}
+                                active={power === 'on'}
+                                transitionPulse={benchTwinPulse}
+                                hybridOverlay={false}
+                              />
+                            </div>
+                          ) : (
+                            <DeviceBenchModel
+                              meta={kindMeta}
+                              power={power}
+                              label={selectedDevice?.name ?? hostBridged?.name ?? hostIdentity?.name ?? profile.name}
+                              transportLabel={(selectedDevice?.transport ?? hostBridged?.transport ?? 'usb').toUpperCase()}
+                              statusLabel={twin ? `TWIN ${twin.status.toUpperCase()}` : selectedFirmware ? `FW v${selectedFirmware.version}` : 'BENCH'}
+                              reduced={reduced}
+                              identity={hostIdentity}
+                            />
+                          )}
                         </div>
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, padding: '10px 16px 16px' }}>
                           {kindMeta.apps.map((entry) => (

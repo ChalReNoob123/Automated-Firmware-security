@@ -270,7 +270,7 @@ test('MultiPageWorkspace partitions dense workspaces into URL-synced accessible 
 
   const footer = readAppFile('Footer.tsx');
   assert.match(footer, /FOOTER_GUIDE_LINKS/);
-  assert.match(footer, /48 Zero-Day Vectors/);
+  assert.match(footer, /60 Adversary Scenarios/);
   assert.match(footer, /sf-footer-metrics/);
   assert.match(footer, /sf-footer-top-link/);
 

@@ -611,7 +611,14 @@ function HardwareStageRig({
   return (
     <>
       <group ref={rootRef}>
-        <GlbHardwareModel modelId={modelId} reduced={reduced} onStatus={handleGlbStatus} hybridOverlay={hybridOverlay} />
+        {!hybridOverlay && (
+          <GlbHardwareModel
+            modelId={modelId}
+            reduced={reduced}
+            onStatus={handleGlbStatus}
+            hybridOverlay={false}
+          />
+        )}
         {!hybridOverlay && !glbReady && renderedModel}
         <HoloPedestal exploded={exploded} reduced={reduced} />
       </group>
@@ -637,7 +644,7 @@ function HardwareTwin3DCanvasInner(props: CanvasProps) {
           alpha: !!props.hybridOverlay,
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.12,
+          toneMappingExposure: 1.02,
         }}
         onCreated={({ gl }) => {
           gl.outputColorSpace = THREE.SRGBColorSpace;
@@ -645,11 +652,11 @@ function HardwareTwin3DCanvasInner(props: CanvasProps) {
         style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
       >
         {!props.hybridOverlay && <color attach="background" args={['#020617']} />}
-        <RoomEnvRig intensity={0.72} />
-        <ambientLight intensity={0.62} />
-        <pointLight position={[5, 6, 5]} intensity={42} color="#22d3ee" />
-        <pointLight position={[-5, 2, -4]} intensity={32} color="#a855f7" />
-        <directionalLight position={[0, 8, 4]} intensity={1.2} color="#f8fafc" />
+        <RoomEnvRig intensity={props.hybridOverlay ? 0.35 : 0.56} />
+        <ambientLight intensity={props.hybridOverlay ? 0.25 : 0.42} />
+        <pointLight position={[5, 6, 5]} intensity={34} color="#22d3ee" />
+        <pointLight position={[-5, 2, -4]} intensity={28} color="#a855f7" />
+        <directionalLight position={[0, 8, 4]} intensity={0.95} color="#e2e8f0" />
         <HardwareStageRig {...props} />
       </Canvas>
     </RenderBoundary>

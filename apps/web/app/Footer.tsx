@@ -1,6 +1,7 @@
 // Structured 4-column executive enterprise footer with categorized workbench
 // navigation, playbooks/guides bar, security posture telemetry pills, and crisp colophon.
 import { BrandMark } from './components/BrandLogo';
+import { HydrationStatusPill } from './components/HydrationBoundary';
 
 const FOOTER_GROUPS: { title: string; links: [string, string][] }[] = [
   {
@@ -68,7 +69,8 @@ export default function Footer() {
               </span>
               <span className="sf-footer-pill">Zero-Trust RBAC</span>
               <span className="sf-footer-pill">SHA-256 SIEM</span>
-              <span className="sf-footer-pill">48 Zero-Day Vectors</span>
+              <span className="sf-footer-pill">60 Adversary Scenarios</span>
+              <HydrationStatusPill />
             </div>
           </div>
 
@@ -104,10 +106,10 @@ export default function Footer() {
         </div>
 
         <div className="sf-footer-metrics" aria-label="Platform capabilities overview">
-          <span>48 Adversary Scenarios</span>
-          <span>13 Multi-Page Workspaces</span>
-          <span>120Hz 3D Twin Optics</span>
-          <span>4K UHD Route Transitions</span>
+          <span>60 Adversary Scenarios</span>
+          <span>15 Multi-Page Workspaces</span>
+          <span>120Hz 3D Glass Optics</span>
+          <span>Terminal Provenance Verifier</span>
         </div>
 
         <div className="sf-footer-base">

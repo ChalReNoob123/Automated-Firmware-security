@@ -37,6 +37,18 @@ test('Device Lab classifies host PnP hardware into the actual bench class instea
   assert.equal(classifyDeviceName('USB Audio DAC'), 'audio');
   assert.equal(classifyDeviceName('USB Hub'), 'hub');
 
+  // False-positive regressions: generic OS controller names, wired Ethernet NICs,
+  // multi-category vendors, and u-blox GNSS (0x1546) must not misclassify.
+  assert.equal(classifyHostDevice({ name: 'Realtek Audio Controller' }), 'audio');
+  assert.equal(classifyHostDevice({ name: 'Intel Serial IO Host Controller' }), 'serial');
+  assert.equal(classifyHostDevice({ name: 'USB Mass Storage Controller' }), 'storage');
+  assert.equal(classifyHostDevice({ name: 'Intel Bluetooth Controller' }), 'ble-device');
+  assert.equal(classifyHostDevice({ name: 'Realtek PCIe GbE Ethernet Network Adapter' }), 'unknown');
+  assert.equal(classifyHostDevice({ name: 'USB-C Dock Audio' }), 'audio');
+  assert.equal(classifyHostDevice({ name: 'GitHub Auth Device' }), 'unknown');
+  assert.equal(classifyHostDevice({ name: 'USB Composite Device', vid: '0x1546' }), 'unknown');
+  assert.equal(classifyHostDevice({ name: 'USB Input Device', vid: '0x046d' }), 'unknown');
+
   // VID fallback when the Windows friendly name is generic.
   assert.equal(classifyHostDevice({ name: 'USB Composite Device', vid: '0x1a86' }), 'serial');
   assert.equal(classifyHostDevice({ name: 'USB Input Device', vid: '0x1532' }), 'mouse');

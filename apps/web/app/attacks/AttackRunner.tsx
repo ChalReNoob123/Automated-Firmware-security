@@ -10,6 +10,7 @@ import { AttestField, SessionChip } from '../components/Gate';
 import { apiFetch, getAccess } from '../lib/auth';
 import { fetchDynamicAttackCatalog, runDynamicAttackBatch, type DynamicCatalogVector } from '../lib/dynamicRuntime';
 import { recordSimRun, type SimCvePrecedent, type SimExecutionMode, type SimScenarioOutcome } from '../lib/simSessionStore';
+import { buildTerminalReceipt, type TerminalVerificationReceipt } from '../lib/terminalVerifier';
 import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { sfxComplete, sfxDeny, sfxSelect } from '../audio/sfx';
 import { triggerHaptic } from '../lib/xrControls';
@@ -102,6 +103,8 @@ export default function AttackRunner() {
   const [huntResult, setHuntResult] = useState<HuntOutcome | null>(null);
   const [recordedCves, setRecordedCves] = useState<ConfirmedCve[]>([]);
   const [dynamicVectors, setDynamicVectors] = useState<DynamicCatalogVector[]>([]);
+  const [termReceipt, setTermReceipt] = useState<TerminalVerificationReceipt | null>(null);
+  const [lastRunMode, setLastRunMode] = useState<'sandboxed-fixture' | 'attested-twin' | 'dynamic-worker'>('sandboxed-fixture');
   const [atkPage, setAtkPage] = useState<string>('campaign');
   const [catFilter, setCatFilter] = useState<'all' | 'zero-day' | ScenarioCategory>('all');
   const [scenarioSearch, setScenarioSearch] = useState('');
@@ -645,6 +648,21 @@ export default function AttackRunner() {
       });
       setLastSimRunId(stored.id);
       setRecordedCves(deduped);
+      setLastRunMode('dynamic-worker');
+      const receipt = await buildTerminalReceipt({
+        mode: 'dynamic-worker',
+        targetId: deviceId || firmwareId || null,
+        sessionId: outcome.runId,
+        scenarioIds: outcomes.map((o) => o.id),
+        transcriptLines: summaryLog,
+        cveVerifiedOnlineCount: deduped.filter((c) => Boolean(c.matchKind)).length,
+        zeroDayCandidatesCount: deduped.filter((c) => c.confirmedZeroDay).length,
+        corroboratedEngineCount: outcome.summary.totalExecuted,
+      });
+      if (aliveRef.current) {
+        setTermReceipt(receipt);
+        append('ok', `✓ VERIFY RECEIPT [${receipt.digestAlgorithm}] ${receipt.digestHex.slice(0, 16)} · ${receipt.label}`);
+      }
       setProgress({ done: outcome.results.length, total: Math.max(1, outcome.results.length), current: 'Dynamic execution complete' });
       setVerdictTone(outcome.summary.vulnerableCount > 0 ? 'vulnerable' : 'ok');
       setVerdict(`DYNAMIC WORKER BATCH (${outcome.runId}) — ${outcome.summary.vulnerableCount}/${outcome.summary.totalExecuted} vulnerable · Max CVSS ${outcome.summary.maxCvss}`);
@@ -984,11 +1002,81 @@ export default function AttackRunner() {
               type="button"
               className="sf-btn"
               style={{ padding: '4px 10px', fontSize: 11, minHeight: 28 }}
-              onClick={clearTerminal}
+              disabled={term.length === 0}
+              onClick={() => {
+                void (async () => {
+                  const effectiveMode =
+                    lastRunMode === 'dynamic-worker'
+                      ? 'dynamic-worker'
+                      : sessionId
+                        ? 'attested-twin'
+                        : 'sandboxed-fixture';
+                  const receipt = await buildTerminalReceipt({
+                    mode: effectiveMode,
+                    targetId: deviceId || firmwareId || null,
+                    sessionId,
+                    scenarioIds: multiIds.length > 0 ? multiIds : [sel.id],
+                    transcriptLines: term.map((t) => t.text),
+                    cveVerifiedOnlineCount: recordedCves.length,
+                    zeroDayCandidatesCount: SCENARIOS.filter((s) => multiIds.includes(s.id) && s.zeroDayClass).length,
+                    corroboratedEngineCount: effectiveMode === 'sandboxed-fixture' ? 0 : Math.max(1, recordedCves.length),
+                  });
+                  setTermReceipt(receipt);
+                  append('sys', `[verifier] ${receipt.label} · FP-risk=${receipt.falsePositiveRisk.toUpperCase()} · ${receipt.digestAlgorithm}=${receipt.digestHex.slice(0, 20)}…`);
+                  sfxComplete();
+                })();
+              }}
+            >
+              Verify Output
+            </button>
+            <button
+              type="button"
+              className="sf-btn"
+              style={{ padding: '4px 10px', fontSize: 11, minHeight: 28 }}
+              onClick={() => {
+                setTermReceipt(null);
+                setLastRunMode(execMode);
+                clearTerminal();
+              }}
             >
               Clear
             </button>
           </div>
+
+          {termReceipt && (
+            <div
+              role="status"
+              data-sf-terminal-provenance={termReceipt.provenance}
+              className="sf-glass"
+              style={{
+                borderRadius: 10,
+                padding: '9px 12px',
+                marginBottom: 8,
+                fontSize: 11.5,
+                borderColor:
+                  termReceipt.provenance === 'engine-corroborated'
+                    ? 'rgba(52,211,153,0.42)'
+                    : 'rgba(251,191,36,0.42)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <Badge tone={termReceipt.provenance === 'engine-corroborated' ? 'green' : 'amber'}>
+                  {termReceipt.label}
+                </Badge>
+                <Badge tone={termReceipt.falsePositiveRisk === 'low' ? 'green' : termReceipt.falsePositiveRisk === 'moderate' ? 'cyan' : 'rose'}>
+                  FP RISK: {termReceipt.falsePositiveRisk.toUpperCase()}
+                </Badge>
+                <Badge tone="gray">LIVE EXPLOIT: NO</Badge>
+                <code style={{ marginLeft: 'auto', fontSize: 10.5, color: '#67e8f9' }}>
+                  {termReceipt.digestAlgorithm}: {termReceipt.digestHex.slice(0, 16)}…
+                </code>
+              </div>
+              <div style={{ color: '#cbd5e1', lineHeight: 1.45 }}>{termReceipt.summary}</div>
+            </div>
+          )}
 
           {progress && (
             <div style={{ marginBottom: 10 }} role="status" aria-live="polite">
