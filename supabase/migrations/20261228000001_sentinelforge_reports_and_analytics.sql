@@ -75,8 +75,9 @@ create table if not exists public.sf_attack_runs (
 create index if not exists idx_sf_attack_runs_org_created
   on public.sf_attack_runs (org_id, created_at desc);
 
--- 4. Daily Aggregated Analytics View
-create or replace view public.sf_analytics_daily as
+-- 4. Daily Aggregated Analytics View (security_invoker enforces caller RLS)
+create or replace view public.sf_analytics_daily
+  with (security_invoker = true) as
 select
   org_id,
   date_trunc('day', created_at)::date as day,
