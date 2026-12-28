@@ -24,18 +24,38 @@ test('3D hybrid stage hides boxy GLB overlay on studio photographs and darkens P
   assert.doesNotMatch(genSrc, /PCB_SolderMask", \(0\.95/);
 });
 
-test('Multi-page hydration engine, 3D transparent glass CSS, and scrolling particles are wired app-wide', () => {
+test('Multi-page hydration engine v2, dynamic tiering, diagnostics UI, and scrolling particles are wired app-wide', () => {
   const engineSrc = fs.readFileSync(path.join(appDir, 'lib', 'hydrationEngine.ts'), 'utf8');
   assert.match(engineSrc, /class MultiPageHydrationEngine/);
   assert.match(engineSrc, /useSyncExternalStore/);
   assert.match(engineSrc, /useElementHydration/);
   assert.match(engineSrc, /IntersectionObserver/);
   assert.match(engineSrc, /requestIdleCallback/);
+  assert.match(engineSrc, /export function computeHydrationTier/);
+  assert.match(engineSrc, /PerformanceObserver/);
+  assert.match(engineSrc, /__SF_HYDRATION__/);
+  assert.match(engineSrc, /promoteElement/);
+  assert.match(engineSrc, /hydrateAll/);
+  assert.match(engineSrc, /longtask/);
+  assert.match(engineSrc, /layout-shift/);
+  assert.match(engineSrc, /largest-contentful-paint/);
 
   const boundarySrc = fs.readFileSync(path.join(appDir, 'components', 'HydrationBoundary.tsx'), 'utf8');
   assert.match(boundarySrc, /HydrationRouteTracker/);
   assert.match(boundarySrc, /HydrationBoundary/);
   assert.match(boundarySrc, /HydrationStatusPill/);
+  assert.match(boundarySrc, /sf-hydration-popover/);
+  assert.match(boundarySrc, /sf-hydration-skeleton/);
+  assert.match(boundarySrc, /onPointerEnter/);
+  assert.match(boundarySrc, /beforeprint/);
+
+  const mpSrc = fs.readFileSync(path.join(appDir, 'components', 'MultiPageWorkspace.tsx'), 'utf8');
+  assert.match(mpSrc, /<HydrationBoundary/);
+  assert.match(mpSrc, /deferRender=\{idx > 1\}/);
+
+  const hudSrc = fs.readFileSync(path.join(appDir, 'components', 'PerfHud.tsx'), 'utf8');
+  assert.match(hudSrc, /useHydrationSnapshot/);
+  assert.match(hudSrc, /Dynamic hydration engine status/);
 
   const shellSrc = fs.readFileSync(path.join(appDir, 'components', 'AppShell.tsx'), 'utf8');
   assert.match(shellSrc, /<HydrationRouteTracker \/>/);
@@ -45,6 +65,7 @@ test('Multi-page hydration engine, 3D transparent glass CSS, and scrolling parti
   assert.match(particleSrc, /Float32Array/);
   assert.match(particleSrc, /window\.scrollY/);
   assert.match(particleSrc, /visibilitychange/);
+  assert.match(particleSrc, /budgets\.particleCount/);
 
   const css = fs.readFileSync(path.join(appDir, 'cinematic.css'), 'utf8');
   assert.match(css, /\.sf-scroll-particles/);
@@ -52,6 +73,9 @@ test('Multi-page hydration engine, 3D transparent glass CSS, and scrolling parti
   assert.match(css, /transform-style:\s*flat/);
   assert.match(css, /prefers-reduced-transparency:\s*reduce/);
   assert.match(css, /\.sf-hydration-pill/);
+  assert.match(css, /\.sf-hydration-popover/);
+  assert.match(css, /\.sf-hydration-skeleton/);
+  assert.match(css, /@keyframes sf-hydration-reveal/);
 
   const nextCfg = fs.readFileSync(path.resolve(__dirname, '../next.config.js'), 'utf8');
   assert.match(nextCfg, /connect-src 'self' blob:/);

@@ -2,18 +2,22 @@
 import { memo, useEffect, useRef } from 'react';
 import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { useHydrated } from '../lib/useHydrated';
+import { useHydrationSnapshot } from '../lib/hydrationEngine';
 
 // Global zero-allocation 3D perspective scrolling particle & glass filament field.
 // Responds smoothly to scroll velocity (window.scrollY) and pointer parallax so
 // transparent 3D glass panels reveal depth layers drifting behind every page.
 
-const PARTICLE_COUNT = 84;
+const MAX_PARTICLE_COUNT = 84;
 const FIELD_Z = 1000;
 const LINK_DIST_SQ = 138 * 138;
 
 function ScrollParticleFieldInner() {
   const reduced = useSafeReducedMotion();
   const hydrated = useHydrated();
+  const hydrationSnap = useHydrationSnapshot();
+  const activeCountRef = useRef(MAX_PARTICLE_COUNT);
+  activeCountRef.current = Math.max(16, Math.min(MAX_PARTICLE_COUNT, hydrationSnap.budgets.particleCount));
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -38,14 +42,14 @@ function ScrollParticleFieldInner() {
     resize();
 
     // Preallocated flat typed buffers (zero GC churn per frame)
-    const px = new Float32Array(PARTICLE_COUNT);
-    const py = new Float32Array(PARTICLE_COUNT);
-    const pz = new Float32Array(PARTICLE_COUNT);
-    const pr = new Float32Array(PARTICLE_COUNT);
-    const pHue = new Uint8Array(PARTICLE_COUNT); // 0=cyan, 1=violet, 2=sapphire
-    const sx = new Float32Array(PARTICLE_COUNT);
-    const sy = new Float32Array(PARTICLE_COUNT);
-    const sa = new Float32Array(PARTICLE_COUNT);
+    const px = new Float32Array(MAX_PARTICLE_COUNT);
+    const py = new Float32Array(MAX_PARTICLE_COUNT);
+    const pz = new Float32Array(MAX_PARTICLE_COUNT);
+    const pr = new Float32Array(MAX_PARTICLE_COUNT);
+    const pHue = new Uint8Array(MAX_PARTICLE_COUNT); // 0=cyan, 1=violet, 2=sapphire
+    const sx = new Float32Array(MAX_PARTICLE_COUNT);
+    const sy = new Float32Array(MAX_PARTICLE_COUNT);
+    const sa = new Float32Array(MAX_PARTICLE_COUNT);
 
     // Deterministic seeded PRNG for consistent initial distribution
     let seed = 0x51f0a3;
@@ -54,7 +58,7 @@ function ScrollParticleFieldInner() {
       return seed / 4294967296;
     };
 
-    for (let i = 0; i < PARTICLE_COUNT; i++) {
+    for (let i = 0; i < MAX_PARTICLE_COUNT; i++) {
       px[i] = (rnd() - 0.5) * width * 1.45;
       py[i] = (rnd() - 0.5) * height * 1.6;
       pz[i] = rnd() * FIELD_Z;
@@ -102,8 +106,9 @@ function ScrollParticleFieldInner() {
 
       const zStep = (26 + Math.abs(scrollVel) * 0.9) * dt;
       const yScrollShift = scrollVel * 0.65 * dt;
+      const activeCount = activeCountRef.current;
 
-      for (let i = 0; i < PARTICLE_COUNT; i++) {
+      for (let i = 0; i < activeCount; i++) {
         pz[i] -= zStep;
         py[i] -= yScrollShift * (0.45 + (FIELD_Z - pz[i]) / FIELD_Z);
 
@@ -147,12 +152,12 @@ function ScrollParticleFieldInner() {
 
       // Connect nearby foreground particles with whisper-thin glass filaments
       ctx.lineWidth = 0.7;
-      for (let i = 0; i < PARTICLE_COUNT; i++) {
+      for (let i = 0; i < activeCount; i++) {
         if (sa[i] < 0.24 || pz[i] > 680) continue;
         const x1 = sx[i];
         const y1 = sy[i];
         if (x1 < -halfW || x1 > width + halfW) continue;
-        for (let j = i + 1; j < PARTICLE_COUNT; j++) {
+        for (let j = i + 1; j < activeCount; j++) {
           if (sa[j] < 0.24 || pz[j] > 680) continue;
           const dx = x1 - sx[j];
           const dy = y1 - sy[j];

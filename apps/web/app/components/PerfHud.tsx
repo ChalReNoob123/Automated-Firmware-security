@@ -3,6 +3,11 @@ import { memo, useEffect, useState } from 'react';
 import { apiCache, canvasBakeCache } from '../lib/cacheMemory';
 import { useFrameTelemetry } from '../lib/useFrameTelemetry';
 import { useRenderEngine } from '../lib/renderEngine';
+import {
+  hydrationEngine,
+  useHydrationSnapshot,
+  type HydrationTierOverride,
+} from '../lib/hydrationEngine';
 
 export type PerfHudProps = {
   open: boolean;
@@ -18,6 +23,7 @@ function formatBytes(bytes: number): string {
 export const PerfHud = memo(function PerfHud({ open, onClose }: PerfHudProps) {
   const telemetry = useFrameTelemetry(open);
   const engine = useRenderEngine();
+  const hydration = useHydrationSnapshot();
   const [flushNotice, setFlushNotice] = useState('');
 
   useEffect(() => {
@@ -155,6 +161,47 @@ export const PerfHud = memo(function PerfHud({ open, onClose }: PerfHudProps) {
         <span style={{ opacity: 0.7, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>
           {engine.rendererLabel}
         </span>
+      </div>
+
+      <div
+        role="status"
+        aria-label="Dynamic hydration engine status"
+        style={{
+          marginTop: 8,
+          padding: '7px 10px',
+          borderRadius: 8,
+          border: '1px solid rgba(56,189,248,0.28)',
+          background: 'rgba(2,6,23,0.55)',
+          fontSize: 10.5,
+          fontFamily: 'var(--font-mono), monospace',
+          color: '#cbd5e1',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 6,
+        }}
+      >
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', alignItems: 'center' }}>
+          <span style={{ color: '#38bdf8', fontWeight: 700 }}>
+            HYDRATION · {hydration.tier.toUpperCase()}
+          </span>
+          <span>{hydration.phase}</span>
+          <span>{hydration.hydratedElements}/{hydration.totalElements} el</span>
+          <span>{hydration.elapsedMs}ms</span>
+          <span>CLS {hydration.clsScore.toFixed(3)}</span>
+          <span>LT {hydration.longTasks}</span>
+        </div>
+        <div style={{ display: 'flex', gap: 4 }}>
+          {(['auto', 'ultra', 'balanced', 'saver'] as HydrationTierOverride[]).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              className={hydration.tierOverride === mode ? 'sf-hydration-tier-btn active' : 'sf-hydration-tier-btn'}
+              onClick={() => hydrationEngine.setTierOverride(mode)}
+            >
+              {mode.toUpperCase()}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 8 }}>

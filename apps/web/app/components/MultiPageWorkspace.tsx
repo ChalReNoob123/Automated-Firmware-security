@@ -6,6 +6,7 @@ import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
 import { sfxSelect } from '../audio/sfx';
 import { triggerHaptic } from '../lib/xrControls';
 import RenderBoundary from './RenderBoundary';
+import { HydrationBoundary } from './HydrationBoundary';
 
 export type WorkspaceSubPageTone = 'cyan' | 'violet' | 'rose' | 'green' | 'amber' | 'neutral';
 
@@ -417,16 +418,23 @@ function MultiPageWorkspace({
                   <strong>{p.label}</strong>
                   {p.summary && <span className="sf-mp-summary">{p.summary}</span>}
                 </div>
-                <RenderBoundary
-                  label={`subpage-${p.id}`}
-                  fallback={
-                    <div className="sf-glass" style={{ borderRadius: 12, padding: 14, color: '#fda4af', fontSize: 13 }}>
-                      Section &ldquo;{p.label}&rdquo; encountered a rendering fault.
-                    </div>
-                  }
+                <HydrationBoundary
+                  id={`mp-all-${p.id}`}
+                  priority={idx === 0 ? 'above-fold' : 'viewport'}
+                  deferRender={idx > 1}
+                  minHeight={180}
                 >
-                  {p.render()}
-                </RenderBoundary>
+                  <RenderBoundary
+                    label={`subpage-${p.id}`}
+                    fallback={
+                      <div className="sf-glass" style={{ borderRadius: 12, padding: 14, color: '#fda4af', fontSize: 13 }}>
+                        Section &ldquo;{p.label}&rdquo; encountered a rendering fault.
+                      </div>
+                    }
+                  >
+                    {p.render()}
+                  </RenderBoundary>
+                </HydrationBoundary>
               </section>
             ))}
           </div>
@@ -473,16 +481,21 @@ function MultiPageWorkspace({
                 </div>
               </div>
 
-              <RenderBoundary
-                label={`subpage-${current.id}`}
-                fallback={
-                  <div className="sf-glass" style={{ borderRadius: 12, padding: 16, color: '#fda4af', fontSize: 13 }}>
-                    Sub-page &ldquo;{current.label}&rdquo; hit an unexpected error. Switch to another sub-page above or reload the view.
-                  </div>
-                }
+              <HydrationBoundary
+                id={`mp-${queryParam}-${current.id}`}
+                priority="critical"
               >
-                {current.render()}
-              </RenderBoundary>
+                <RenderBoundary
+                  label={`subpage-${current.id}`}
+                  fallback={
+                    <div className="sf-glass" style={{ borderRadius: 12, padding: 16, color: '#fda4af', fontSize: 13 }}>
+                      Sub-page &ldquo;{current.label}&rdquo; hit an unexpected error. Switch to another sub-page above or reload the view.
+                    </div>
+                  }
+                >
+                  {current.render()}
+                </RenderBoundary>
+              </HydrationBoundary>
             </motion.section>
           )
         )}
