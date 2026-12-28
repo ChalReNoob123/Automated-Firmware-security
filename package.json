@@ -38,6 +38,7 @@
     "start": "pm2 start ecosystem.config.cjs --env production",
     "start:backend": "cross-env NODE_ENV=production node backend/server.js",
     "host:24x7": "node scripts/host-24x7.mjs",
+    "monitor:24x7": "node scripts/monitor-24x7.mjs",
     "check:deps": "node apps/web/scripts/check-deps.js",
     "build:workspaces": "npm --prefix apps/workers run build && npm --prefix packages/graph-service run build && npm --prefix packages/mcp-servers run build && npm --prefix apps/api run build && npm --prefix apps/web run build",
     "test:workspaces": "npm --prefix apps/web run test && npm --prefix apps/workers run test && npm --prefix packages/graph-service run test && npm --prefix packages/mcp-servers run test && npm --prefix apps/api run test",
