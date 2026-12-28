@@ -85,13 +85,20 @@ export const HydrationBoundary = memo(HydrationBoundaryInner);
  */
 export function HydrationStatusPill() {
   const snap = useHydrationSnapshot();
-  const pct = Math.round(snap.hydrationRatio * 100);
+  const hasElements = snap.totalElements > 0;
+  const pct = hasElements ? Math.round(snap.hydrationRatio * 100) : null;
   const toneColor =
     snap.phase === 'idle-complete'
       ? '#34d399'
       : snap.phase === 'interactive'
         ? '#22d3ee'
         : '#fbbf24';
+  const statusText =
+    snap.phase === 'ssr'
+      ? 'BOOT'
+      : hasElements
+        ? `${snap.hydratedElements}/${snap.totalElements} (${pct}%)`
+        : 'READY';
 
   return (
     <div
@@ -99,11 +106,15 @@ export function HydrationStatusPill() {
       role="status"
       aria-live="off"
       data-sf-hydration-phase={snap.phase}
-      title={`Route ${snap.route} · ${snap.hydratedElements}/${snap.totalElements} elements hydrated in ${snap.elapsedMs}ms`}
+      title={
+        hasElements
+          ? `Route ${snap.route} · ${snap.hydratedElements}/${snap.totalElements} tracked elements hydrated in ${snap.elapsedMs}ms`
+          : `Route ${snap.route} · Shell interactive in ${snap.elapsedMs}ms`
+      }
     >
       <span className="sf-hydration-dot" style={{ background: toneColor, boxShadow: `0 0 8px ${toneColor}` }} />
       <span className="sf-hydration-label">
-        HYDRATION {snap.phase === 'ssr' ? 'BOOT' : `${pct}%`}
+        HYDRATION {statusText}
       </span>
       <span className="sf-hydration-meta">{snap.elapsedMs}ms</span>
     </div>

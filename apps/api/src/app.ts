@@ -21,6 +21,7 @@ import securityOpsRoutes from './routes/securityOps.js';
 import infraOpsRoutes from './routes/infraOps.js';
 import mlRoutes from './routes/ml.js';
 import defenseRoutes from './routes/defense.js';
+import reportsStoreRoutes from './routes/reportsStore.js';
 import { endpointMonitorMiddleware } from './middleware/endpointMonitor.js';
 import { loadBalancerMiddleware } from './services/loadBalancer.js';
 import { setSelfScannerApp } from './services/selfScanner.js';
@@ -164,6 +165,7 @@ app.use('/v1/ops', analysisLimiter);
 app.use('/v1/quality', analysisLimiter);
 app.use('/v1/ml', analysisLimiter);
 app.use('/v1/defense', analysisLimiter);
+app.use('/v1/reports-store', analysisLimiter);
 // System probe (native USB enumeration) spawns a child process per cache miss —
 // stricter than reads, looser than the UI's 12s poll needs (30/min ≈ 5 tabs).
 const systemLimiter = rl(60 * 1000, isProd ? 20 : 60, 'System probe rate limited — slow down.');
@@ -249,6 +251,7 @@ app.use('/v1/ops', securityOpsRoutes);
 app.use('/v1/ops', infraOpsRoutes);
 app.use('/v1/ml', mlRoutes);
 app.use('/v1/defense', defenseRoutes);
+app.use('/v1/reports-store', reportsStoreRoutes);
 
 // Example gated pipeline entry — every future analysis route uses requireAttestation.
 // NOTE: requireAuth must run first — requireAttestation scopes the lookup to req.user.org.

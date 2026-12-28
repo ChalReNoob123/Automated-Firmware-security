@@ -13,6 +13,7 @@ import { priority } from '../lib/scoring';
 import { clearSimRuns, getSimRuns, subscribeSimRuns, type SimSessionRun } from '../lib/simSessionStore';
 import { fmtUtcDateTime } from '../lib/time';
 import { useHydrated } from '../lib/useHydrated';
+import CloudArchivePanel from './CloudArchivePanel';
 
 type CveBadgeRef = {
   cveId: string;
@@ -1167,6 +1168,21 @@ export default function Reports() {
             </span>
           </div>
         </div>
+
+        <CloudArchivePanel
+          defaultTitle={selectedDevice ? `${selectedDevice.name} Security Report` : 'Fleet Security & Compliance Dossier'}
+          defaultRiskScore={selfScan ? Math.max(0, 100 - selfScan.score) : dossier?.summary.confirmedFindings ? 72 : 20}
+          defaultFindingsCount={dossier?.summary.totalFindings ?? findings.length}
+          defaultCvesCount={dossier ? dossier.summary.totalConfirmedCves : suggestedVerifyCves.length}
+          defaultSummary={`Archived dossier snapshot (${totalSimulationsCount} simulations, ${dossier?.summary.confirmedFindings ?? 0} confirmed findings).`}
+          getPayload={() => ({
+            deviceId: selectedDevice?.id ?? null,
+            findingsCount: findings.length,
+            simRunsCount: simRuns.length,
+            selfScanScore: selfScan?.score ?? null,
+            siemChainIntact: dossier?.summary.siemChainIntact ?? null,
+          })}
+        />
 
         <MultiPageWorkspace
           printAll

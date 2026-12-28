@@ -106,6 +106,7 @@ const PUBLIC_V1_ALLOWLIST = new Set<string>([
   'GET /v1/graph/demo',
   'GET /v1/radar/demo',
   'GET /v1/ml/model-info',
+  'GET /v1/reports-store/status',
   'GET /v1/defense/summary',
   'GET /v1/defense/challenge',
   'POST /v1/defense/challenge/verify',

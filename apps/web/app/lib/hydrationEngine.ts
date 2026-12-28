@@ -78,7 +78,7 @@ class MultiPageHydrationEngine {
         pendingIdle += 1;
       }
     }
-    const end = this.idleCompleteAt ?? this.interactiveAt ?? this.shellHydratedAt ?? this.routeStartedAt;
+    const end = this.interactiveAt ?? this.shellHydratedAt ?? this.routeStartedAt;
     const elapsedMs = this.routeStartedAt > 0 ? Math.max(0, Math.round((end - this.routeStartedAt) * 10) / 10) : 0;
     return {
       route: this.route,

@@ -48,7 +48,8 @@ test('Multi-page hydration engine, 3D transparent glass CSS, and scrolling parti
 
   const css = fs.readFileSync(path.join(appDir, 'cinematic.css'), 'utf8');
   assert.match(css, /\.sf-scroll-particles/);
-  assert.match(css, /backdrop-filter:\s*blur\(20px\)/);
+  assert.match(css, /backdrop-filter:\s*blur\(12px\)/);
+  assert.match(css, /transform-style:\s*flat/);
   assert.match(css, /prefers-reduced-transparency:\s*reduce/);
   assert.match(css, /\.sf-hydration-pill/);
 
