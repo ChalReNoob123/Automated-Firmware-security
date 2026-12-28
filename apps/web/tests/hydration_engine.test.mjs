@@ -146,6 +146,8 @@ test('AttackRunner execution mode badge, target URI & terminal prompt stay stric
   assert.match(atkSrc, /data-exec-mode=\{activeExecMode\}/);
   assert.match(atkSrc, /<Badge tone=\{modeBadgeTone\}>\{modeBadgeLabel\}<\/Badge>/);
   assert.match(atkSrc, /<Code>\{activeTargetUri\}<\/Code>/);
-  assert.match(atkSrc, /ATTESTED DIGITAL TWIN · ORG-SCOPED/);
-  assert.match(atkSrc, /ATTESTED TWIN · SIGN-IN & ATTESTATION REQUIRED/);
+  assert.match(atkSrc, /SANDBOXED FIXTURE · ISOLATED/);
+  assert.match(atkSrc, /ATTESTED DIGITAL TWIN · LIVE/);
+  assert.match(atkSrc, /ATTESTED TWIN · LOCKED/);
+  assert.match(atkSrc, /pending-attestation:\/\/sign-in-required/);
 });

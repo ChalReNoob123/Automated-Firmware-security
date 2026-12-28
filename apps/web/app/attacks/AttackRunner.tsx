@@ -721,16 +721,16 @@ export default function AttackRunner() {
         : 'amber';
   const modeBadgeLabel =
     activeExecMode === 'sandboxed-fixture'
-      ? 'SAFE INTERNAL FIXTURE · NO EXTERNAL TRAFFIC'
+      ? 'SANDBOXED FIXTURE · ISOLATED'
       : attestedReady
-        ? 'ATTESTED DIGITAL TWIN · ORG-SCOPED'
-        : 'ATTESTED TWIN · SIGN-IN & ATTESTATION REQUIRED';
+        ? 'ATTESTED DIGITAL TWIN · LIVE'
+        : 'ATTESTED TWIN · LOCKED';
   const activeTargetUri =
     activeExecMode === 'sandboxed-fixture'
       ? sel.fixtureTarget
       : attestedReady
         ? `twin://${twinSlug}/${selectedFirmware ? `v${selectedFirmware.version}` : sel.arch}`
-        : `fallback → ${sel.fixtureTarget}`;
+        : `pending-attestation://sign-in-required`;
 
   const selectExecMode = useCallback((mode: SimExecutionMode) => {
     setExecMode(mode);
@@ -901,39 +901,66 @@ export default function AttackRunner() {
             data-attested-ready={attestedReady ? 'true' : 'false'}
             style={{
               marginBottom: 12,
-              padding: '10px 12px',
+              padding: '12px 14px',
               display: 'flex',
-              gap: 8,
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              justifyContent: 'space-between',
+              flexDirection: 'column',
+              gap: 10,
+              borderRadius: 12,
             }}
           >
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', minWidth: 0 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
               <Badge tone={modeBadgeTone}>{modeBadgeLabel}</Badge>
               <Code>{activeTargetUri}</Code>
             </div>
-            <div role="group" aria-label="Execution mode" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className={activeExecMode === 'sandboxed-fixture' ? 'sf-btn sf-btn-accent' : 'sf-btn'}
-                aria-pressed={activeExecMode === 'sandboxed-fixture'}
-                style={{ padding: '5px 10px', fontSize: 11.5, minHeight: 32 }}
-                onClick={() => selectExecMode('sandboxed-fixture')}
-                disabled={running}
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div
+                role="group"
+                aria-label="Execution mode"
+                style={{
+                  display: 'inline-flex',
+                  gap: 4,
+                  padding: 3,
+                  borderRadius: 10,
+                  background: 'rgba(2, 6, 23, 0.58)',
+                  border: '1px solid rgba(148, 163, 184, 0.18)',
+                }}
               >
-                Sandboxed Fixture
-              </button>
-              <button
-                type="button"
-                className={activeExecMode === 'attested-twin' ? 'sf-btn sf-btn-accent' : 'sf-btn'}
-                aria-pressed={activeExecMode === 'attested-twin'}
-                style={{ padding: '5px 10px', fontSize: 11.5, minHeight: 32 }}
-                onClick={() => selectExecMode('attested-twin')}
-                disabled={running}
-              >
-                Attested Digital Twin
-              </button>
+                <button
+                  type="button"
+                  className={activeExecMode === 'sandboxed-fixture' ? 'sf-btn sf-btn-accent' : 'sf-btn'}
+                  aria-pressed={activeExecMode === 'sandboxed-fixture'}
+                  style={{ padding: '5px 11px', fontSize: 11.5, minHeight: 30, border: activeExecMode === 'sandboxed-fixture' ? undefined : '1px solid transparent' }}
+                  onClick={() => selectExecMode('sandboxed-fixture')}
+                  disabled={running}
+                >
+                  Sandboxed Fixture
+                </button>
+                <button
+                  type="button"
+                  className={activeExecMode === 'attested-twin' ? 'sf-btn sf-btn-accent' : 'sf-btn'}
+                  aria-pressed={activeExecMode === 'attested-twin'}
+                  style={{ padding: '5px 11px', fontSize: 11.5, minHeight: 30, border: activeExecMode === 'attested-twin' ? undefined : '1px solid transparent' }}
+                  onClick={() => selectExecMode('attested-twin')}
+                  disabled={running}
+                >
+                  Attested Digital Twin
+                </button>
+              </div>
+              {activeExecMode === 'attested-twin' && !attestedReady ? (
+                <span style={{ fontSize: 11.5, color: '#fcd34d', lineHeight: 1.4 }}>
+                  {signedIn === false ? (
+                    <>
+                      Requires <a href="/login" style={{ color: '#38bdf8', textDecoration: 'underline' }}>sign-in</a> &amp; attestation ID (runs isolated fixture until unlocked).
+                    </>
+                  ) : (
+                    'Add an attestation ID below to bind a live org twin.'
+                  )}
+                </span>
+              ) : (
+                <span style={{ fontSize: 11, color: '#94a3b8' }}>
+                  {activeExecMode === 'sandboxed-fixture' ? 'No external packets · safe offline replay' : 'Org-scoped QEMU/twin execution active'}
+                </span>
+              )}
             </div>
           </div>
 
@@ -973,10 +1000,10 @@ export default function AttackRunner() {
             <button
               type="button"
               className="sf-btn"
-              onClick={() => void executeScenarioBatch([sel], false)}
+              onClick={() => void executeScenarioBatch([sel], activeExecMode === 'attested-twin' && attestedReady)}
               disabled={running}
             >
-              {running ? 'Running…' : 'Execute Single Scenario'}
+              {running ? 'Running…' : activeExecMode === 'attested-twin' && attestedReady ? 'Execute on Twin' : 'Execute Single Scenario'}
             </button>
             <button
               type="button"
