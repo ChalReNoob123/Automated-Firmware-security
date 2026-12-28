@@ -193,6 +193,38 @@ export async function revokeRefresh(jti: string, reason: RefreshReason = 'rotate
   }
 }
 
+// Atomically consume (rotate) a live refresh token. A rotating refresh token
+// must be redeemable exactly once even when two requests carry the same cookie
+// concurrently — a plain find-then-revoke lets both mint a token pair.
+// Returns the pre-consumption record to the one caller that won the race, or
+// undefined when the token is unknown, expired, or already revoked.
+export async function consumeRefresh(jti: string, now = Date.now()): Promise<RefreshRecord | undefined> {
+  if (pool) {
+    const r = await pool.query(
+      `UPDATE refresh_tokens SET revoked=TRUE, reason='rotated'
+       WHERE jti=$1 AND revoked=FALSE AND expires_at > $2
+       RETURNING user_id, expires_at, created_at`,
+      [jti, now]
+    );
+    const row = r.rows[0];
+    if (!row) return undefined;
+    return {
+      user_id: row.user_id,
+      expires_at: Number(row.expires_at),
+      revoked: true,
+      created_at: row.created_at ? new Date(row.created_at).getTime() : now,
+      reason: 'rotated',
+    };
+  }
+  const rec = mem.refresh.get(jti);
+  if (!rec || rec.revoked || rec.expires_at <= now) return undefined;
+  // Synchronous check-and-set: no await between test and mutation, so the
+  // in-process event loop cannot interleave a second consumer.
+  rec.revoked = true;
+  rec.reason = 'rotated';
+  return { ...rec };
+}
+
 // Kill every live refresh token for a user (owner action: password rotation,
 // revoke-all, re-enrollment). `exceptJti` keeps one session alive (password
 // rotation keeps the caller signed in). Returns how many sessions were killed.
@@ -345,6 +377,32 @@ export async function isAccessRevoked(jti: string): Promise<boolean> {
     return r.rowCount !== 0;
   }
   return mem.revokedAccess.has(jti);
+}
+
+// Atomic one-time token consumption (OAuth CSRF state, invite links): true only
+// for the first caller; concurrent replays lose the insert conflict.
+export async function consumeOneTimeToken(jti: string, expiresAtMs: number): Promise<boolean> {
+  if (pool) {
+    const r = await pool.query(
+      `INSERT INTO revoked_access_tokens (jti, expires_at) VALUES ($1,$2) ON CONFLICT (jti) DO NOTHING RETURNING jti`,
+      [jti, expiresAtMs]
+    );
+    return (r.rowCount ?? 0) > 0;
+  }
+  if (mem.revokedAccess.has(jti)) return false;
+  const now = Date.now();
+  if (mem.revokedAccess.size > 500) {
+    for (const [k, exp] of mem.revokedAccess.entries()) {
+      if (exp <= now) mem.revokedAccess.delete(k);
+    }
+    while (mem.revokedAccess.size >= 2000) {
+      const oldest = mem.revokedAccess.keys().next().value;
+      if (oldest === undefined) break;
+      mem.revokedAccess.delete(oldest);
+    }
+  }
+  mem.revokedAccess.set(jti, expiresAtMs);
+  return true;
 }
 
 export function usingPostgres(): boolean {

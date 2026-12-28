@@ -342,6 +342,14 @@ export async function executeDynamicAttackRun(
   const openPorts = opts.openPorts?.length ? opts.openPorts : [23, 1883, 5025, 443];
   const tlsVersion = opts.tlsVersion ?? 'TLSv1.0';
   const secureBoot = opts.secureBootEnabled ?? false;
+  const assumedInputs = [
+    ...(!opts.openPorts?.length ? ['openPorts'] : []),
+    ...(opts.tlsVersion === undefined ? ['tlsVersion'] : []),
+    ...(opts.secureBootEnabled === undefined ? ['secureBootEnabled'] : []),
+  ];
+  const inputBasis = assumedInputs.length
+    ? `reported+assumed-test-default(${assumedInputs.join(',')})`
+    : 'reported';
 
   const epAudit = auditDeviceEndpoint({
     deviceId: opts.deviceId ?? 'dynamic-target',
@@ -383,7 +391,7 @@ export async function executeDynamicAttackRun(
 
     const empiricalSteps = [
       `[inventory] scoped vector #${idx + 1}: ${v.name} (source=${v.source}, cwe=${v.cwe})`,
-      `[endpoint-audit] posture=${epAudit.overallPosture} risk=${epAudit.trafficRiskScore}/100 openPorts=[${openPorts.join(',')}] failedChecks=${failedChecks.length}`,
+      `[endpoint-audit] posture=${epAudit.overallPosture} risk=${epAudit.trafficRiskScore}/100 openPorts=[${openPorts.join(',')}] inputBasis=${inputBasis} failedChecks=${failedChecks.length}`,
       `[protocol-fuzz] grammar=${protoName} execs=${protoFuzz.execs} findings=${protoFuzz.findings.length} top=${protoFuzz.findings[0]?.type ?? 'none'}`,
       `[class-precedent] ${v.cvePrecedent} (${v.cwe} class example) onlineExists=${hit ? String(hit.existsOnInternet) : 'offline'} source=${hit?.source ?? 'offline-precedent'}`,
       `[scoring] cvss=${v.cvss} basis=class-estimate; finding confirmed iff worker checks failed`,

@@ -228,6 +228,14 @@ from `README.md` and `docs/EXPERT_PLAN.md`. Pre-existing web contract tests were
 kept unchanged; only `apps/api/tests/dynamic_attack_engine.test.ts` among
 pre-existing API tests was updated for the honest class-precedent model.
 
+A subsequent deep review and hardening pass is documented in
+[`DEEP_ANALYSIS_PLAN.md`](./DEEP_ANALYSIS_PLAN.md) (atomic token consumption,
+SSO state expiry, CVE partial-outage semantics, paginated audit chain,
+cross-tenant reference validation, omitted-input honesty, SIEM stream org
+scoping, and generic error responses). It added
+`apps/api/tests/deep_hardening.test.ts` without modifying any pre-existing web
+or API test file.
+
 ## 10. Risk & rollback
 
 - Honesty changes touch only correlation/scoring/display; detection coverage

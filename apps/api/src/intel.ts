@@ -139,6 +139,9 @@ export async function verifyCveOnline(
   let mitreSawNotFound = false;
   let circlSawNotFound = false;
   let lastOfflineReason: string | null = null;
+  // True if any registry failed, throttled, or gave an unusable answer. Absence
+  // is only declared when every registry gave a definitive missing answer.
+  let sawTransientError = false;
 
   // 1. NVD API v2
   try {
@@ -189,13 +192,19 @@ export async function verifyCveOnline(
         return out;
       }
       if (j.totalResults === 0) nvdSawZero = true;
+      else {
+        lastOfflineReason = 'NVD returned no usable CVE record';
+        sawTransientError = true;
+      }
     } else if (r.status === 404) {
       nvdSawZero = true;
     } else {
       lastOfflineReason = `NVD HTTP ${r.status}`;
+      sawTransientError = true;
     }
   } catch (err) {
     lastOfflineReason = `NVD unreachable (${(err as Error).message || 'network error'})`;
+    sawTransientError = true;
   }
 
   // 2. CVE.org / MITRE CVE Services v5
@@ -277,12 +286,17 @@ export async function verifyCveOnline(
         };
         setLru(cveId, out, POSITIVE_TTL_MS, now);
         return out;
+      } else {
+        lastOfflineReason = 'MITRE CVE returned no usable record';
+        sawTransientError = true;
       }
     } else {
       lastOfflineReason = `MITRE CVE HTTP ${rm.status}`;
+      sawTransientError = true;
     }
   } catch (err) {
     lastOfflineReason = `MITRE CVE unreachable (${(err as Error).message || 'network error'})`;
+    sawTransientError = true;
   }
 
   // 3. CIRCL CVE API
@@ -324,13 +338,34 @@ export async function verifyCveOnline(
           setLru(cveId, out, POSITIVE_TTL_MS, now);
           return out;
         }
-        circlSawNotFound = true;
+        lastOfflineReason = 'CIRCL returned no usable CVE record';
+        sawTransientError = true;
       }
     } else {
       lastOfflineReason = `CIRCL HTTP ${r2.status}`;
+      sawTransientError = true;
     }
   } catch (err) {
     lastOfflineReason = `CIRCL unreachable (${(err as Error).message || 'network error'})`;
+    sawTransientError = true;
+  }
+
+  // Any unreachable or malformed registry makes "not found" unprovable.
+  if (sawTransientError) {
+    return {
+      cveId,
+      existsOnInternet: null,
+      source: 'offline-fallback',
+      publishedScore: null,
+      publishedVector: null,
+      cwe: null,
+      officialSummary: null,
+      publishedAt: null,
+      checkedAt: new Date().toISOString(),
+      sourcesChecked: [...sourcesChecked],
+      cvssVersion: null,
+      offlineReason: lastOfflineReason ?? 'One or more CVE registries did not return a definitive answer',
+    };
   }
 
   if (nvdSawZero || mitreSawNotFound || circlSawNotFound) {

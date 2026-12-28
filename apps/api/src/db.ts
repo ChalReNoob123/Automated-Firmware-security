@@ -122,7 +122,7 @@ const SIEM_CHAIN_KEY =
   process.env.SESSION_SECRET ||
   'sentinelforge-dev-siem-integrity-key';
 
-function hashSiemEntry(entry: Omit<SiemAuditRecord, 'seq' | 'entryHash'>): string {
+export function hashSiemEntry(entry: Omit<SiemAuditRecord, 'seq' | 'entryHash'>): string {
   const token = jwt.sign(
     {
       e: entry.event,
@@ -199,6 +199,61 @@ export function verifyAuditChain(): { intact: boolean; checked: number; brokenAt
   return { intact: true, checked: siemRing.length };
 }
 
+export interface SiemChainRow {
+  seq: number;
+  orgId: string | null;
+  userId: string | null;
+  targetId: string | null;
+  event: string;
+  severity: SiemAuditRecord['severity'];
+  ip: string | null;
+  at: string;
+  prevHash: string;
+  entryHash: string;
+}
+
+// Verify an ordered audit chain supplied in keyset-paginated batches. The chain
+// may be longer than any single page — the previous batch's tail hash is carried
+// forward so a break or rewrite across a page boundary is still detected.
+export async function verifySiemRowBatches(
+  fetchBatch: (afterSeq: number, limit: number) => Promise<SiemChainRow[]>,
+  limit = 1000
+): Promise<{ intact: boolean; checked: number; brokenAtSeq?: number }> {
+  const pageSize = Math.max(1, limit);
+  let checked = 0;
+  let afterSeq = 0;
+  let prevEntryHash: string | null = null;
+  for (;;) {
+    const rows = await fetchBatch(afterSeq, pageSize);
+    for (let i = 0; i < rows.length; i++) {
+      if (checked > 0 && checked % 64 === 0) {
+        await new Promise<void>((r) => setImmediate(r));
+      }
+      const row = rows[i];
+      const expected = hashSiemEntry({
+        event: row.event,
+        severity: row.severity,
+        orgId: row.orgId,
+        userId: row.userId,
+        targetId: row.targetId,
+        ip: row.ip,
+        at: row.at,
+        prevHash: row.prevHash,
+      });
+      if (expected !== row.entryHash || (prevEntryHash !== null && row.prevHash !== prevEntryHash)) {
+        return { intact: false, checked: checked + 1, brokenAtSeq: row.seq };
+      }
+      prevEntryHash = row.entryHash;
+      checked++;
+    }
+    if (rows.length < pageSize) break;
+    const lastSeq = rows[rows.length - 1].seq;
+    if (lastSeq <= afterSeq) break;
+    afterSeq = lastSeq;
+  }
+  return { intact: true, checked };
+}
+
 let verifyChainCache: { val: { intact: boolean; checked: number; brokenAtSeq?: number }; expiresAt: number } | null = null;
 
 export async function verifyAuditChainAsync(): Promise<{ intact: boolean; checked: number; brokenAtSeq?: number }> {
@@ -209,35 +264,26 @@ export async function verifyAuditChainAsync(): Promise<{ intact: boolean; checke
   let res: { intact: boolean; checked: number; brokenAtSeq?: number };
   if (pool) {
     try {
-      const r = await pool.query(
-        `SELECT seq, org_id, user_id, target_id, event, severity, host(ip) AS ip, prev_hash, entry_hash, created_at
-         FROM siem_events ORDER BY seq ASC LIMIT 2000`
-      );
-      const rows = r.rows;
-      let brokenAtSeq: number | undefined;
-      let checked = rows.length;
-      for (let i = 0; i < rows.length; i++) {
-        if (i > 0 && i % 64 === 0) {
-          await new Promise<void>((r) => setImmediate(r));
-        }
-        const row = rows[i];
-        const expected = hashSiemEntry({
-          event: String(row.event),
-          severity: row.severity as SiemAuditRecord['severity'],
+      const db = pool;
+      res = await verifySiemRowBatches(async (afterSeq, limit) => {
+        const r = await db.query(
+          `SELECT seq, org_id, user_id, target_id, event, severity, host(ip) AS ip, prev_hash, entry_hash, created_at
+           FROM siem_events WHERE seq > $1 ORDER BY seq ASC LIMIT $2`,
+          [afterSeq, limit]
+        );
+        return r.rows.map((row) => ({
+          seq: Number(row.seq),
           orgId: (row.org_id as string | null) ?? null,
           userId: (row.user_id as string | null) ?? null,
           targetId: (row.target_id as string | null) ?? null,
+          event: String(row.event),
+          severity: row.severity as SiemAuditRecord['severity'],
           ip: (row.ip as string | null) ?? null,
           at: new Date(row.created_at as string | Date).toISOString(),
           prevHash: String(row.prev_hash),
-        });
-        if (expected !== String(row.entry_hash) || (i > 0 && String(row.prev_hash) !== String(rows[i - 1].entry_hash))) {
-          checked = i + 1;
-          brokenAtSeq = Number(row.seq);
-          break;
-        }
-      }
-      res = brokenAtSeq !== undefined ? { intact: false, checked, brokenAtSeq } : { intact: true, checked };
+          entryHash: String(row.entry_hash),
+        }));
+      }, 1000);
       verifyChainCache = { val: res, expiresAt: Date.now() + 3000 };
       return res;
     } catch {

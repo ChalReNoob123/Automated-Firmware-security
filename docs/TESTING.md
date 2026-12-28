@@ -56,10 +56,17 @@ Suites:
   `severity-class-estimate`), `confirmedZeroDay: false` invariant, dossier
   summary semantics, hardened pentest zero-CVSS/`basis: none`, and
   device-test/record default `cvss: 0`.
+- `deep_hardening.test.ts` — **new**: atomic refresh-token and one-time-token
+  consumption (including concurrent `/refresh` requests), SSO RelayState expiry
+  and single use, CVE verifier partial-registry-outage/malformed indeterminate
+  results (no false negative cache), cross-tenant reference rejection on
+  hunt/device-tests/dynamic-run, omitted-input hunt honesty, `/siem/live` org
+  scoping helper, paginated >2000-row audit-chain verification/tamper detection,
+  and generic auth/OAuth error bodies.
 - Plus additional route/quality/account suites exercised by `vitest run`.
 
 ### 2.2 Workers (`apps/workers/tests/`, Vitest)
-- 7 test files / 74 tests covering ELF/architecture decoding, container
+- 8 test files / 77 tests covering ELF/architecture decoding, container
   unpacking probes, zero-day evidence grading, QEMU twin arch mapping, static
   and symbolic analysis, consensus rules, and related stages.
 
@@ -68,7 +75,7 @@ Suites:
 - `packages/mcp-servers`: 8 tests for tool registry and EPSS bridge.
 
 ### 2.4 Web contract tests (`apps/web/tests/`, Node test runner)
-10 files / 47 tests. These are source-level contract tests (no browser):
+10 files / 51 tests. These are source-level contract tests (no browser):
 - `hydration.test.mjs` — SSR/hydration patterns and **pinned report tokens**
   (`CONFIRMED CVEs`, `EXECUTED TESTS`, `CycloneDX VEX 1.5`).
 - `perf_help_ui.test.mjs` — help guide coverage, perf HUD, telemetry buffer,
@@ -122,7 +129,12 @@ final verification notes.
   self-contained org/session helper with TOTP).
 - Give tests that perform live external lookups (NVD/CIRCL/MITRE) a 30 s
   timeout and assert provenance fields rather than relying on network
-  availability; offline lookups must not fabricate results.
+  availability; offline lookups must not fabricate results. Prefer the
+  `opts.fetchFn` seam or `setCveFetchForTest` so tests never depend on the
+  public internet.
+- Tests that mutate environment variables for a single case (e.g.
+  `SSO_SHARED_SECRET`, `SSO_STATE_SECRET`, `GOOGLE_CLIENT_ID`, `DATABASE_URL`)
+  must restore or delete them in `finally` so later cases are unaffected.
 - Keep honesty invariants asserted:
   - never expect `confirmedZeroDay: true` from a correlation/precedent;
   - estimates carry a basis (`cvssBasis`, `metrics.*Basis`);
@@ -139,14 +151,14 @@ final verification notes.
 | Suite | Command | Result |
 |---|---|---|
 | Root typecheck | `npm run typecheck` | clean |
-| Build all workspaces | `npm run build:workspaces` | clean (29 web routes) |
-| Web tests | part of `npm run test:workspaces` | 10 files / 47 tests pass |
-| Workers tests | part of `npm run test:workspaces` | 7 files / 74 tests pass |
-| Graph-service tests | part of `npm run test:workspaces` | 5 tests pass |
-| MCP servers tests | part of `npm run test:workspaces` | 8 tests pass |
-| API tests | part of `npm run test:workspaces` | 15 files / 133 tests pass |
+| Build all workspaces | `npm run build:workspaces` | clean (31 web routes) |
+| Web tests | part of `npm run test:workspaces` | 10 files / 51 tests pass |
+| Workers tests | part of `npm run test:workspaces` | 8 files / 77 tests pass |
+| Graph-service tests | part of `npm run test:workspaces` | 1 file / 5 tests pass |
+| MCP servers tests | part of `npm run test:workspaces` | 1 file / 8 tests pass |
+| API tests | part of `npm run test:workspaces` | 18 files / 148 tests pass |
 | E2E (built production API + web) | `npm run test:e2e` | 3 tests pass |
-| Production audit | `npm run audit:prod` | see final commit verification note |
+| Production audit | `npm run audit:prod` | 0 vulnerabilities |
 
 Exact counts may grow as tests are added; consult the command output for the
 current numbers.

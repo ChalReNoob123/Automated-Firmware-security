@@ -128,6 +128,7 @@ production demo-graph gating, Device Lab host probing, and built web pages/stati
 
 - [Nine-Part Expert Plan & Verification Matrix](./docs/EXPERT_PLAN.md)
 - [Professional Plan for Requirements 10–17](./docs/PROFESSIONAL_PLAN.md)
+- [Deep Analysis & Hardening Plan](./docs/DEEP_ANALYSIS_PLAN.md)
 - [Architecture Overview & Scalability Review](./docs/ARCHITECTURE.md)
 - [API Reference](./docs/API.md)
 - [Deployment Guide (Local, Vercel, Kubernetes)](./docs/DEPLOYMENT.md)

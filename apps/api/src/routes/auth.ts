@@ -21,6 +21,8 @@ import {
 } from '../auth.js';
 import { requireAuth, requirePerm } from '../middleware/rbac.js';
 import {
+  consumeOneTimeToken,
+  consumeRefresh,
   countUnusedRecoveryCodes,
   createOrg,
   createUser,
@@ -29,7 +31,6 @@ import {
   findUserById,
   findUserByIdentifier,
   hashPassword,
-  isAccessRevoked,
   listActiveRefreshForUser,
   listOrgUsers,
   replaceRecoveryCodes,
@@ -374,32 +375,37 @@ router.post('/refresh', async (req, res) => {
   if (!tok) return res.status(401).json({ error: 'No refresh token' });
   try {
     const payload = verifyRefresh(tok);
-    const rec = await findRefresh(payload.jti);
-    if (!rec) return res.status(401).json({ error: 'Invalid refresh token' });
-    if (rec.revoked) {
-      if (rec.reason === 'rotated') {
-        // THEFT SIGNAL: a rotated-out token was replayed → assume theft, kill
-        // the whole family for this user and log it loudly.
-        await revokeAllRefreshForUser(rec.user_id);
-        await audit('refresh_reuse_detected', { userId: rec.user_id, ip: req.ip });
-        return res.status(401).json({ error: 'Refresh token reuse detected — all sessions revoked' });
+    // Atomic compare-and-rotate: only one concurrent request can consume a live
+    // token. Losing the race falls through to the replay/revocation classifier.
+    const consumed = await consumeRefresh(payload.jti);
+    if (!consumed) {
+      const rec = await findRefresh(payload.jti);
+      if (!rec) return res.status(401).json({ error: 'Invalid refresh token' });
+      if (rec.revoked) {
+        if (rec.reason === 'rotated') {
+          // THEFT SIGNAL: a rotated-out token was replayed → assume theft, kill
+          // the whole family for this user and log it loudly.
+          await revokeAllRefreshForUser(rec.user_id);
+          await audit('refresh_reuse_detected', { userId: rec.user_id, ip: req.ip });
+          return res.status(401).json({ error: 'Refresh token reuse detected — all sessions revoked' });
+        }
+        // Owner-revoked (device revoked / logged out / password rotation): the
+        // legitimate holder replaying it is EXPECTED — quiet death, no family
+        // kill, otherwise revoking one device would sign out the whole account.
+        await audit('refresh_revoked_replay', { userId: rec.user_id, ip: req.ip });
+        return res.status(401).json({ error: 'Session was revoked' });
       }
-      // Owner-revoked (device revoked / logged out / password rotation): the
-      // legitimate holder replaying it is EXPECTED — quiet death, no family
-      // kill, otherwise revoking one device would sign out the whole account.
-      await audit('refresh_revoked_replay', { userId: rec.user_id, ip: req.ip });
-      return res.status(401).json({ error: 'Session was revoked' });
+      // Unknown or expired (expires_at <= now): invalid.
+      return res.status(401).json({ error: 'Invalid refresh token' });
     }
-    if (rec.expires_at < Date.now()) return res.status(401).json({ error: 'Invalid refresh token' });
     const user = await findUserById(payload.sub);
     if (!user) return res.status(401).json({ error: 'User not found' });
-    await revokeRefresh(payload.jti, 'rotated');
     const access = signAccess({ id: user.id, orgId: user.org_id, role: user.role });
     // Sliding session: re-issue for the presented token's remaining lifetime
     // (rounded up, 1..30 days). A "remember me for 30 days" login used to
     // silently degrade to 7 days on the first refresh — now the session class
     // survives rotation in both the postgres and memory stores.
-    const remainingDays = Math.ceil((rec.expires_at - Date.now()) / 86_400_000);
+    const remainingDays = Math.ceil((consumed.expires_at - Date.now()) / 86_400_000);
     const days = Math.max(1, Math.min(30, remainingDays || 7));
     const refresh = signRefresh({ id: user.id }, days);
     await storeRefresh(refresh.jti, user.id, refresh.expiresAt);
@@ -659,8 +665,7 @@ async function consumeOAuthState(
   if (!jti || provider !== expectedProvider || (mode !== 'login' && mode !== 'signup')) {
     return null;
   }
-  if (await isAccessRevoked(jti)) return null;
-  await revokeAccess(jti, Date.now() + 10 * 60_000);
+  if (!(await consumeOneTimeToken(jti, Date.now() + 10 * 60_000))) return null;
   return { mode, next: sanitizeNextPath(claims.next) };
 }
 
@@ -936,9 +941,28 @@ router.get('/oauth/:provider/callback', async (req, res) => {
 
 const SSO_EPHEMERAL_STATE_KEY = randomBytes(32).toString('hex');
 const USED_SAML_NONCES = new Map<string, number>();
+// RelayState is HMAC-signed over `<issuedAt>.<random>:<entityId>`. Embedding the
+// issue time in the nonce lets the callback enforce a real expiry, so an old
+// consumed nonce cannot become replayable after it falls out of the replay map.
+const SSO_STATE_TTL_MS = 10 * 60 * 1000;
+const SSO_CLOCK_SKEW_MS = 30 * 1000;
 
 function getSsoStateSecret(): string {
   return process.env.SSO_STATE_SECRET?.trim() || process.env.JWT_SECRET?.trim() || SSO_EPHEMERAL_STATE_KEY;
+}
+
+function pruneUsedSsoNonces(now: number): void {
+  if (USED_SAML_NONCES.size === 0) return;
+  for (const [k, exp] of USED_SAML_NONCES.entries()) {
+    if (exp <= now) USED_SAML_NONCES.delete(k);
+  }
+  // Bound memory even under a flood of fresh states. Evicting here is safe
+  // because every state also expires cryptographically via its embedded time.
+  while (USED_SAML_NONCES.size > 4096) {
+    const oldest = USED_SAML_NONCES.keys().next().value;
+    if (oldest === undefined) break;
+    USED_SAML_NONCES.delete(oldest);
+  }
 }
 
 function safeHexEqual(a: string, b: string): boolean {
@@ -956,7 +980,7 @@ router.get('/sso/saml', (_req, res) => {
   const entityId = process.env.SSO_ENTITY_ID?.trim() || 'sentinelforge-sp';
   const apiBase = (process.env.PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
   const callbackUrl = process.env.SSO_CALLBACK_URL?.trim() || `${apiBase}/v1/auth/sso/callback`;
-  const nonce = randomBytes(16).toString('hex');
+  const nonce = `${Date.now()}.${randomBytes(16).toString('hex')}`;
   const sig = createHmac('sha256', getSsoStateSecret()).update(`${nonce}:${entityId}`).digest('hex').slice(0, 32);
   const state = `${nonce}.${sig}`;
   if (!idpUrl) {
@@ -975,18 +999,29 @@ router.post('/sso/callback', async (req, res) => {
   const p = z.object({ email: z.string().email(), state: z.string().min(10), assertionHmac: z.string().min(16) }).safeParse(req.body);
   if (!p.success) return res.status(400).json({ error: 'email, state, and assertionHmac required' });
 
-  const [nonce, sig] = p.data.state.split('.');
+  const stateParts = p.data.state.split('.');
+  const sig = stateParts.pop() ?? '';
+  const nonce = stateParts.join('.');
   const entityId = process.env.SSO_ENTITY_ID?.trim() || 'sentinelforge-sp';
   const expectedStateSig = createHmac('sha256', getSsoStateSecret()).update(`${nonce}:${entityId}`).digest('hex').slice(0, 32);
   const now = Date.now();
-  if (USED_SAML_NONCES.size > 4096) {
-    for (const [k, exp] of USED_SAML_NONCES.entries()) {
-      if (exp <= now) USED_SAML_NONCES.delete(k);
-    }
-    if (USED_SAML_NONCES.size > 4096) USED_SAML_NONCES.clear();
-  }
-  if (!nonce || !sig || !safeHexEqual(sig, expectedStateSig) || USED_SAML_NONCES.has(nonce)) {
-    return res.status(401).json({ error: 'Invalid or replayed SSO state' });
+  const [issuedAtRaw, nonceRandom] = nonce.split('.');
+  const issuedAt = Number(issuedAtRaw);
+  const stateFresh =
+    Boolean(nonceRandom) &&
+    Number.isFinite(issuedAt) &&
+    issuedAt <= now + SSO_CLOCK_SKEW_MS &&
+    now - issuedAt <= SSO_STATE_TTL_MS;
+  pruneUsedSsoNonces(now);
+  const alreadyUsed = USED_SAML_NONCES.get(nonce);
+  if (
+    !nonce ||
+    !sig ||
+    !stateFresh ||
+    !safeHexEqual(sig, expectedStateSig) ||
+    (alreadyUsed !== undefined && alreadyUsed > now)
+  ) {
+    return res.status(401).json({ error: 'Invalid, expired, or replayed SSO state' });
   }
 
   const emailLower = p.data.email.toLowerCase();
@@ -995,7 +1030,11 @@ router.post('/sso/callback', async (req, res) => {
   if (!safeHexEqual(p.data.assertionHmac, expectedHmac) && !safeHexEqual(p.data.assertionHmac, legacySha256)) {
     return res.status(401).json({ error: 'Invalid IdP assertion signature' });
   }
-  USED_SAML_NONCES.set(nonce, now + 10 * 60 * 1000);
+  const nonceExpiry = issuedAt + SSO_STATE_TTL_MS + SSO_CLOCK_SKEW_MS;
+  if (!(await consumeOneTimeToken(`sso:${entityId}:${nonce}`, nonceExpiry))) {
+    return res.status(401).json({ error: 'Invalid, expired, or replayed SSO state' });
+  }
+  USED_SAML_NONCES.set(nonce, nonceExpiry);
 
   const user = await findUserByIdentifier(p.data.email);
   if (!user) return res.status(404).json({ error: 'User not provisioned in organization' });

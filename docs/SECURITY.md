@@ -57,10 +57,14 @@ provider quota, so the review was completed inline.
 - Access tokens: JWT HS256, short expiry (15 min), verified issuer/audience;
   revocation denylist checked for access tokens and WebSocket upgrades.
 - Refresh tokens: 7 days (30 with "remember me"), rotated on use, stored as
-  hashed/sealed records; replay of a rotated token (`reason = 'rotated'`)
-  triggers reuse detection, revokes the token family, and writes a
-  `refresh_reuse_detected` audit event. Explicitly revoked sessions (`reason =
-  'revoked'`) fail quietly without killing other devices.
+  hashed/sealed records. Rotation is an **atomic consume** (`consumeRefresh`:
+  conditional `UPDATE ... WHERE revoked=FALSE AND expires_at > now RETURNING`
+  in PostgreSQL, synchronous check-and-set in memory), so concurrent requests
+  carrying one cookie can mint at most one token pair. Replay of a rotated
+  token (`reason = 'rotated'`) triggers reuse detection, revokes the token
+  family, and writes a `refresh_reuse_detected` audit event. Explicitly
+  revoked sessions (`reason = 'revoked'`) fail quietly without killing other
+  devices.
 - Refresh cookie is AES-256-GCM sealed (`sealRefreshCookie`), `HttpOnly`,
   `SameSite`, `Secure` in HTTPS environments (`COOKIE_SECURE` override).
 - TOTP 2FA required for new logins; recovery codes are single-use and stored
@@ -68,9 +72,13 @@ provider quota, so the review was completed inline.
   recovery codes.
 - Account lockout after repeated failed logins (`failed_attempts`,
   `locked_until`) plus per-IP and per-identifier login limiters.
-- OAuth/SSO state is HMAC-signed; secrets compare with `timingSafeEqual` where
-  applicable. Invites restrict roles to `Admin/Analyst/Viewer/Auditor` (Owner is
-  signup-only).
+- OAuth/SSO state is HMAC-signed and single-use via atomic consumption
+  (`consumeOneTimeToken` / `INSERT ... ON CONFLICT DO NOTHING`), so concurrent
+  callbacks cannot redeem the same state twice. SAML RelayState embeds its
+  issue time (`<issuedAt>.<random>.<hmac>`), expires after 10 minutes, bounds
+  the replay map without clearing live entries, and persists consumed nonces.
+  Secrets compare with `timingSafeEqual` where applicable. Invites restrict
+  roles to `Admin/Analyst/Viewer/Auditor` (Owner is signup-only).
 - Password policy requires length ≥10 and upper/lower/digit/special classes;
   change-password requires current password and resets lockout counters.
 - No tokens or secrets are persisted in browser localStorage in the web client
@@ -82,7 +90,9 @@ provider quota, so the review was completed inline.
   `read:audit`, `triage:write`); Owner is the only `*` role.
 - Every store read/write is scoped by `org_id`; IDs alone are never
   authorization. Emulator sessions and pipeline runs carry mandatory `org_id`
-  (migration 004).
+  (migration 004). Optional cross-references on hunt, device-test, and
+  dynamic-run payloads (`deviceId`, `firmwareId`, `sessionId`) are validated
+  against the caller's org and rejected with 404 before any write.
 - Attestation gate (`requireAttestation` after `requireAuth` + permission) is
   enforced on firmware upload, pipeline runs, emulator actions, patch
   verification, network audit, pentest, zero-day hunt, and dynamic attack runs.
@@ -115,6 +125,11 @@ provider quota, so the review was completed inline.
   8 KB frames, 512 KB send buffer, 30 s heartbeat with dead-client reaping,
   server-side clamping of cursor coordinates and string fields, org-scoped
   event delivery, audit events only to roles with audit visibility.
+- Live SIEM SSE (`/v1/ops/siem/live`) delivers only events whose `orgId` is
+  non-null and equal to the caller's org (`siemRecordVisibleToOrg`); org-less
+  events (e.g. unauthenticated login failures) are never broadcast to tenants.
+- Client-facing error bodies for internal failures are generic; validation and
+  worker-reason messages are preserved where they are intentional user input.
 
 ### Availability & data protection
 - Tiered rate limits: global, auth (60/15 min prod), session, login, Copilot
@@ -128,7 +143,10 @@ provider quota, so the review was completed inline.
   API/UI report `encryptedAtRest: false` rather than claiming encryption.
 - Audit/SIEM events are hash-chained with a key derived from
   `SIEM_CHAIN_SECRET` (or fallback); migration 014 removes FK cascade effects so
-  deleting users/orgs cannot invalidate historical chain links.
+  deleting users/orgs cannot invalidate historical chain links. PostgreSQL
+  verification keyset-paginates the entire chain in 1000-row batches
+  (`verifySiemRowBatches`) and carries the previous batch tail hash across page
+  boundaries, so entries after row 2000 are verified too (3 s verdict cache).
 - `/ready` reports persistence mode honestly and fails fast when DB health
   probes fail.
 
@@ -171,7 +189,26 @@ counts only `confirmedZeroDay === true` (normally 0), while new
 - **UX/accessibility:** added `<main id="sf-main-content" tabIndex={-1}>`
   landmark matching the existing skip link.
 
-### 4.3 Verified negative results (no change required)
+### 4.3 Deep analysis hardening pass
+
+A second review after the requirements 10–17 work found and fixed the
+following; full detail, design notes, and tests are in
+[`DEEP_ANALYSIS_PLAN.md`](./DEEP_ANALYSIS_PLAN.md).
+
+| # | Severity | Finding | Resolution |
+|---|---|---|---|
+| D1 | High | Refresh rotation was non-atomic (find-then-revoke race could mint two token pairs). | Atomic `consumeRefresh` in both stores; `/refresh` rewritten around consume-first and replay classification. |
+| D2 | High | OAuth state single-use check/revoke was racy under concurrent callbacks. | Atomic `consumeOneTimeToken` (`ON CONFLICT DO NOTHING`) used for OAuth state and SSO nonces. |
+| D3 | Medium | SSO RelayState nonces never expired and the replay map could be `.clear()`ed under load, reviving live nonces. | Timestamped HMAC state with 10-minute TTL + skew, prune-only bounded replay map, durable single-use key, last-dot state parsing. |
+| D4 | Medium | Partial registry outage/malformed payload could produce and cache `existsOnInternet: false`. | Any transient/malformed registry returns uncached `existsOnInternet: null`; absence requires definitive answers across registries. |
+| D5 | Medium | PostgreSQL audit verification stopped at 2000 rows, missing later tampering. | Keyset-paginated `verifySiemRowBatches` with cross-batch `prev_hash` linkage. |
+| D6 | Medium | Optional hunt/device-test/dynamic-run references were not checked against caller org. | Org-membership validation with 404 before side effects. |
+| D7 | Medium | Zero-day hunt substituted fabricated default ports/TLS/Secure Boot when inputs were omitted and printed them as reported. | Only reported inputs are evaluated; omitted fields are listed as not reported/not assumed. |
+| D8 | Low/Medium | Dynamic-run endpoint audit silently used assumed defaults. | Empirical step carries `inputBasis=reported` or `reported+assumed-test-default(...)`. |
+| D9 | Medium | `/siem/live` broadcast org-less events to every tenant stream. | Strict non-null matching-org filter (`siemRecordVisibleToOrg`). |
+| D10 | Low/Medium | Internal error details leaked in generic 401/500/OAuth/poll failure responses (CWE-209). | Generic client messages; pinned provider `access_denied` redirect and validation messages unchanged. |
+
+### 4.4 Verified negative results (no change required)
 - The prior-round controls for auth/session/cookie sealing, RBAC/tenant scoping,
   CSRF/origin checks, proxy guards, WAF/smuggling guards, rate limits,
   WebSocket caps/validation, firmware AES-GCM sealing, and audit hash chain were
@@ -233,8 +270,11 @@ Security-relevant automated coverage:
   `account.test.ts` (lockout, recovery codes, sessions, role changes),
   `oauth_copilot.test.ts` (OAuth/SSO and Copilot gating),
   `honesty_labels.test.ts` (provenance and no fabricated scores),
-  `api.test.ts` / `cve_verify.test.ts` / `postgres.test.ts` (routes, live
-  verification handling, persistence).
+  `deep_hardening.test.ts` (atomic refresh/one-time consumption, SSO state
+  expiry, CVE partial-outage handling, cross-tenant reference rejection,
+  omitted-input honesty, SIEM org scoping, paginated audit chain, generic
+  errors), and `api.test.ts` / `cve_verify.test.ts` / `postgres.test.ts`
+  (routes, live verification handling, persistence).
 - Web: `hydration.test.mjs`, `perf_help_ui.test.mjs`,
   `attacks_reports_copilot.test.mjs`, `honesty_a11y.test.mjs` (source
   contracts for labels, skip link/main landmark, no client-side zero-day

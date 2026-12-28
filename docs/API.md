@@ -37,6 +37,8 @@ Read routes with only `requireAuth` are scoped to `req.user.org`.
 - JSON bodies reject prototype-pollution keys (`__proto__`, `constructor`,
   `prototype`) and excessive nesting.
 - Every response includes `x-request-id`; errors are JSON `{ "error": "..." }`.
+  Unexpected internal failures return generic messages (no stack traces or
+  raw exception text); validation and worker-reason fields are unchanged.
 - Standard status codes: `200`, `201`, `202`, `400` validation, `401` auth,
   `403` RBAC/attestation/origin, `404`, `413` oversized, `415` bad content type,
   `429` rate limited, `503` readiness failure.
@@ -76,7 +78,7 @@ Operations that emit CVE/CVSS/EPSS/risk values include provenance fields:
 | POST | `/signup` | none | Create org + Owner account (`orgName`, `username`, `email`, `password`) |
 | POST | `/login` | none | Login by email/username + password; returns `tempToken` for TOTP step (or tokens/cookie depending on enrollment) |
 | POST | `/verify-2fa` | none | Complete TOTP step (`tempToken`, `code`); issues access token + sealed refresh cookie |
-| POST | `/refresh` | cookie | Rotate refresh token and issue new access token; reuse detection revokes token family |
+| POST | `/refresh` | cookie | Atomically consume/rotate the refresh token (at most one concurrent request wins) and issue new access token; replay of a rotated token revokes the token family |
 | POST | `/logout` | Bearer | Revoke current session and clear refresh cookie |
 | GET | `/me` | Bearer | Current principal and org |
 | GET | `/sessions` | Bearer | List active sessions |
@@ -90,8 +92,8 @@ Operations that emit CVE/CVSS/EPSS/risk values include provenance fields:
 | POST | `/oauth/google/token` | none | Exchange Google credential for session |
 | GET | `/oauth/:provider/start` | none | Start OAuth redirect (`google`/`github`) |
 | GET | `/oauth/:provider/callback` | none | OAuth callback |
-| GET | `/sso/saml` | none | SAML login metadata/redirect |
-| POST | `/sso/callback` | none | SAML/OIDC assertion callback (signed request verification) |
+| GET | `/sso/saml` | none | SAML login metadata/redirect; returns timestamped HMAC-signed `state` valid 10 minutes |
+| POST | `/sso/callback` | none | SAML/OIDC assertion callback; verifies state signature + expiry and consumes the state atomically (single use) |
 | POST | `/invite` | `manage:users` | Invite teammate with role (`Admin`, `Analyst`, `Viewer`, `Auditor`) |
 | POST | `/accept-invite` | none | Accept invite with password |
 | GET | `/audit` | `read:audit` | Auth/security audit entries |
@@ -176,8 +178,8 @@ All routes require Bearer auth; mutations require `scan:run` + attestation.
 | Method | Path | Auth | Description |
 |---|---|---|---|
 | GET | `/siem/stream` | `read:audit` | SIEM event list (`limit` 1–200) + audit chain verification |
-| GET | `/siem/live` | `read:audit` | Server-Sent Events stream of SIEM alerts |
-| GET | `/audit/verify` | `read:audit` | Verify SHA-256 hash chain of audit/SIEM events |
+| GET | `/siem/live` | `read:audit` | Server-Sent Events stream of SIEM alerts; only events with an explicit `orgId` matching the caller's org are delivered (org-less events are never broadcast) |
+| GET | `/audit/verify` | `read:audit` | Verify the keyed hash chain of audit/SIEM events; PostgreSQL verifies the full chain in keyset-paginated batches (no 2000-row cap) including cross-batch linkage |
 | GET | `/watchdog/status` | Bearer | Watchdog loop status |
 | POST | `/watchdog/check` | `read:audit` | Trigger a watchdog check |
 | POST | `/audit/network` | `scan:run` + attestation | Network surface audit (real checks, no invented CVEs) |
@@ -186,17 +188,17 @@ All routes require Bearer auth; mutations require `scan:run` + attestation.
 | Method | Path | Auth | Description |
 |---|---|---|---|
 | POST | `/pentest/run` | `scan:run` + attestation | Run endpoint hardening audit (`openPorts`, `tlsVersion`, `secureBootEnabled`, etc.). Returns `overallPosture`, failed/passed checks, correlated CVEs with bases, and `metrics.cvssBasis` (`none` when no failed signals). No fabricated CVSS fallback. |
-| POST | `/zero-day/hunt` | `scan:run` + attestation | Run hunt over live target profile + `probeText`/`signalsText`. Returns `candidates` (confidence via workers `confidenceOf`, `cvssBasis: 'severity-class-estimate'`, `epss: null`, `epssNote`), `killChainStages`, `confirmedCves` (correlated published N-days with `published-nvd` scores, and CWE class precedents labeled `class-estimate`/`zeroDayClassCandidate`), `disclaimer`, `scoringModel`. Optionally persists high-signal findings (`persistFindings`). |
+| POST | `/zero-day/hunt` | `scan:run` + attestation | Run hunt over live target profile + `probeText`/`signalsText`. Returns `candidates` (confidence via workers `confidenceOf`, `cvssBasis: 'severity-class-estimate'`, `epss: null`, `epssNote`), `killChainStages`, `confirmedCves` (correlated published N-days with `published-nvd` scores, and CWE class precedents labeled `class-estimate`/`zeroDayClassCandidate`), `disclaimer`, `scoringModel`. Only caller-reported posture inputs (`openPorts`, `tlsVersion`, `secureBootEnabled`) are evaluated; omitted inputs are not assumed and are named as not reported in evidence. Supplied `firmwareId` must belong to the caller's org (404 otherwise). Optionally persists high-signal findings (`persistFindings`). |
 | GET | `/zero-day/fleet` | `scan:run` | Fleet rollup per device; rows include `attackSurfaceScoreBasis: 'heuristic-composite'` |
-| POST | `/device-tests/record` | `scan:run` | Record a manual/device test event. Omitted `cvss` defaults to `0`, never a fabricated score; persisted metrics include `cvssBasis`. |
+| POST | `/device-tests/record` | `scan:run` | Record a manual/device test event. Omitted `cvss` defaults to `0`, never a fabricated score; persisted metrics include `cvssBasis`. Supplied `firmwareId` and `sessionId` must belong to the caller's org (404 otherwise). |
 | GET | `/reports/dossier` | Bearer | Org/device dossier (`deviceId`, `limit`). Includes devices, findings with linked CVEs, `confirmedCves` with honesty fields, `testsAndAttacks` with `metrics` and `cvssBasis`, `auditChain`, watchdog incidents. Summary fields: `confirmedZeroDays` (true confirmed zero-days, normally 0), `confirmedFindings` (confidence `Confirmed`), `zeroDayClassCandidates`, `totalConfirmedCves`. |
 
 ### CVE Verification, Dynamic Attacks & Posture
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| POST | `/cve/verify` | Bearer | Live-verify CVE ids against NVD/CIRCL/MITRE. Never invents a match; offline lookups return an explicit "not verified online" state. |
+| POST | `/cve/verify` | Bearer | Live-verify CVE ids against NVD/CIRCL/MITRE. Never invents a match; offline lookups return an explicit "not verified online" state. If any registry fails, throttles, or returns an unusable payload, the result is uncached `existsOnInternet: null` rather than `false`; `false` requires definitive not-found answers. |
 | GET | `/attacks/dynamic-catalog` | `read:devices` | Target-adaptive attack vector catalog derived from real devices/binaries/findings. Vectors include real CWE families, class precedent CVE ids (`cvePrecedent`), and `cvssBasis: 'class-estimate'`. |
-| POST | `/attacks/dynamic-run` | `scan:run` | Execute selected/derived vectors against supplied target config (`protocol`, `openPorts`, `tlsVersion`, `secureBootEnabled`, etc.). Runs real endpoint audit + protocol fuzz primitives; results carry `cvssBasis` and `cveVerification[].confirmedZeroDay === false` for class precedents. |
+| POST | `/attacks/dynamic-run` | `scan:run` | Execute selected/derived vectors against supplied target config (`protocol`, `openPorts`, `tlsVersion`, `secureBootEnabled`, etc.). Runs real endpoint audit + protocol fuzz primitives; results carry `cvssBasis` and `cveVerification[].confirmedZeroDay === false` for class precedents. Empirical `[endpoint-audit]` steps label `inputBasis=reported` or `reported+assumed-test-default(...)` when defaults are used. Supplied `deviceId`/`firmwareId` must belong to the caller's org (404 otherwise). |
 | GET | `/posture/live-recommendations` | Bearer | Live posture/readiness recommendations from org devices/findings/audit chain |
 | GET | `/security-posture` | Bearer | Combined static+self-scan security posture summary |
 | GET | `/spatial/presence` | Bearer | Org XR presence peers (45 s TTL; empty rooms dropped) |

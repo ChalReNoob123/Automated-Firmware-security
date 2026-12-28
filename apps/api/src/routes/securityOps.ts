@@ -37,7 +37,7 @@ import { audit, getSiemEventsAsync, onSiemEvent, pool, verifyAuditChainAsync } f
 import { requireAuth, requirePerm } from '../middleware/rbac.js';
 import { getSecurityTelemetry } from '../middleware/security.js';
 import { requireAttestation } from './devices.js';
-import { createFinding, getFirmware, listDevices, listFindings, listFirmware } from '../store.js';
+import { createFinding, getFirmware, getSessionDoc, listDevices, listFindings, listFirmware } from '../store.js';
 import { getWatchdogIncidentsAsync, runWatchdogCheck } from '../services/watchdog.js';
 import {
   correlateCveSignals,
@@ -88,6 +88,12 @@ router.get('/siem/stream', requireAuth, requirePerm('read:audit'), async (req, r
   });
 });
 
+export function siemRecordVisibleToOrg(rec: { orgId: string | null }, orgId: string): boolean {
+  // Org-less records (e.g. unauthenticated login failures) are not tenant data
+  // and must never be broadcast to every tenant's live SIEM stream.
+  return rec.orgId !== null && rec.orgId === orgId;
+}
+
 // Real-time Server-Sent Events (SSE) push for SIEM alerts
 router.get('/siem/live', requireAuth, requirePerm('read:audit'), (req, res) => {
   const u = userOf(req);
@@ -119,7 +125,7 @@ router.get('/siem/live', requireAuth, requirePerm('read:audit'), (req, res) => {
 
   safeWrite(`event: ready\ndata: ${JSON.stringify({ ok: true, orgId: u.org })}\n\n`);
   unsub = onSiemEvent((rec) => {
-    if (rec.orgId && rec.orgId !== u.org) return;
+    if (!siemRecordVisibleToOrg(rec, u.org)) return;
     safeWrite(`event: siem\ndata: ${JSON.stringify(rec)}\n\n`);
   });
   keepAlive = setInterval(() => {
@@ -295,12 +301,30 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
   if (!dev) return res.status(404).json({ error: 'device not found in your org' });
 
   const orgFwList = await listFirmware(u.org);
+  if (p.data.firmwareId && !orgFwList.some((f) => f.id === p.data.firmwareId)) {
+    return res.status(404).json({ error: 'firmware not found in your org' });
+  }
   const targetFwId = p.data.firmwareId ?? orgFwList.find((f) => f.device_id === dev.id)?.id;
   const fw = targetFwId ? await getFirmware(targetFwId, u.org) : null;
 
   const candidates: ZeroDayCandidate[] = [];
   const transport = dev.transport as 'usb' | 'wifi' | 'ble' | 'zigbee' | 'zwave' | 'uart' | 'jtag';
-  const ports = p.data.openPorts ?? (['wifi', 'ble', 'zigbee', 'zwave'].includes(transport) ? [80, 1883, 8883] : [5555, 443]);
+  // Only caller-reported inputs are evaluated. Omitting an input means "not
+  // reported" — never silently substitute a fabricated posture (open ports,
+  // TLS version, Secure Boot state) and then print it back as reported.
+  const ports = p.data.openPorts ?? [];
+  const reportedInputParts = [`transport=${transport.toUpperCase()}`];
+  if (p.data.openPorts !== undefined) reportedInputParts.push(`ports=[${ports.join(',')}]`);
+  if (p.data.tlsVersion !== undefined) reportedInputParts.push(`TLS=${p.data.tlsVersion}`);
+  if (p.data.secureBootEnabled !== undefined) reportedInputParts.push(`secureBoot=${String(p.data.secureBootEnabled)}`);
+  const omittedInputs = [
+    ...(p.data.openPorts === undefined ? ['ports'] : []),
+    ...(p.data.tlsVersion === undefined ? ['tlsVersion'] : []),
+    ...(p.data.secureBootEnabled === undefined ? ['secureBootEnabled'] : []),
+  ];
+  const reportedInputsSummary =
+    `Reported inputs: ${reportedInputParts.join(', ')}` +
+    (omittedInputs.length ? ` (not reported, not assumed: ${omittedInputs.join(', ')})` : '');
 
   // 1. Firmware Binary + Symbolic + Taint + Entropy + Containers + Hardening Inspection
   let binaryProfile: ReturnType<typeof analyzeBinaryIntelligence> | null = null;
@@ -458,8 +482,8 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
     deviceId: dev.id,
     transport,
     openPorts: ports,
-    tlsVersion: p.data.tlsVersion ?? 'TLSv1.3',
-    secureBootEnabled: p.data.secureBootEnabled ?? true,
+    tlsVersion: p.data.tlsVersion,
+    secureBootEnabled: p.data.secureBootEnabled,
   });
 
   const protocolHits: { protocol: string; execs: number; findings: number; sampleTrace: string[] }[] = [];
@@ -529,7 +553,7 @@ router.post('/zero-day/hunt', requireAuth, requirePerm('scan:run'), requireAttes
       epssNote: EPSS_NOT_APPLICABLE,
       ssvc: ssvcFor(busSeverity),
       engines: ['static', 'protocol-fuzz'],
-      evidence: `Reported inputs: transport=${transport.toUpperCase()}, ports=[${ports.join(',')}], TLS=${p.data.tlsVersion ?? 'TLSv1.3'}, secureBoot=${String(p.data.secureBootEnabled ?? true)}. Audit posture=${endpoint.overallPosture}, score=${endpoint.trafficRiskScore}/100, MODBUS reference-model divergences=${modRes.findings.length}.`,
+      evidence: `${reportedInputsSummary}. Audit posture=${endpoint.overallPosture}, score=${endpoint.trafficRiskScore}/100, MODBUS reference-model divergences=${modRes.findings.length}.`,
       remediation: 'Burn hardware debug fuses (JTAG/SWD), enforce ADB RSA key pinning, and close unauthenticated port 5555/23/502.',
     });
   }
@@ -713,6 +737,16 @@ router.post('/device-tests/record', requireAuth, requirePerm('scan:run'), async 
   const devices = await listDevices(u.org);
   const dev = devices.find((d) => d.id === p.data.deviceId);
   if (!dev) return res.status(404).json({ error: 'device not found in your org' });
+  if (p.data.firmwareId) {
+    const orgFirmware = await listFirmware(u.org);
+    if (!orgFirmware.some((f) => f.id === p.data.firmwareId)) {
+      return res.status(404).json({ error: 'firmware not found in your org' });
+    }
+  }
+  if (p.data.sessionId) {
+    const session = await getSessionDoc(u.org, p.data.sessionId);
+    if (!session) return res.status(404).json({ error: 'emulator session not found in your org' });
+  }
 
   const cvesConfirmed = correlateCveSignals({
     signalsText: [p.data.name, p.data.verdict, ...p.data.steps, p.data.signalsText ?? ''].join('\n'),
@@ -1123,6 +1157,18 @@ router.post('/attacks/dynamic-run', requireAuth, requirePerm('scan:run'), async 
     return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid dynamic attack run payload' });
   }
   const u = userOf(req);
+  if (parsed.data.deviceId) {
+    const devices = await listDevices(u.org);
+    if (!devices.some((d) => d.id === parsed.data.deviceId)) {
+      return res.status(404).json({ error: 'device not found in your org' });
+    }
+  }
+  if (parsed.data.firmwareId) {
+    const orgFirmware = await listFirmware(u.org);
+    if (!orgFirmware.some((f) => f.id === parsed.data.firmwareId)) {
+      return res.status(404).json({ error: 'firmware not found in your org' });
+    }
+  }
   const outcome = await executeDynamicAttackRun(u.org, parsed.data);
   if (parsed.data.deviceId) {
     await recordDeviceTestEvent({
