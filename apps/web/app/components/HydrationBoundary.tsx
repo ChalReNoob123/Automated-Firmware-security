@@ -18,8 +18,9 @@ export function HydrationRouteTracker() {
 
   useEffect(() => {
     hydrationEngine.activateRoute(pathname);
-    const raf = requestAnimationFrame(() => {
-      hydrationEngine.markRouteInteractive();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) hydrationEngine.markRouteInteractive();
     });
     const win = window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
@@ -33,7 +34,7 @@ export function HydrationRouteTracker() {
       timerId = window.setTimeout(() => hydrationEngine.markRouteIdleComplete(), 220);
     }
     return () => {
-      cancelAnimationFrame(raf);
+      cancelled = true;
       if (idleId) win.cancelIdleCallback?.(idleId);
       if (timerId) window.clearTimeout(timerId);
     };

@@ -19,7 +19,7 @@ const csp = [
   `script-src 'self' 'unsafe-inline'${scriptEval} https://accounts.google.com/gsi/client`,
   "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style", // the design system styles elements inline
   "img-src 'self' data: blob: https://lh3.googleusercontent.com",
-  `connect-src 'self' ${API_ORIGIN} ${WS_ORIGIN} https://accounts.google.com https://oauth2.googleapis.com${devConnectOrigins}`,
+  `connect-src 'self' blob: ${API_ORIGIN} ${WS_ORIGIN} https://accounts.google.com https://oauth2.googleapis.com${devConnectOrigins}`,
   "frame-src 'self' https://accounts.google.com",
   "font-src 'self' data:",
   "object-src 'none'",
@@ -33,6 +33,7 @@ const nextConfig = {
   poweredByHeader: false,
   compress: true,
   productionBrowserSourceMaps: false,
+  allowedDevOrigins: ['127.0.0.1', 'localhost'],
   // Tree-shake barrel-heavy client libraries so route bundles only pay for the
   // symbols they actually import (the app imports three/framer-motion widely).
   experimental: {
@@ -51,13 +52,16 @@ const nextConfig = {
       : undefined,
   async headers() {
     return [
-      // Content-hashed Next build assets are safe to cache for a year (Vercel's
-      // edge CDN already serves them; explicit immutable headers avoid repeat
-      // conditional requests on every navigation).
-      {
-        source: '/_next/static/:path*',
-        headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
-      },
+      // Content-hashed Next build assets are safe to cache for a year in production only
+      // (applying immutable headers in dev breaks Turbopack HMR/chunk reloads).
+      ...(process.env.NODE_ENV === 'production'
+        ? [
+            {
+              source: '/_next/static/:path*',
+              headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
+            },
+          ]
+        : []),
       {
         source: '/devices/:path*',
         headers: [

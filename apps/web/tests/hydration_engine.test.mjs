@@ -48,10 +48,14 @@ test('Multi-page hydration engine, 3D transparent glass CSS, and scrolling parti
 
   const css = fs.readFileSync(path.join(appDir, 'cinematic.css'), 'utf8');
   assert.match(css, /\.sf-scroll-particles/);
-  assert.match(css, /backdrop-filter:\s*blur\(12px\)/);
+  assert.match(css, /-webkit-backdrop-filter:\s*blur\(12px\)\s*saturate\(1\.24\);\s*backdrop-filter:\s*blur\(12px\)\s*saturate\(1\.24\)/);
   assert.match(css, /transform-style:\s*flat/);
   assert.match(css, /prefers-reduced-transparency:\s*reduce/);
   assert.match(css, /\.sf-hydration-pill/);
+
+  const nextCfg = fs.readFileSync(path.resolve(__dirname, '../next.config.js'), 'utf8');
+  assert.match(nextCfg, /connect-src 'self' blob:/);
+  assert.match(nextCfg, /allowedDevOrigins/);
 
   const labSrc = fs.readFileSync(path.join(appDir, 'lab', 'AndroidLab.tsx'), 'utf8');
   assert.match(labSrc, /3D PBR Twin/);
