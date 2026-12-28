@@ -182,13 +182,15 @@ export const PerfHud = memo(function PerfHud({ open, onClose }: PerfHudProps) {
       >
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', alignItems: 'center' }}>
           <span style={{ color: '#38bdf8', fontWeight: 700 }}>
-            HYDRATION · {hydration.tier.toUpperCase()}
+            HYDRATION · {hydration.tier.toUpperCase()} ({hydration.grade} {hydration.score})
           </span>
           <span>{hydration.phase}</span>
           <span>{hydration.hydratedElements}/{hydration.totalElements} el</span>
           <span>{hydration.elapsedMs}ms</span>
           <span>CLS {hydration.clsScore.toFixed(3)}</span>
+          {hydration.inpMs !== null && <span>INP {hydration.inpMs}ms</span>}
           <span>LT {hydration.longTasks}</span>
+          <span>warm {hydration.warmRoutesCount}</span>
         </div>
         <div style={{ display: 'flex', gap: 4 }}>
           {(['auto', 'ultra', 'balanced', 'saver'] as HydrationTierOverride[]).map((mode) => (

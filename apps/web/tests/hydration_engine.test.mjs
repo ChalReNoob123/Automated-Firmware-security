@@ -24,7 +24,7 @@ test('3D hybrid stage hides boxy GLB overlay on studio photographs and darkens P
   assert.doesNotMatch(genSrc, /PCB_SolderMask", \(0\.95/);
 });
 
-test('Multi-page hydration engine v2, dynamic tiering, diagnostics UI, and scrolling particles are wired app-wide', () => {
+test('Multi-page hydration engine v3, wave scheduler, CSS token sync, MCP server & scrolling particles are wired app-wide', () => {
   const engineSrc = fs.readFileSync(path.join(appDir, 'lib', 'hydrationEngine.ts'), 'utf8');
   assert.match(engineSrc, /class MultiPageHydrationEngine/);
   assert.match(engineSrc, /useSyncExternalStore/);
@@ -32,13 +32,20 @@ test('Multi-page hydration engine v2, dynamic tiering, diagnostics UI, and scrol
   assert.match(engineSrc, /IntersectionObserver/);
   assert.match(engineSrc, /requestIdleCallback/);
   assert.match(engineSrc, /export function computeHydrationTier/);
+  assert.match(engineSrc, /export function computeHydrationScore/);
   assert.match(engineSrc, /PerformanceObserver/);
   assert.match(engineSrc, /__SF_HYDRATION__/);
+  assert.match(engineSrc, /version: '3\.0'/);
+  assert.match(engineSrc, /scheduleWave/);
+  assert.match(engineSrc, /scrollingFast/);
+  assert.match(engineSrc, /prefetchRoute/);
+  assert.match(engineSrc, /--sf-hydration-blur/);
   assert.match(engineSrc, /promoteElement/);
   assert.match(engineSrc, /hydrateAll/);
   assert.match(engineSrc, /longtask/);
   assert.match(engineSrc, /layout-shift/);
   assert.match(engineSrc, /largest-contentful-paint/);
+  assert.match(engineSrc, /durationThreshold: 40/);
 
   const boundarySrc = fs.readFileSync(path.join(appDir, 'components', 'HydrationBoundary.tsx'), 'utf8');
   assert.match(boundarySrc, /HydrationRouteTracker/);
@@ -46,8 +53,16 @@ test('Multi-page hydration engine v2, dynamic tiering, diagnostics UI, and scrol
   assert.match(boundarySrc, /HydrationStatusPill/);
   assert.match(boundarySrc, /sf-hydration-popover/);
   assert.match(boundarySrc, /sf-hydration-skeleton/);
+  assert.match(boundarySrc, /sf-hydration-grade/);
+  assert.match(boundarySrc, /Export JSON/);
+  assert.match(boundarySrc, /Hydrate All/);
   assert.match(boundarySrc, /onPointerEnter/);
   assert.match(boundarySrc, /beforeprint/);
+
+  const homeSrc = fs.readFileSync(path.join(appDir, 'page.tsx'), 'utf8');
+  assert.match(homeSrc, /landing-hero/);
+  assert.match(homeSrc, /landing-showcase/);
+  assert.match(homeSrc, /landing-prove/);
 
   const mpSrc = fs.readFileSync(path.join(appDir, 'components', 'MultiPageWorkspace.tsx'), 'utf8');
   assert.match(mpSrc, /<HydrationBoundary/);
@@ -69,13 +84,19 @@ test('Multi-page hydration engine v2, dynamic tiering, diagnostics UI, and scrol
 
   const css = fs.readFileSync(path.join(appDir, 'cinematic.css'), 'utf8');
   assert.match(css, /\.sf-scroll-particles/);
-  assert.match(css, /-webkit-backdrop-filter:\s*blur\(12px\)\s*saturate\(1\.24\);\s*backdrop-filter:\s*blur\(12px\)\s*saturate\(1\.24\)/);
+  assert.match(css, /--sf-hydration-blur:\s*12px/);
+  assert.match(css, /-webkit-backdrop-filter:\s*blur\(var\(--sf-hydration-blur, 12px\)\) saturate\(var\(--sf-hydration-saturate, 1\.24\)\);\s*backdrop-filter:\s*blur\(var\(--sf-hydration-blur, 12px\)\) saturate\(var\(--sf-hydration-saturate, 1\.24\)\)/);
   assert.match(css, /transform-style:\s*flat/);
   assert.match(css, /prefers-reduced-transparency:\s*reduce/);
   assert.match(css, /\.sf-hydration-pill/);
   assert.match(css, /\.sf-hydration-popover/);
   assert.match(css, /\.sf-hydration-skeleton/);
   assert.match(css, /@keyframes sf-hydration-reveal/);
+
+  const mcpSrc = fs.readFileSync(path.resolve(__dirname, '../../../scripts/hydration-mcp-server.mjs'), 'utf8');
+  assert.match(mcpSrc, /sentinelforge-hydration-mcp/);
+  assert.match(mcpSrc, /inspect_hydration/);
+  assert.match(mcpSrc, /audit_hydration_tiers/);
 
   const nextCfg = fs.readFileSync(path.resolve(__dirname, '../next.config.js'), 'utf8');
   assert.match(nextCfg, /connect-src 'self' blob:/);

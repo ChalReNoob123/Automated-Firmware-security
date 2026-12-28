@@ -189,12 +189,29 @@ export function HydrationStatusPill() {
         : '#fbbf24';
   const tierColor =
     snap.tier === 'ultra' ? '#38bdf8' : snap.tier === 'balanced' ? '#a78bfa' : '#fbbf24';
+  const gradeColor =
+    snap.grade === 'A+' || snap.grade === 'A'
+      ? '#34d399'
+      : snap.grade === 'B'
+        ? '#38bdf8'
+        : '#fbbf24';
   const statusText =
     snap.phase === 'ssr'
       ? 'BOOT'
       : hasElements
         ? `${snap.hydratedElements}/${snap.totalElements} (${pct}%)`
         : 'READY';
+
+  const exportJson = useCallback(() => {
+    const report = hydrationEngine.exportReport();
+    const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `sentinelforge-hydration-${snap.route === '/' ? 'home' : snap.route.replace(/\W+/g, '-')}.json`;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, [snap.route]);
 
   const elements = open ? hydrationEngine.getElements() : [];
   const history = open ? hydrationEngine.getHistory().slice(0, 5) : [];
@@ -222,6 +239,9 @@ export function HydrationStatusPill() {
         <span className="sf-hydration-tier" style={{ color: tierColor }}>
           {snap.tier.toUpperCase()}
         </span>
+        <span className="sf-hydration-grade" style={{ color: gradeColor }}>
+          {snap.grade}
+        </span>
         <span className="sf-hydration-meta">{snap.elapsedMs}ms</span>
       </button>
 
@@ -238,9 +258,13 @@ export function HydrationStatusPill() {
           >
           <div className="sf-hydration-pop-head">
             <div>
-              <strong>Dynamic Hydration Engine v2</strong>
+              <strong>Dynamic Hydration Engine v3</strong>
               <div className="sf-hydration-pop-sub">
-                {snap.route} · Phase: <span>{snap.phase}</span>
+                {snap.route} · Score{' '}
+                <span style={{ color: gradeColor, fontWeight: 700 }}>
+                  {snap.score}/100 ({snap.grade})
+                </span>{' '}
+                · {snap.phase}
               </div>
             </div>
             <button
@@ -294,20 +318,44 @@ export function HydrationStatusPill() {
               <b>{snap.lcpMs !== null ? `${snap.lcpMs}ms` : '—'}</b>
             </div>
             <div>
+              <span>INP</span>
+              <b style={{ color: snap.inpMs === null || snap.inpMs <= 200 ? '#34d399' : '#fbbf24' }}>
+                {snap.inpMs !== null ? `${snap.inpMs}ms` : '—'}
+              </b>
+            </div>
+            <div>
               <span>Long Tasks</span>
               <b style={{ color: snap.longTasks === 0 ? '#34d399' : '#fb7185' }}>{snap.longTasks}</b>
             </div>
             <div>
-              <span>Particles</span>
-              <b>{snap.budgets.particleCount}</b>
+              <span>Particles / Warm</span>
+              <b>{snap.budgets.particleCount} / {snap.warmRoutesCount}</b>
             </div>
           </div>
 
           <div className="sf-hydration-profile">
             NET: <b>{snap.profile.effectiveType.toUpperCase()}</b>
             {snap.profile.saveData ? ' (Save-Data)' : ''} · CPU: <b>{snap.profile.cores}c</b>
-            {snap.profile.memoryGb ? ` · RAM: ${snap.profile.memoryGb}GB` : ''} · IO margin:{' '}
-            <b>{snap.budgets.rootMargin}</b>
+            {snap.profile.memoryGb ? ` · RAM: ${snap.profile.memoryGb}GB` : ''} · Blur:{' '}
+            <b>{snap.budgets.glassBlurPx}px</b> · IO: <b>{snap.budgets.rootMargin}</b>
+            {snap.scrollingFast ? ' · SCROLL-GATE' : ''}
+          </div>
+
+          <div className="sf-hydration-actions">
+            <button
+              type="button"
+              className="sf-hydration-tier-btn"
+              onClick={() => hydrationEngine.hydrateAll()}
+            >
+              Hydrate All
+            </button>
+            <button
+              type="button"
+              className="sf-hydration-tier-btn"
+              onClick={exportJson}
+            >
+              Export JSON
+            </button>
           </div>
 
           {elements.length > 0 && (

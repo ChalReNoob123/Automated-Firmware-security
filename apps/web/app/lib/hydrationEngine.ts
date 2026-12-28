@@ -7,6 +7,7 @@ export type HydrationPriority = 'critical' | 'above-fold' | 'viewport' | 'idle';
 export type RouteHydrationPhase = 'ssr' | 'shell-hydrated' | 'interactive' | 'idle-complete';
 export type HydrationTier = 'ultra' | 'balanced' | 'saver';
 export type HydrationTierOverride = 'auto' | HydrationTier;
+export type HydrationGrade = 'A+' | 'A' | 'B' | 'C' | 'D';
 
 export type HydrationDeviceProfile = {
   effectiveType: string;
@@ -23,8 +24,17 @@ export type HydrationBudgets = {
   rootMargin: string;
   idleTimeoutMs: number;
   staggerMs: number;
+  maxPerFrame: number;
   enableRevealMotion: boolean;
   particleCount: number;
+  glassBlurPx: number;
+  glassSaturate: number;
+  revealDurationMs: number;
+};
+
+export type HydrationScoreResult = {
+  score: number;
+  grade: HydrationGrade;
 };
 
 export type ElementHydrationEntry = {
@@ -45,6 +55,8 @@ export type RouteHistoryEntry = {
   idleElapsedMs: number | null;
   count: number;
   longTasks: number;
+  warm: boolean;
+  grade: HydrationGrade;
 };
 
 export type HydrationSnapshot = {
@@ -64,43 +76,108 @@ export type HydrationSnapshot = {
   pendingCritical: number;
   pendingViewport: number;
   pendingIdle: number;
+  waveQueueDepth: number;
+  scrollingFast: boolean;
+  warmRouteHit: boolean;
+  warmRoutesCount: number;
   hydrationRatio: number;
   elapsedMs: number;
   idleElapsedMs: number | null;
   longTasks: number;
   clsScore: number;
   lcpMs: number | null;
+  inpMs: number | null;
+  score: number;
+  grade: HydrationGrade;
 };
 
 const MAX_ROUTES_HISTORY = 12;
+const MAX_WARM_ROUTES = 24;
 const TIER_STORAGE_KEY = 'sf_hydration_tier_v2';
+const FAST_SCROLL_PX_PER_SEC = 2200;
 
 const TIER_BUDGETS: Record<HydrationTier, HydrationBudgets> = {
   ultra: {
     rootMargin: '260px 0px',
     idleTimeoutMs: 220,
     staggerMs: 0,
+    maxPerFrame: 4,
     enableRevealMotion: true,
     particleCount: 84,
+    glassBlurPx: 14,
+    glassSaturate: 1.28,
+    revealDurationMs: 220,
   },
   balanced: {
     rootMargin: '140px 0px',
     idleTimeoutMs: 420,
     staggerMs: 24,
+    maxPerFrame: 2,
     enableRevealMotion: true,
     particleCount: 56,
+    glassBlurPx: 10,
+    glassSaturate: 1.2,
+    revealDurationMs: 160,
   },
   saver: {
     rootMargin: '60px 0px',
     idleTimeoutMs: 850,
     staggerMs: 48,
+    maxPerFrame: 1,
     enableRevealMotion: false,
     particleCount: 28,
+    glassBlurPx: 6,
+    glassSaturate: 1.08,
+    revealDurationMs: 0,
   },
 };
 
 export function getBudgetsForTier(tier: HydrationTier): HydrationBudgets {
   return TIER_BUDGETS[tier];
+}
+
+/**
+ * Pure hydration score calculator (0-100 + letter grade).
+ * Weights interactive speed, CLS, INP, LCP, and main-thread long tasks.
+ */
+export function computeHydrationScore(metrics: {
+  elapsedMs: number;
+  clsScore: number;
+  lcpMs: number | null;
+  inpMs: number | null;
+  longTasks: number;
+}): HydrationScoreResult {
+  let score = 100;
+
+  if (metrics.elapsedMs > 250) score -= 24;
+  else if (metrics.elapsedMs > 120) score -= 14;
+  else if (metrics.elapsedMs > 60) score -= 6;
+  else if (metrics.elapsedMs > 30) score -= 2;
+
+  if (metrics.clsScore > 0.25) score -= 26;
+  else if (metrics.clsScore > 0.1) score -= 14;
+  else if (metrics.clsScore > 0.05) score -= 5;
+
+  if (metrics.lcpMs !== null) {
+    if (metrics.lcpMs > 4000) score -= 18;
+    else if (metrics.lcpMs > 2500) score -= 10;
+    else if (metrics.lcpMs > 1800) score -= 4;
+  }
+
+  if (metrics.inpMs !== null) {
+    if (metrics.inpMs > 500) score -= 20;
+    else if (metrics.inpMs > 200) score -= 10;
+    else if (metrics.inpMs > 100) score -= 4;
+  }
+
+  if (metrics.longTasks >= 5) score -= 16;
+  else if (metrics.longTasks >= 3) score -= 9;
+  else if (metrics.longTasks >= 1) score -= 3;
+
+  const clamped = Math.max(0, Math.min(100, Math.round(score)));
+  const grade: HydrationGrade =
+    clamped >= 94 ? 'A+' : clamped >= 85 ? 'A' : clamped >= 72 ? 'B' : clamped >= 55 ? 'C' : 'D';
+  return { score: clamped, grade };
 }
 
 const DEFAULT_PROFILE: HydrationDeviceProfile = {
@@ -116,8 +193,6 @@ const DEFAULT_PROFILE: HydrationDeviceProfile = {
 
 /**
  * Pure tier resolver (exported for deterministic unit testing).
- * Evaluates explicit user override first, then adapts dynamically to network,
- * device capability, accessibility preferences, GPU health, and long tasks.
  */
 export function computeHydrationTier(
   profile: HydrationDeviceProfile,
@@ -185,6 +260,15 @@ function detectDeviceProfile(): HydrationDeviceProfile {
   };
 }
 
+function applyRootCssTokens(tier: HydrationTier, budgets: HydrationBudgets) {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  root.dataset.sfHydrationTier = tier;
+  root.style.setProperty('--sf-hydration-blur', `${budgets.glassBlurPx}px`);
+  root.style.setProperty('--sf-hydration-saturate', String(budgets.glassSaturate));
+  root.style.setProperty('--sf-hydration-duration', `${budgets.revealDurationMs}ms`);
+}
+
 class MultiPageHydrationEngine {
   private route = '/';
   private generation = 0;
@@ -198,10 +282,17 @@ class MultiPageHydrationEngine {
   private longTasks = 0;
   private clsScore = 0;
   private lcpMs: number | null = null;
+  private inpMs: number | null = null;
+  private scrollingFast = false;
+  private warmRouteHit = false;
+  private warmRoutes = new Set<string>();
   private elements = new Map<string, ElementHydrationEntry>();
   private history: RouteHistoryEntry[] = [];
   private listeners = new Set<() => void>();
   private promoteCallbacks = new Map<string, () => void>();
+  private waveQueue: { key: string; fn: () => void }[] = [];
+  private waveRaf = 0;
+  private scrollSettleTimer = 0;
   private observersStarted = false;
   private cleanupFns: (() => void)[] = [];
   private snapshotCache: HydrationSnapshot;
@@ -215,7 +306,9 @@ class MultiPageHydrationEngine {
   }
 
   private emit() {
-    this.snapshotCache = this.buildSnapshot();
+    const next = this.buildSnapshot();
+    this.snapshotCache = next;
+    applyRootCssTokens(next.tier, next.budgets);
     for (const fn of this.listeners) fn();
   }
 
@@ -256,6 +349,16 @@ class MultiPageHydrationEngine {
         ? Math.max(elapsedMs, Math.round((this.idleCompleteAt - this.routeStartedAt) * 10) / 10)
         : null;
     const tier = computeHydrationTier(this.profile, this.tierOverride, this.longTasks);
+    const clsRounded = Math.round(this.clsScore * 1000) / 1000;
+    const lcpRounded = this.lcpMs !== null ? Math.round(this.lcpMs) : null;
+    const inpRounded = this.inpMs !== null ? Math.round(this.inpMs) : null;
+    const { score, grade } = computeHydrationScore({
+      elapsedMs,
+      clsScore: clsRounded,
+      lcpMs: lcpRounded,
+      inpMs: inpRounded,
+      longTasks: this.longTasks,
+    });
     return {
       route: this.route,
       generation: this.generation,
@@ -273,12 +376,19 @@ class MultiPageHydrationEngine {
       pendingCritical,
       pendingViewport,
       pendingIdle,
+      waveQueueDepth: this.waveQueue.length,
+      scrollingFast: this.scrollingFast,
+      warmRouteHit: this.warmRouteHit,
+      warmRoutesCount: this.warmRoutes.size,
       hydrationRatio: total > 0 ? hydrated / total : this.phase === 'ssr' ? 0 : 1,
       elapsedMs,
       idleElapsedMs,
       longTasks: this.longTasks,
-      clsScore: Math.round(this.clsScore * 1000) / 1000,
-      lcpMs: this.lcpMs !== null ? Math.round(this.lcpMs) : null,
+      clsScore: clsRounded,
+      lcpMs: lcpRounded,
+      inpMs: inpRounded,
+      score,
+      grade,
     };
   }
 
@@ -297,10 +407,52 @@ class MultiPageHydrationEngine {
     }
   }
 
+  private flushWaveQueue = () => {
+    this.waveRaf = 0;
+    if (this.waveQueue.length === 0) return;
+    if (this.scrollingFast) return;
+    const maxBatch = this.snapshotCache.budgets.maxPerFrame;
+    const batch = this.waveQueue.splice(0, maxBatch);
+    for (const item of batch) {
+      item.fn();
+    }
+    if (this.waveQueue.length > 0 && typeof requestAnimationFrame === 'function') {
+      this.waveRaf = requestAnimationFrame(this.flushWaveQueue);
+    }
+  };
+
   /**
-   * Starts passive PerformanceObserver telemetry, device/network listeners,
-   * renderEngine subscription, and exposes `window.__SF_HYDRATION__` bridge.
+   * Enqueues a non-critical hydration task into the frame-budgeted wave queue.
+   * Respects scroll-velocity throttling so rapid flinging never drops frames.
    */
+  scheduleWave(key: string, fn: () => void) {
+    if (this.waveQueue.some((item) => item.key === key)) return;
+    this.waveQueue.push({ key, fn });
+    if (!this.scrollingFast && !this.waveRaf && typeof requestAnimationFrame === 'function') {
+      this.waveRaf = requestAnimationFrame(this.flushWaveQueue);
+    }
+  }
+
+  cancelWave(key: string) {
+    const idx = this.waveQueue.findIndex((item) => item.key === key);
+    if (idx >= 0) this.waveQueue.splice(idx, 1);
+  }
+
+  /**
+   * Marks a destination route as pre-warmed (called on nav hover/focus intent).
+   */
+  prefetchRoute(href: string) {
+    if (!href || !href.startsWith('/')) return;
+    const clean = href.split('?')[0].split('#')[0] || '/';
+    if (this.warmRoutes.has(clean)) return;
+    if (this.warmRoutes.size >= MAX_WARM_ROUTES) {
+      const oldest = this.warmRoutes.values().next().value;
+      if (oldest) this.warmRoutes.delete(oldest);
+    }
+    this.warmRoutes.add(clean);
+    this.emit();
+  }
+
   startTelemetry(): () => void {
     if (typeof window === 'undefined') return () => {};
     if (this.observersStarted) return () => {};
@@ -323,6 +475,49 @@ class MultiPageHydrationEngine {
         this.emit();
       }
     };
+
+    // Scroll-velocity detector: gates non-critical mounts during rapid flinging
+    let lastScrollY = window.scrollY;
+    let lastScrollTs = this.now();
+    const onScroll = () => {
+      const ts = this.now();
+      const dt = Math.max(16, ts - lastScrollTs);
+      const dy = Math.abs(window.scrollY - lastScrollY);
+      const vel = (dy / dt) * 1000;
+      lastScrollY = window.scrollY;
+      lastScrollTs = ts;
+      if (vel > FAST_SCROLL_PX_PER_SEC && !this.scrollingFast) {
+        this.scrollingFast = true;
+      }
+      if (this.scrollSettleTimer) window.clearTimeout(this.scrollSettleTimer);
+      this.scrollSettleTimer = window.setTimeout(() => {
+        this.scrollingFast = false;
+        if (this.waveQueue.length > 0 && !this.waveRaf) {
+          this.waveRaf = requestAnimationFrame(this.flushWaveQueue);
+        }
+      }, 120);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    this.cleanupFns.push(() => {
+      window.removeEventListener('scroll', onScroll);
+      if (this.scrollSettleTimer) window.clearTimeout(this.scrollSettleTimer);
+      if (this.waveRaf) cancelAnimationFrame(this.waveRaf);
+    });
+
+    // Predictive pre-warm on link hover/focus across the entire shell
+    const onIntent = (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      const link = target?.closest?.('a[href]') as HTMLAnchorElement | null;
+      if (!link) return;
+      const href = link.getAttribute('href');
+      if (href && href.startsWith('/')) this.prefetchRoute(href);
+    };
+    document.addEventListener('pointerenter', onIntent, { capture: true, passive: true });
+    document.addEventListener('focusin', onIntent, { passive: true });
+    this.cleanupFns.push(() => {
+      document.removeEventListener('pointerenter', onIntent, { capture: true });
+      document.removeEventListener('focusin', onIntent);
+    });
 
     const unsubEngine = subscribeRenderEngine(refreshProfile);
     this.cleanupFns.push(unsubEngine);
@@ -347,24 +542,24 @@ class MultiPageHydrationEngine {
         ? PerformanceObserver.supportedEntryTypes
         : [];
 
-      const attachObserver = (type: string, handler: (entries: PerformanceEntry[]) => void) => {
+      const attachObserver = (type: string, opts: PerformanceObserverInit, handler: (entries: PerformanceEntry[]) => void) => {
         if (!supported.includes(type)) return;
         try {
           const po = new PerformanceObserver((list) => handler(list.getEntries()));
-          po.observe({ type, buffered: true });
+          po.observe(opts);
           this.cleanupFns.push(() => po.disconnect());
         } catch {
           /* ignore unsupported observer options */
         }
       };
 
-      attachObserver('longtask', (entries) => {
+      attachObserver('longtask', { type: 'longtask', buffered: true }, (entries) => {
         if (entries.length === 0) return;
         this.longTasks += entries.length;
         this.emit();
       });
 
-      attachObserver('layout-shift', (entries) => {
+      attachObserver('layout-shift', { type: 'layout-shift', buffered: true }, (entries) => {
         let delta = 0;
         for (const entry of entries) {
           const ls = entry as PerformanceEntry & { value?: number; hadRecentInput?: boolean };
@@ -378,25 +573,43 @@ class MultiPageHydrationEngine {
         }
       });
 
-      attachObserver('largest-contentful-paint', (entries) => {
+      attachObserver('largest-contentful-paint', { type: 'largest-contentful-paint', buffered: true }, (entries) => {
         const last = entries[entries.length - 1];
         if (last && Number.isFinite(last.startTime)) {
           this.lcpMs = last.startTime;
           this.emit();
         }
       });
+
+      attachObserver('event', { type: 'event', buffered: true, durationThreshold: 40 } as PerformanceObserverInit, (entries) => {
+        let worst = this.inpMs ?? 0;
+        let changed = false;
+        for (const entry of entries) {
+          if (Number.isFinite(entry.duration) && entry.duration > worst) {
+            worst = entry.duration;
+            changed = true;
+          }
+        }
+        if (changed) {
+          this.inpMs = worst;
+          this.emit();
+        }
+      });
     }
 
-    // Expose read/control bridge for Chrome DevTools MCP & automated audits
+    // Expose v3.0 MCP / Chrome DevTools bridge
     const win = window as Window & { __SF_HYDRATION__?: Record<string, unknown> };
     win.__SF_HYDRATION__ = {
-      version: '2.0',
+      version: '3.0',
       getSnapshot: () => this.getSnapshot(),
+      getScore: () => ({ score: this.snapshotCache.score, grade: this.snapshotCache.grade }),
       getHistory: () => this.getHistory(),
       getElements: () => this.getElements(),
       getProfile: () => this.profile,
       setTierOverride: (mode: HydrationTierOverride) => this.setTierOverride(mode),
+      prefetchRoute: (href: string) => this.prefetchRoute(href),
       hydrateAll: () => this.hydrateAll(),
+      exportReport: () => this.exportReport(),
     };
     this.cleanupFns.push(() => {
       if (win.__SF_HYDRATION__) delete win.__SF_HYDRATION__;
@@ -412,6 +625,17 @@ class MultiPageHydrationEngine {
         }
       }
       this.observersStarted = false;
+    };
+  }
+
+  exportReport() {
+    return {
+      engine: 'SentinelForge Dynamic Hydration Engine v3.0',
+      exportedAt: new Date().toISOString(),
+      snapshot: this.getSnapshot(),
+      elements: this.getElements(),
+      history: this.getHistory(),
+      warmRoutes: [...this.warmRoutes],
     };
   }
 
@@ -439,13 +663,18 @@ class MultiPageHydrationEngine {
         idleElapsedMs: prev.idleElapsedMs,
         count: prev.hydratedElements,
         longTasks: prev.longTasks,
+        warm: prev.warmRouteHit,
+        grade: prev.grade,
       });
       if (this.history.length > MAX_ROUTES_HISTORY) this.history.length = MAX_ROUTES_HISTORY;
     }
     this.route = clean;
+    this.warmRouteHit = this.warmRoutes.has(clean);
+    this.warmRoutes.add(clean);
     this.generation += 1;
     this.elements.clear();
     this.promoteCallbacks.clear();
+    this.waveQueue.length = 0;
     this.longTasks = 0;
     this.routeStartedAt = this.now();
     this.shellHydratedAt = this.routeStartedAt;
@@ -480,9 +709,9 @@ class MultiPageHydrationEngine {
     return key;
   }
 
-  /** Immediately promote a queued element to hydrated on hover, focus, or touch. */
   promoteElement(id: string, route = this.route) {
     const key = `${route}::${id}`;
+    this.cancelWave(key);
     const existing = this.elements.get(key);
     if (existing?.hydrated) return;
     const cb = this.promoteCallbacks.get(key);
@@ -499,8 +728,8 @@ class MultiPageHydrationEngine {
     }
   }
 
-  /** Force-hydrate every queued element on the active route (e.g. before print/PDF). */
   hydrateAll() {
+    this.waveQueue.length = 0;
     for (const [key, cb] of [...this.promoteCallbacks.entries()]) {
       if (key.startsWith(`${this.route}::`)) {
         this.promoteCallbacks.delete(key);
@@ -524,6 +753,7 @@ class MultiPageHydrationEngine {
 
   markElementHydrated(id: string, route = this.route) {
     const key = `${route}::${id}`;
+    this.cancelWave(key);
     this.promoteCallbacks.delete(key);
     const existing = this.elements.get(key);
     if (!existing) {
@@ -550,6 +780,7 @@ class MultiPageHydrationEngine {
 
   unregisterElement(id: string, route = this.route) {
     const key = `${route}::${id}`;
+    this.cancelWave(key);
     this.promoteCallbacks.delete(key);
     if (this.elements.delete(key)) {
       this.recomputePhase();
@@ -613,12 +844,19 @@ const SERVER_SNAPSHOT: HydrationSnapshot = {
   pendingCritical: 0,
   pendingViewport: 0,
   pendingIdle: 0,
+  waveQueueDepth: 0,
+  scrollingFast: false,
+  warmRouteHit: false,
+  warmRoutesCount: 0,
   hydrationRatio: 0,
   elapsedMs: 0,
   idleElapsedMs: null,
   longTasks: 0,
   clsScore: 0,
   lcpMs: null,
+  inpMs: null,
+  score: 100,
+  grade: 'A+',
 };
 
 const getServerSnapshot = (): HydrationSnapshot => SERVER_SNAPSHOT;
@@ -633,12 +871,13 @@ export function useHydrationSnapshot(): HydrationSnapshot {
 }
 
 /**
- * Coordinates per-element dynamic hydration inside MultiPageHydrationEngine:
- * - `critical`: hydrates immediately via microtask/mount.
- * - `above-fold`: schedules on the next animation frame.
- * - `viewport`: observes intersection with dynamic tier-aware `rootMargin`.
- * - `idle`: defers to `requestIdleCallback` with dynamic tier-aware timeout.
- * Hovering, focusing, or touching a queued boundary promotes it immediately.
+ * Coordinates per-element dynamic hydration inside MultiPageHydrationEngine v3:
+ * - `critical`: hydrates via microtask.
+ * - `above-fold`: schedules on next animation frame with tier stagger.
+ * - `viewport`: observes intersection with dynamic `rootMargin` and schedules through
+ *   the frame-budgeted wave queue (scroll-velocity gated).
+ * - `idle`: defers to `requestIdleCallback` then wave queue.
+ * Hovering, focusing, or touching promotes immediately.
  */
 export function useElementHydration(
   elementId: string,
@@ -661,6 +900,7 @@ export function useElementHydration(
     const activeSnap = hydrationEngine.getSnapshot();
     const activeRoute = activeSnap.route;
     const budgets = activeSnap.budgets;
+    const key = `${activeRoute}::${elementId}`;
     routeRef.current = activeRoute;
 
     let disposed = false;
@@ -683,16 +923,18 @@ export function useElementHydration(
     }
 
     if (priority === 'above-fold') {
+      let innerTimer = 0;
       const raf = requestAnimationFrame(() => {
         if (budgets.staggerMs > 0) {
-          const t = window.setTimeout(complete, budgets.staggerMs);
-          return () => window.clearTimeout(t);
+          innerTimer = window.setTimeout(complete, budgets.staggerMs);
+        } else {
+          complete();
         }
-        complete();
       });
       return () => {
         disposed = true;
         cancelAnimationFrame(raf);
+        if (innerTimer) window.clearTimeout(innerTimer);
         hydrationEngine.unregisterElement(elementId, activeRoute);
       };
     }
@@ -703,14 +945,19 @@ export function useElementHydration(
         cancelIdleCallback?: (id: number) => void;
       };
       if (typeof win.requestIdleCallback === 'function') {
-        const id = win.requestIdleCallback(complete, { timeout: budgets.idleTimeoutMs });
+        const id = win.requestIdleCallback(() => hydrationEngine.scheduleWave(key, complete), {
+          timeout: budgets.idleTimeoutMs,
+        });
         return () => {
           disposed = true;
           win.cancelIdleCallback?.(id);
           hydrationEngine.unregisterElement(elementId, activeRoute);
         };
       }
-      const t = window.setTimeout(complete, Math.min(260, budgets.idleTimeoutMs));
+      const t = window.setTimeout(
+        () => hydrationEngine.scheduleWave(key, complete),
+        Math.min(260, budgets.idleTimeoutMs),
+      );
       return () => {
         disposed = true;
         window.clearTimeout(t);
@@ -721,7 +968,7 @@ export function useElementHydration(
     // priority === 'viewport'
     const el = hostRef?.current;
     if (!el || typeof IntersectionObserver === 'undefined') {
-      complete();
+      hydrationEngine.scheduleWave(key, complete);
       return () => {
         disposed = true;
         hydrationEngine.unregisterElement(elementId, activeRoute);
@@ -731,7 +978,7 @@ export function useElementHydration(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) {
           io.disconnect();
-          complete();
+          hydrationEngine.scheduleWave(key, complete);
         }
       },
       { rootMargin: budgets.rootMargin },
