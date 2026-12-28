@@ -12,6 +12,7 @@ import { fetchDynamicAttackCatalog, runDynamicAttackBatch, type DynamicCatalogVe
 import { recordSimRun, type SimCvePrecedent, type SimExecutionMode, type SimScenarioOutcome } from '../lib/simSessionStore';
 import { buildTerminalReceipt, type TerminalVerificationReceipt } from '../lib/terminalVerifier';
 import { useSafeReducedMotion } from '../lib/useSafeReducedMotion';
+import { useHydrated } from '../lib/useHydrated';
 import { sfxComplete, sfxDeny, sfxSelect } from '../audio/sfx';
 import { triggerHaptic } from '../lib/xrControls';
 import { SCENARIOS, type Scenario, type ScenarioCategory } from './scenarios';
@@ -73,6 +74,7 @@ const TermRow = memo(function TermRow({ line }: { line: TermLine }) {
 
 export default function AttackRunner() {
   const reduced = useSafeReducedMotion();
+  const hydrated = useHydrated();
   const termRef = useRef<HTMLDivElement>(null);
   const aliveRef = useRef(true);
   const lineSeqRef = useRef(0);
@@ -143,20 +145,28 @@ export default function AttackRunner() {
   }, []);
 
   useEffect(() => {
-    const storedAtt = localStorage.getItem('sf_att') ?? '';
+    let savedMode: string | null = null;
+    let storedAtt = '';
+    try {
+      storedAtt = localStorage.getItem('sf_att') ?? '';
+      savedMode = localStorage.getItem('sf_atk_exec_mode_v1');
+    } catch {
+      /* ignore storage access errors */
+    }
     setAtt(storedAtt);
     const qs = new URLSearchParams(window.location.search);
     const qDev = qs.get('deviceId') ?? '';
     void getAccess().then(async (t) => {
       if (!aliveRef.current) return;
       setSignedIn(!!t);
-      if (!t) {
-        setExecMode('sandboxed-fixture');
-        return;
-      }
-      if (storedAtt.trim()) {
+      if (savedMode === 'sandboxed-fixture' || savedMode === 'attested-twin') {
+        setExecMode(savedMode);
+      } else if (t && storedAtt.trim()) {
         setExecMode('attested-twin');
+      } else {
+        setExecMode('sandboxed-fixture');
       }
+      if (!t) return;
       try {
         const [dr, fr] = await Promise.all([apiFetch('/v1/devices'), apiFetch('/v1/firmware')]);
         if (!aliveRef.current) return;
@@ -696,7 +706,41 @@ export default function AttackRunner() {
     [allCves],
   );
 
-  const attestedReady = signedIn === true && att.trim().length > 0;
+  const attestedReady = hydrated && signedIn === true && att.trim().length > 0;
+  const activeExecMode: SimExecutionMode = hydrated ? execMode : 'sandboxed-fixture';
+  const selectedDevice = devices.find((d) => d.id === deviceId) ?? null;
+  const selectedFirmware = firmwares.find((f) => f.id === firmwareId) ?? null;
+  const twinSlug = selectedDevice
+    ? selectedDevice.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'org-device'
+    : 'org-twin';
+  const modeBadgeTone: 'green' | 'violet' | 'amber' =
+    activeExecMode === 'sandboxed-fixture'
+      ? 'green'
+      : attestedReady
+        ? 'violet'
+        : 'amber';
+  const modeBadgeLabel =
+    activeExecMode === 'sandboxed-fixture'
+      ? 'SAFE INTERNAL FIXTURE · NO EXTERNAL TRAFFIC'
+      : attestedReady
+        ? 'ATTESTED DIGITAL TWIN · ORG-SCOPED'
+        : 'ATTESTED TWIN · SIGN-IN & ATTESTATION REQUIRED';
+  const activeTargetUri =
+    activeExecMode === 'sandboxed-fixture'
+      ? sel.fixtureTarget
+      : attestedReady
+        ? `twin://${twinSlug}/${selectedFirmware ? `v${selectedFirmware.version}` : sel.arch}`
+        : `fallback → ${sel.fixtureTarget}`;
+
+  const selectExecMode = useCallback((mode: SimExecutionMode) => {
+    setExecMode(mode);
+    try {
+      localStorage.setItem('sf_atk_exec_mode_v1', mode);
+    } catch {
+      /* ignore storage errors */
+    }
+  }, []);
+
   const progressRatio = progress ? Math.min(1, Math.max(0, progress.done / Math.max(1, progress.total))) : 0;
   const zeroDayCount = SCENARIOS.filter((s) => s.zeroDayClass).length;
   const criticalCount = SCENARIOS.filter((s) => s.severity === 'critical').length;
@@ -850,9 +894,11 @@ export default function AttackRunner() {
           </div>
           <p style={{ color: '#94a3b8', fontSize: 13.5, lineHeight: 1.55, margin: '0 0 10px' }}>{sel.description}</p>
 
-          {/* Safe Mode Banner & Selector */}
+          {/* Safe Mode Banner & Selector (strictly synced to prevent SSR/client mode mismatch) */}
           <div
             className="sf-hw-card"
+            data-exec-mode={activeExecMode}
+            data-attested-ready={attestedReady ? 'true' : 'false'}
             style={{
               marginBottom: 12,
               padding: '10px 12px',
@@ -863,27 +909,27 @@ export default function AttackRunner() {
               justifyContent: 'space-between',
             }}
           >
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-              <Badge tone="green">SAFE INTERNAL FIXTURE · NO EXTERNAL TRAFFIC</Badge>
-              <Code>{sel.fixtureTarget}</Code>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', minWidth: 0 }}>
+              <Badge tone={modeBadgeTone}>{modeBadgeLabel}</Badge>
+              <Code>{activeTargetUri}</Code>
             </div>
             <div role="group" aria-label="Execution mode" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               <button
                 type="button"
-                className={execMode === 'sandboxed-fixture' ? 'sf-btn sf-btn-accent' : 'sf-btn'}
-                aria-pressed={execMode === 'sandboxed-fixture'}
+                className={activeExecMode === 'sandboxed-fixture' ? 'sf-btn sf-btn-accent' : 'sf-btn'}
+                aria-pressed={activeExecMode === 'sandboxed-fixture'}
                 style={{ padding: '5px 10px', fontSize: 11.5, minHeight: 32 }}
-                onClick={() => setExecMode('sandboxed-fixture')}
+                onClick={() => selectExecMode('sandboxed-fixture')}
                 disabled={running}
               >
                 Sandboxed Fixture
               </button>
               <button
                 type="button"
-                className={execMode === 'attested-twin' ? 'sf-btn sf-btn-accent' : 'sf-btn'}
-                aria-pressed={execMode === 'attested-twin'}
+                className={activeExecMode === 'attested-twin' ? 'sf-btn sf-btn-accent' : 'sf-btn'}
+                aria-pressed={activeExecMode === 'attested-twin'}
                 style={{ padding: '5px 10px', fontSize: 11.5, minHeight: 32 }}
-                onClick={() => setExecMode('attested-twin')}
+                onClick={() => selectExecMode('attested-twin')}
                 disabled={running}
               >
                 Attested Digital Twin
@@ -937,13 +983,13 @@ export default function AttackRunner() {
               className="sf-btn sf-btn-accent"
               onClick={() => {
                 const queue = SCENARIOS.filter((s) => multiIds.includes(s.id));
-                void executeScenarioBatch(queue.length ? queue : [sel], execMode === 'attested-twin' && attestedReady);
+                void executeScenarioBatch(queue.length ? queue : [sel], activeExecMode === 'attested-twin' && attestedReady);
               }}
               disabled={running}
             >
               {running
                 ? 'Simulating Terminal…'
-                : execMode === 'attested-twin' && attestedReady
+                : activeExecMode === 'attested-twin' && attestedReady
                   ? `⚡ Deep Zero-Day + Fuzz Campaign (${multiIds.length})`
                   : `⚡ Run Fixture Campaign (${multiIds.length})`}
             </button>
@@ -1108,7 +1154,7 @@ export default function AttackRunner() {
               <span className="uv-dot uv-dot-g" />
               <span style={{ marginLeft: 6 }}>
                 SENTINELFORGE ATTACK AUTOMATION TERMINAL ·{' '}
-                {sessionId ? `TWIN ${sessionId.slice(0, 10)}` : execMode === 'sandboxed-fixture' ? 'INTERNAL FIXTURE' : 'ATTESTED TWIN'}
+                {sessionId ? `TWIN ${sessionId.slice(0, 10)}` : activeExecMode === 'sandboxed-fixture' ? 'INTERNAL FIXTURE' : attestedReady ? 'ATTESTED TWIN' : 'TWIN (UNATTESTED FALLBACK)'}
               </span>
             </div>
             <div
@@ -1121,7 +1167,11 @@ export default function AttackRunner() {
             >
               {term.length === 0 ? (
                 <span style={{ color: '#64748b' }}>
-                  # Ready in Sandboxed Internal Fixture Mode (no sign-in required). Select scenarios on the left and press &quot;Run Fixture Campaign&quot; or &quot;Execute Single Scenario&quot;.
+                  {activeExecMode === 'sandboxed-fixture'
+                    ? '# Ready in Sandboxed Internal Fixture Mode (no sign-in required). Select scenarios on the left and press "Run Fixture Campaign" or "Execute Single Scenario".'
+                    : attestedReady
+                      ? '# Ready in Attested Digital Twin Mode (org-scoped QEMU/Twin target). Press "Deep Zero-Day + Fuzz Campaign" or "Execute Single Scenario".'
+                      : '# Attested Digital Twin requires sign-in + attestation token. Press Run to fall back safely to Sandboxed Internal Fixture Mode.'}
                 </span>
               ) : (
                 term.map((line) => <TermRow key={line.id} line={line} />)

@@ -138,3 +138,14 @@ test('Terminal provenance verifier distinguishes synthetic fixtures from backend
   assert.equal(engineReceipt.falsePositiveRisk, 'low');
   assert.ok(engineReceipt.digestHex.length >= 16);
 });
+
+test('AttackRunner execution mode badge, target URI & terminal prompt stay strictly hydrated and synced', () => {
+  const atkSrc = fs.readFileSync(path.join(appDir, 'attacks', 'AttackRunner.tsx'), 'utf8');
+  assert.match(atkSrc, /useHydrated\(\)/);
+  assert.match(atkSrc, /sf_atk_exec_mode_v1/);
+  assert.match(atkSrc, /data-exec-mode=\{activeExecMode\}/);
+  assert.match(atkSrc, /<Badge tone=\{modeBadgeTone\}>\{modeBadgeLabel\}<\/Badge>/);
+  assert.match(atkSrc, /<Code>\{activeTargetUri\}<\/Code>/);
+  assert.match(atkSrc, /ATTESTED DIGITAL TWIN · ORG-SCOPED/);
+  assert.match(atkSrc, /ATTESTED TWIN · SIGN-IN & ATTESTATION REQUIRED/);
+});
